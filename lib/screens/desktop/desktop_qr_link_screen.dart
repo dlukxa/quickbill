@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../config/theme.dart';
+import '../../services/desktop_auth_service.dart';
 import '../../services/staff_login_service.dart';
 import '../../widgets/store_logo_widget.dart';
 
@@ -37,6 +38,9 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   String? _sessionId;
   String? _pairingCode;
   String? _syncStatus;
+  PairingChallenge? _secureChallenge;
+  Timer? _securePollTimer;
+  bool _isClaiming = false;
   StreamSubscription<DocumentSnapshot>? _sessionSub;
   Timer? _pollTimer;
   Timer? _refreshTimer;
@@ -159,8 +163,43 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
       _createSession();
     });
 
-    // ── STEP 3: Write to Firestore in the background (non-blocking) ──
+    // ── STEP 3: Create secure Phase A/B pairing challenge & poll ──
+    _initSecureChallenge();
     _writeSessionToFirestore(sessionId, pairingCode);
+  }
+
+  Future<void> _initSecureChallenge() async {
+    _securePollTimer?.cancel();
+    try {
+      final ch = await DesktopAuthService.instance.createPairingChallenge(
+        deviceName: Platform.localHostname,
+      );
+      if (!mounted) return;
+      setState(() => _secureChallenge = ch);
+
+      _securePollTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+        if (!mounted || _secureChallenge == null || _secureChallenge!.isExpired) {
+          timer.cancel();
+          return;
+        }
+        if (_isClaiming) return;
+        _isClaiming = true;
+        try {
+          final creds = await DesktopAuthService.instance.claimAndAuthenticate(
+            challengeId: _secureChallenge!.challengeId,
+            nonce: _secureChallenge!.nonce,
+          );
+          timer.cancel();
+          if (mounted) _completeLinking(creds.shopUid);
+        } catch (_) {
+          // 409 NOT_AUTHORIZED while waiting; keep polling until authorized or expired
+        } finally {
+          _isClaiming = false;
+        }
+      });
+    } catch (_) {
+      // Fallback to legacy session if offline or Cloud Function unreachable
+    }
   }
 
   /// Writes the pairing session to Firestore in the background.
@@ -624,7 +663,14 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
               ],
             ),
             child: QrImageView(
-              data: 'quickbill://link?session=$_sessionId',
+              data: _secureChallenge != null
+                  ? jsonEncode({
+                      'type': 'quickbill_pair',
+                      'challengeId': _secureChallenge!.challengeId,
+                      'nonce': _secureChallenge!.nonce,
+                      'deviceName': Platform.localHostname,
+                    })
+                  : 'quickbill://link?session=$_sessionId',
               version: QrVersions.auto,
               size: 200,
               eyeStyle: const QrEyeStyle(

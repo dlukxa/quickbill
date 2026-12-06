@@ -19,6 +19,8 @@ import '../services/database_service.dart';
 import 'auth_service.dart';
 import 'stock_alert_service.dart';
 import 'local_media_storage_service.dart';
+import 'sync_gateway.dart';
+import 'desktop_auth_service.dart';
 import '../providers/product_provider.dart';
 import '../providers/sale_provider.dart';
 import '../providers/customer_provider.dart';
@@ -51,6 +53,9 @@ final settingsSyncProvider = FutureProvider<void>((ref) async {
 
 final syncStatusProvider = StateProvider<SyncStatus>((ref) => SyncStatus.idle);
 final lastSyncTimeProvider = StateProvider<DateTime?>((ref) => null);
+final syncObservabilityProvider = StateProvider<SyncObservabilitySnapshot>(
+  (ref) => const SyncObservabilitySnapshot(state: SyncStatusState.synced),
+);
 
 enum SyncStatus { idle, syncing, error, restoring }
 
@@ -95,6 +100,41 @@ bool _isDisposed = false;
 
   bool _isInitSyncRunning = false;
 
+  /// Phased Desktop Sync feature flag (disabled by default in production).
+  /// Enable via `--dart-define=ENABLE_DESKTOP_SYNC=true` or in dev/test.
+  static bool desktopSyncEnabled =
+      const bool.fromEnvironment('ENABLE_DESKTOP_SYNC', defaultValue: false);
+
+  /// Phased Mobile SyncEngine migration flag (disabled by default until backfill & rollout).
+  /// When true, Mobile uses the unified HTTPS SyncEngine instead of legacy Firestore sync.
+  static bool mobileSyncEngineEnabled =
+      const bool.fromEnvironment('ENABLE_MOBILE_SYNC_ENGINE', defaultValue: false);
+
+  SyncEngine? _desktopSyncEngine;
+  Timer? _desktopSyncTimer;
+  bool _isDesktopSyncRunning = false;
+  DateTime? _lastDesktopSync;
+
+  SyncEngine? _mobileSyncEngine;
+  Timer? _mobileSyncTimer;
+  bool _isMobileSyncRunning = false;
+  DateTime? _lastMobileSync;
+
+  /// Creates a platform-appropriate [SyncEngine] sharing the same
+  /// queue-processing, cursor-checkpointing, and reconciliation logic.
+  SyncEngine createSyncEngine({String? baseUrl, bool allowInsecureLocalhost = false}) {
+    final isDesktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    final SyncAuthAdapter authAdapter = isDesktop
+        ? DesktopSyncAuthAdapter(DesktopAuthService())
+        : MobileSyncAuthAdapter();
+    final gateway = SyncGatewayClient(
+      authAdapter: authAdapter,
+      baseUrl: baseUrl,
+      allowInsecureLocalhost: allowInsecureLocalhost,
+    );
+    return SyncEngine(gateway: gateway, authAdapter: authAdapter);
+  }
+
   Future<bool> _hasInternetAccess() async {
     try {
       final result = await InternetAddress.lookup('firestore.googleapis.com').timeout(const Duration(seconds: 3));
@@ -105,7 +145,15 @@ bool _isDisposed = false;
   }
 
   void startSync() {
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Firebase.apps.isEmpty) return;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      startDesktopSync();
+      return;
+    }
+    if (mobileSyncEngineEnabled) {
+      startMobileSyncEngine();
+      return;
+    }
+    if (Firebase.apps.isEmpty) return;
     if (_ref == null) return;
     
     // Delay initial sync to let the home screen UI finish its initial database reads.
@@ -213,6 +261,179 @@ bool _isDisposed = false;
   void stopSync() {
     _syncTimer?.cancel();
     _pullTimer?.cancel();
+    stopDesktopSync();
+    stopMobileSyncEngine();
+  }
+
+  void startMobileSyncEngine() {
+    if (!mobileSyncEngineEnabled) return;
+    if (AuthService.instance.currentUser == null) return;
+    _mobileSyncEngine ??= createSyncEngine();
+    _mobileSyncTimer?.cancel();
+    _mobileSyncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      runMobileSyncCycle();
+    });
+    Future.delayed(const Duration(seconds: 3), () {
+      runMobileSyncCycle();
+    });
+  }
+
+  void stopMobileSyncEngine() {
+    _mobileSyncTimer?.cancel();
+    _mobileSyncTimer = null;
+  }
+
+  Future<void> runMobileSyncCycle() async {
+    if (!mobileSyncEngineEnabled || _isMobileSyncRunning) return;
+    if (AuthService.instance.currentUser == null) {
+      stopMobileSyncEngine();
+      _updateObservability(SyncStatusState.authenticationRequired);
+      return;
+    }
+
+    _isMobileSyncRunning = true;
+    _updateObservability(SyncStatusState.syncing);
+    final engine = _mobileSyncEngine ??= createSyncEngine();
+
+    try {
+      final db = await DatabaseService.instance.database;
+      await engine.pushPendingQueue(
+        db: db,
+        loadRecord: (table, recordId) async {
+          final rows = await db.query(table, where: 'id = ?', whereArgs: [recordId], limit: 1);
+          return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
+        },
+      );
+
+      for (final table in kSyncTableOrder) {
+        await engine.pullTable(
+          db: db,
+          table: table,
+          applyDoc: (txn, tbl, doc) async {
+            await DatabaseService.instance.restoreRecord(tbl, doc, executor: txn);
+          },
+        );
+      }
+
+      _lastMobileSync = DateTime.now();
+      final snap = await engine.getObservabilitySnapshot(
+        db,
+        lastSuccessfulSync: _lastMobileSync,
+      );
+      _setObservabilitySnapshot(snap);
+    } on SyncAuthRequiredException {
+      _updateObservability(SyncStatusState.authenticationRequired);
+    } on SyncNetworkException {
+      _updateObservability(SyncStatusState.offline);
+    } catch (_) {
+      _updateObservability(SyncStatusState.failed);
+    } finally {
+      _isMobileSyncRunning = false;
+    }
+  }
+
+  /// Starts authenticated HTTPS SyncEngine on Desktop only when:
+  /// 1. [desktopSyncEnabled] is true,
+  /// 2. [DesktopAuthService.instance] is authenticated with valid credentials.
+  void startDesktopSync() {
+    if (!desktopSyncEnabled) return;
+    final auth = DesktopAuthService.instance;
+    if (auth.state != TerminalAuthState.authenticated || auth.credentials == null) {
+      return;
+    }
+    _desktopSyncEngine ??= createSyncEngine();
+    _desktopSyncTimer?.cancel();
+    _desktopSyncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      runDesktopSyncCycle();
+    });
+    // Run initial cycle asynchronously
+    Future.delayed(const Duration(seconds: 3), () {
+      runDesktopSyncCycle();
+    });
+  }
+
+  void stopDesktopSync() {
+    _desktopSyncTimer?.cancel();
+    _desktopSyncTimer = null;
+  }
+
+  Future<void> runDesktopSyncCycle() async {
+    if (!desktopSyncEnabled || _isDesktopSyncRunning) return;
+    final auth = DesktopAuthService.instance;
+    if (auth.state == TerminalAuthState.revoked) {
+      stopDesktopSync();
+      _updateObservability(SyncStatusState.deviceRevoked);
+      return;
+    }
+    if (auth.state != TerminalAuthState.authenticated || auth.credentials == null) {
+      _updateObservability(SyncStatusState.authenticationRequired);
+      return;
+    }
+
+    _isDesktopSyncRunning = true;
+    _updateObservability(SyncStatusState.syncing);
+    final engine = _desktopSyncEngine ??= createSyncEngine();
+
+    try {
+      final db = await DatabaseService.instance.database;
+      await engine.pushPendingQueue(
+        db: db,
+        loadRecord: (table, recordId) async {
+          final rows = await db.query(table, where: 'id = ?', whereArgs: [recordId], limit: 1);
+          return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
+        },
+      );
+
+      for (final table in kSyncTableOrder) {
+        await engine.pullTable(
+          db: db,
+          table: table,
+          applyDoc: (txn, tbl, doc) async {
+            await DatabaseService.instance.restoreRecord(tbl, doc, executor: txn);
+          },
+        );
+      }
+
+      _lastDesktopSync = DateTime.now();
+      final snap = await engine.getObservabilitySnapshot(
+        db,
+        lastSuccessfulSync: _lastDesktopSync,
+      );
+      _setObservabilitySnapshot(snap);
+    } on TerminalRevokedException {
+      stopDesktopSync();
+      _updateObservability(SyncStatusState.deviceRevoked);
+    } on SyncAuthRequiredException {
+      _updateObservability(SyncStatusState.authenticationRequired);
+    } on SyncNetworkException {
+      _updateObservability(SyncStatusState.offline);
+    } catch (_) {
+      _updateObservability(SyncStatusState.failed);
+    } finally {
+      _isDesktopSyncRunning = false;
+    }
+  }
+
+  void _updateObservability(SyncStatusState state) {
+    if (_ref == null || _isDisposed) return;
+    try {
+      final current = _ref!.read(syncObservabilityProvider);
+      _ref!.read(syncObservabilityProvider.notifier).state = SyncObservabilitySnapshot(
+        state: state,
+        lastSuccessfulSync: _lastDesktopSync ?? current.lastSuccessfulSync,
+        pendingCount: current.pendingCount,
+        failedCount: current.failedCount,
+        conflictCount: current.conflictCount,
+        reconciliationCount: current.reconciliationCount,
+      );
+    } catch (_) {}
+  }
+
+  void _setObservabilitySnapshot(SyncObservabilitySnapshot snapshot) {
+    if (_ref == null || _isDisposed) return;
+    try {
+      _ref!.read(syncObservabilityProvider.notifier).state = snapshot;
+    } catch (_) {}
   }
 
   // Helper method for periodic pulls (doesn't set restoring status)

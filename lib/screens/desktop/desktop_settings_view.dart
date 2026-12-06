@@ -20,6 +20,7 @@ import '../../services/printing_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/windows_update_service.dart';
 import '../../widgets/update_dialog.dart';
+import '../../widgets/inventory/min_stock_settings_dialog.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
 import '../../utils/pos_l10n.dart';
@@ -1047,10 +1048,16 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               onChanged: (val) => notifier.updateAutoPrintReceipt(val),
             ),
             SwitchListTile(
-              title: const Text('Kick Cash Drawer on Cash Sale', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Sends pulse signal to open connected cash drawer automatically'),
+              title: const Text('Kick Cash Drawer on Cash Sale Complete', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Opens the cash drawer once when a cash transaction finishes (turn off if your printer driver already kicks on print)'),
               value: settings.autoOpenCashDrawerOnSaleComplete,
               onChanged: (val) => notifier.updateAutoOpenCashDrawerOnSaleComplete(val),
+            ),
+            SwitchListTile(
+              title: const Text('Open Cash Drawer on Checkout Start (Optional)', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Opens the cash drawer when switching to or starting Cash checkout instead of waiting until sale completion'),
+              value: settings.autoOpenCashDrawerOnCashStart,
+              onChanged: (val) => notifier.updateAutoOpenCashDrawerOnCashStart(val),
             ),
             const SizedBox(height: 24),
 
@@ -1420,14 +1427,26 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: TextField(
-                    controller: _lowStockCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Low Stock Alert Threshold',
-                      hintText: '10',
-                      border: OutlineInputBorder(),
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _lowStockCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Low Stock Alert Threshold',
+                            hintText: '10',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.done_all_rounded, size: 16),
+                        label: const Text('Apply All'),
+                        onPressed: () => MinStockSettingsDialog.show(context),
+                      ),
+                    ],
                   ),
                 ),
               ],

@@ -33,7 +33,7 @@ void main() {
         entityCode: '1',
       );
 
-      expect(settings.autoOpenCashDrawerOnCashStart, isTrue);
+      expect(settings.autoOpenCashDrawerOnCashStart, isFalse);
       expect(settings.autoOpenCashDrawerOnSaleComplete, isTrue);
       expect(settings.cashDrawerTriggerType, equals('printer'));
       expect(settings.cashDrawerComPort, equals('COM1'));

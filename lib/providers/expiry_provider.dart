@@ -280,11 +280,14 @@ class ExpiryActions {
       );
     } else {
       // Non-batch product: adjust product stock directly
+      final formattedNotes = reason.toLowerCase() == 'returned to supplier'
+          ? 'Write-off: Returned to Supplier${notes != null && notes.isNotEmpty ? " — $notes" : ""}'
+          : 'Wastage ($reason): ${notes ?? "Inventory expiry adjustment"}';
       await DatabaseService.instance.adjustStock(
         productId: item.productId,
         branchId: branchId,
         quantityChange: -quantity,
-        notes: 'Wastage ($reason): ${notes ?? "Inventory expiry adjustment"}',
+        notes: formattedNotes,
         employeeId: employeeId,
       );
     }

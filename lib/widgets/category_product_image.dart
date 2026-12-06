@@ -299,7 +299,17 @@ class CategoryProductImage extends StatelessWidget {
       case 'Tobacco & Alcohol':
         return const [Color(0xFF57534E), Color(0xFF44403C), Color(0xFF292524)]; // Warm smoke
       default:
-        return const [Color(0xFF475569), Color(0xFF334155), Color(0xFF1E293B)]; // Refined slate
+        const gradients = [
+          [Color(0xFF2563EB), Color(0xFF1D4ED8), Color(0xFF1E40AF)], // Blue
+          [Color(0xFF10B981), Color(0xFF059669), Color(0xFF047857)], // Emerald
+          [Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFFB45309)], // Amber
+          [Color(0xFFEF4444), Color(0xFFDC2626), Color(0xFFB91C1C)], // Red
+          [Color(0xFF8B5CF6), Color(0xFF7C3AED), Color(0xFF6D28D9)], // Violet
+          [Color(0xFFEC4899), Color(0xFFDB2777), Color(0xFFBE185D)], // Pink
+          [Color(0xFF06B6D4), Color(0xFF0891B2), Color(0xFF0E7490)], // Cyan
+          [Color(0xFFF97316), Color(0xFFEA580C), Color(0xFFC2410C)], // Orange
+        ];
+        return gradients[category.hashCode.abs() % gradients.length];
     }
   }
 }

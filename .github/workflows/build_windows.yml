@@ -89,8 +89,8 @@ jobs:
       - name: Upload Windows Setup Installer
         uses: actions/upload-artifact@v4
         with:
-          name: QuickBill-Setup-1.0.6.11
-          path: build\windows_installer\QuickBill-Setup-1.0.6.11.exe
+          name: QuickBill-Setup-1.1.0
+          path: build\windows_installer\QuickBill-Setup-1.1.0.exe
 
       - name: Upload Windows Portable Zip
         uses: actions/upload-artifact@v4
@@ -102,23 +102,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.6.11' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.0.6.11 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.0' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.0 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release 1.0.6.11
+            ## QuickBill POS Windows Desktop Release v1.1.0
             
-            ### ✨ What's New & Reliability Fixes:
-            - **Startup Reliability & Diagnostics**: Resolved startup stalling on Intel Core i5-2400 (Sandy Bridge) and older Intel HD Graphics hardware. Persistent diagnostic logging to `%LOCALAPPDATA%\QuickBill\logs\startup.log`.
-            - **Universal CPU Compatibility**: Compiled with standard baseline x86-64 instructions (SSE2) to eliminate `0xC000001D` (`STATUS_ILLEGAL_INSTRUCTION`) exceptions.
-            - **Zero Data Loss Guarantee**: Local SQLite database in `%APPDATA%` is 100% preserved during upgrades from v1.0.6.10 to v1.0.6.11.
-            - **Automatic Cloud Updates**: Streamlined background update checks via Cloud Firestore and Firebase Storage.
-            - **Thermal Receipt & Multi-Mode POS**: Sinhala transliteration, Excel inventory grid, batch expiry tracking, and opt-in VAT support.
+            ### ✨ What's New:
+            - **Sales & Invoices CSV Import**: Import historical or external POS bills via CSV with multi-row bill grouping, product/barcode matching, duplicate handling, and safe historical mode (preserves live stock by default).
+            - **Batch-Aware Inventory & Expiry Foundation**: FIFO/FEFO batch allocation, supplier returns & wastage tracking, min-stock bulk configuration, and barcode batch lookup.
+            - **Multi-Mode Pack/Loose Selling & Sinhala Shopkeeper UX**: Clear pack-vs-unit checkout safeguards, Sinhala/English toggleable Singlish transliteration input, and everyday shopkeeper-friendly wording.
+            - **Cashier Box & Dashboard Accuracy**: Fixed duplicate cash drawer trigger after transaction completion and upgraded Desktop Dashboard Pulse & All Reports analytics.
+            - **Windows Reliability & Compatibility**: Standard x86-64 SSE2 build (safe on older CPUs like Intel Core i5-2400), bundled `sqlite3.dll` + VC++ runtime DLLs, and `%APPDATA%` local SQLite preservation on upgrade.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.0.6.11.exe` (Full setup wizard, start menu & desktop shortcuts, auto-configures VC++ runtime)
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.0.exe` (Full setup wizard, start menu & desktop shortcuts, auto-configures VC++ runtime)
             - **Portable Archive**: `quickbill_windows_x64.zip` (Pre-extracted portable package)
           files: |
-            build/windows_installer/QuickBill-Setup-1.0.6.11.exe
+            build/windows_installer/QuickBill-Setup-1.1.0.exe
             quickbill_windows_x64.zip
           draft: false
           prerelease: false

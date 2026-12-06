@@ -11,6 +11,7 @@ import '../home/home_screen.dart';
 import '../../models/cart_item.dart';
 import '../../models/employee.dart';
 import '../../models/product.dart';
+import '../../models/product_batch.dart';
 import '../../models/customer.dart';
 import '../../models/sale_item.dart';
 import '../../providers/sale_provider.dart';
@@ -35,6 +36,7 @@ import '../../widgets/category_product_image.dart';
 import '../../widgets/store_logo_widget.dart';
 import '../../widgets/receipt/receipt_preview_dialog.dart';
 import '../billing/quick_item_sheet.dart';
+import '../billing/batch_selection_sheet.dart';
 import '../customers/customer_list_screen.dart';
 import '../reports/reports_screen.dart';
 import '../reports/sales_report_screen.dart';
@@ -45,6 +47,8 @@ import '../settings/settings_screen.dart';
 import '../../services/sinhala_search_service.dart';
 import '../../services/sinhala_transliteration_service.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
+import '../../widgets/sinhala_input_field.dart';
+import '../../widgets/pos/empty_cart_mini_game.dart';
 import '../settings/employee_list_screen.dart';
 import '../stock/add_batch_screen.dart';
 import '../stock/add_product_screen.dart';
@@ -85,6 +89,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   String _searchQuery = '';
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   bool _showCashierPanel = false;
 
   // View Options (Grid vs List, Column count)
@@ -408,8 +413,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   bool _handleKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
 
+    // Only process POS shortcuts & barcode buffer when POS tab (index 0) is active
+    if (!mounted || ref.read(desktopNavIndexProvider) != 0) {
+      return false;
+    }
+
     // Do not process global POS shortcuts if a modal/dialog or other route is currently pushed on top
-    if (mounted && ModalRoute.of(context)?.isCurrent != true) {
+    if (ModalRoute.of(context)?.isCurrent != true) {
       return false;
     }
 
@@ -625,13 +635,22 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
     if (result.isSuccess) {
       _showBarcodeSnack(result.message);
-    } else {
+    } else if (result.requiresBatchSelection && result.product != null && mounted) {
+      final selectedBatch = await BatchSelectionSheet.show(context, result.product!);
+      if (selectedBatch != null && mounted) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        await _addBatchProductToCart(result.product!, selectedBatch, isDark: isDark);
+        _showBarcodeSnack('✓ ${result.product!.sinhalaOrName} (${selectedBatch.batchNumber}) added');
+      }
+    } else if (result.product == null) {
       _showBarcodeSnack(
-        '⚠ Product not found: ${result.barcode}',
+        result.message,
         isError: true,
         actionLabel: '+ Register Product',
         onAction: () => _openAddProduct(initialBarcode: result.barcode),
       );
+    } else {
+      _showBarcodeSnack(result.message, isError: true);
     }
   }
 
@@ -1303,6 +1322,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                         ),
                         child: SinglishTextField(
                           controller: _searchController,
+                          inputFormatters: [_searchSinhalaFormatter],
                           focusNode: _searchFocusNode,
                           showSuggestionBanner: false,
                           showConvertBadge: false,
@@ -1316,8 +1336,44 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             hintText: l10n.searchHint,
                             hintStyle: GoogleFonts.notoSansSinhala(color: hintColor, fontSize: 13),
                             prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF10B981), size: 20),
-                            suffixIcon: _searchController.text.isNotEmpty
-                                ? IconButton(
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    _searchSinhalaFormatter.enabled =
+                                        !_searchSinhalaFormatter.enabled;
+                                  }),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: _searchSinhalaFormatter.enabled
+                                          ? Colors.teal.withValues(alpha: 0.15)
+                                          : Colors.grey.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: _searchSinhalaFormatter.enabled
+                                            ? Colors.teal
+                                            : Colors.grey.shade400,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _searchSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: _searchSinhalaFormatter.enabled
+                                            ? Colors.teal.shade800
+                                            : Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (_searchController.text.isNotEmpty)
+                                  IconButton(
                                     icon: const Icon(Icons.clear_rounded, size: 18),
                                     color: hintColor,
                                     onPressed: () {
@@ -1325,30 +1381,26 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                       setState(() => _searchQuery = '');
                                     },
                                   )
-                                : Container(
-                                    margin: const EdgeInsets.only(right: 12),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
-                                            borderRadius: BorderRadius.circular(6),
-                                            border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
-                                          ),
-                                          child: Text(
-                                            'F2',
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                              color: hintColor,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                else
+                                  Container(
+                                    margin: const EdgeInsets.only(right: 10),
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: Text(
+                                      'F2',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: hintColor,
+                                      ),
                                     ),
                                   ),
+                              ],
+                            ),
                             filled: true,
                             fillColor: inputBg,
                             border: OutlineInputBorder(
@@ -1709,7 +1761,88 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     );
   }
 
-  void _onProductSelected(Product product, bool isDark) {
+  Future<void> _addBatchProductToCart(
+    Product product,
+    ProductBatch selectedBatch, {
+    required bool isDark,
+    String searchQuery = '',
+  }) async {
+    final unitPrice = selectedBatch.sellingPrice ?? product.price;
+    if (product.hasMultipleSellingModes || product.isVariableQuantity) {
+      final parsed = SinhalaSearchService.parseSearchQuery(searchQuery);
+      if (parsed.hasQuantitySpec && parsed.quantity != null) {
+        final isPack = parsed.sellingMode == 'pack';
+        ref.read(cartProvider.notifier).addProduct(
+          product,
+          quantity: parsed.quantity!,
+          unit: parsed.unit,
+          sellingMode: parsed.sellingMode,
+          customPrice: isPack ? product.packPrice : unitPrice,
+          batch: selectedBatch,
+        );
+      } else {
+        await VariableQuantityDialog.show(
+          context,
+          product: product,
+          isDark: isDark,
+          onConfirmed: (qty, unit, {sellingMode, packSize, packSizeUnit, customPrice}) {
+            final isPack = sellingMode == 'pack';
+            ref.read(cartProvider.notifier).addProduct(
+              product,
+              quantity: qty,
+              unit: unit,
+              sellingMode: sellingMode,
+              packSize: packSize,
+              packSizeUnit: packSizeUnit,
+              customPrice: isPack
+                  ? (customPrice ?? product.packPrice)
+                  : (selectedBatch.sellingPrice ?? customPrice ?? product.price),
+              batch: selectedBatch,
+            );
+          },
+        );
+      }
+      return;
+    }
+
+    if (product.allowPack && !product.allowLoose && product.packPrice != null && product.packPrice! > 0) {
+      ref.read(cartProvider.notifier).addProduct(
+        product,
+        unit: product.packUnit.isNotEmpty ? product.packUnit : 'pack',
+        sellingMode: 'pack',
+        packSize: product.packSize,
+        packSizeUnit: product.packSizeUnit,
+        customPrice: product.packPrice,
+        batch: selectedBatch,
+      );
+      return;
+    }
+
+    ref.read(cartProvider.notifier).addProduct(
+      product,
+      customPrice: unitPrice,
+      batch: selectedBatch,
+    );
+  }
+
+  Future<void> _onProductSelected(Product product, bool isDark) async {
+    if (product.type == 'product' && product.calculatedStock <= 0) {
+      _showBarcodeSnack('⚠️ Out of stock: ${product.sinhalaOrName}', isError: true);
+      return;
+    }
+
+    if (product.trackBatches) {
+      final selectedBatch = await BatchSelectionSheet.show(context, product);
+      if (selectedBatch == null || !mounted) return;
+      await _addBatchProductToCart(
+        product,
+        selectedBatch,
+        isDark: isDark,
+        searchQuery: _searchController.text,
+      );
+      return;
+    }
+
     final parsed = SinhalaSearchService.parseSearchQuery(_searchController.text);
     if (product.hasMultipleSellingModes || product.isVariableQuantity) {
       if (parsed.hasQuantitySpec && parsed.quantity != null) {
@@ -1987,19 +2120,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           Expanded(
             child: cart.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.shopping_cart_outlined,
-                            size: 48, color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
-                        const SizedBox(height: 12),
-                        Text(l10n.cartIsEmpty,
-                            style: GoogleFonts.notoSansSinhala(color: isDark ? Colors.white24 : const Color(0xFF94A3B8))),
-                        const SizedBox(height: 6),
-                        Text(l10n.scanOrTapProduct,
-                            style: GoogleFonts.notoSansSinhala(
-                                fontSize: 12, color: isDark ? Colors.white.withValues(alpha: 0.18) : const Color(0xFF94A3B8))),
-                      ],
+                    child: EmptyCartMiniGame(
+                      isDark: isDark,
+                      emptyTitle: l10n.cartIsEmpty,
+                      emptySubtitle: l10n.scanOrTapProduct,
                     ),
                   )
                 : ListView.separated(
@@ -2026,11 +2150,41 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     isDark: isDark),
                 if (totalItemDiscount > 0) ...[
                   const SizedBox(height: 6),
-                  _TotalRow(
-                    label: 'Item Discounts',
-                    value: '-${Formatters.currency(totalItemDiscount)}',
-                    color: Colors.amber,
-                    isDark: isDark,
+                  InkWell(
+                    onTap: () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Remove Discounts?'),
+                          content: Text(
+                            'There is a discount of ${Formatters.currency(totalItemDiscount)}. Do you want to remove all discounts?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(false),
+                              child: const Text('Keep'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.of(ctx).pop(true),
+                              child: const Text('Remove All'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm == true) {
+                        final items = ref.read(cartProvider);
+                        ref.read(cartProvider.notifier).state = [
+                          for (final item in items) item.copyWith(discount: 0),
+                        ];
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: _TotalRow(
+                      label: 'Item Discounts (Tap to clear)',
+                      value: '-${Formatters.currency(totalItemDiscount)}',
+                      color: Colors.amber,
+                      isDark: isDark,
+                    ),
                   ),
                 ],
                 if (isVatEnabled && totalVat > 0) ...[
@@ -2540,7 +2694,11 @@ void _showProductActionSheet(BuildContext context, WidgetRef ref, Product produc
                   color: Colors.orange.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.inventory_2_rounded, color: Colors.orange, size: 20),
+                child: Icon(
+                  CategoryIconUtil.getIconForCategory(product.category),
+                  color: CategoryIconUtil.getColorForCategory(product.category),
+                  size: 20,
+                ),
               ),
               title: Text('Add / Manage Batches', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: isDark ? Colors.white : const Color(0xFF0F172A))),
               subtitle: Text('Add expiry dates and batch lot tracking', style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white54 : Colors.black54)),
@@ -3558,6 +3716,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
   final _customerTinController = TextEditingController();
   final _customerVatController = TextEditingController();
   bool _isProcessing = false;
+  bool _drawerOpenedForSale = false;
 
   @override
   void initState() {
@@ -3566,10 +3725,13 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     _invoiceType = settings.vatInvoiceMode;
     final initialBreakdown = _getTaxBreakdown();
     _cashController.text = initialBreakdown.grandTotal.toStringAsFixed(0);
-    // Automatically eject cash drawer on desktop when starting cash payment function
+    // Automatically eject cash drawer on desktop when starting cash payment (at most once per sale)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        if (_paymentMethod == 'cash' && settings.autoOpenCashDrawerOnCashStart) {
+        if (_paymentMethod == 'cash' &&
+            settings.autoOpenCashDrawerOnCashStart &&
+            !_drawerOpenedForSale) {
+          _drawerOpenedForSale = true;
           CashDrawerService.instance.openCashDrawer(settings);
         }
       }
@@ -3708,8 +3870,11 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
         customerVatNumber: _customerVatController.text.trim().isEmpty ? null : _customerVatController.text.trim(),
       );
 
-      // Eject cash drawer upon completing cash sale if enabled
-      if (_paymentMethod == 'cash' && settings.autoOpenCashDrawerOnSaleComplete) {
+      // Eject cash drawer upon completing cash sale if enabled and not already opened for this checkout
+      if (_paymentMethod == 'cash' &&
+          settings.autoOpenCashDrawerOnSaleComplete &&
+          !_drawerOpenedForSale) {
+        _drawerOpenedForSale = true;
         CashDrawerService.instance.openCashDrawer(settings);
       }
 
@@ -4001,7 +4166,9 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                       setState(() => _paymentMethod = 'cash');
                       if (wasNotCash) {
                         final settings = ref.read(settingsProvider);
-                        if (settings.autoOpenCashDrawerOnCashStart) {
+                        if (settings.autoOpenCashDrawerOnCashStart &&
+                            !_drawerOpenedForSale) {
+                          _drawerOpenedForSale = true;
                           CashDrawerService.instance.openCashDrawer(settings);
                         }
                       }
@@ -4670,7 +4837,8 @@ class _QuickCustomItemDialog extends StatefulWidget {
 }
 
 class _QuickCustomItemDialogState extends State<_QuickCustomItemDialog> {
-  final _nameController = TextEditingController(text: 'Custom Item');
+  final _nameController = TextEditingController();
+  final _nameSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   final _priceController = TextEditingController();
   final _qtyController = TextEditingController(text: '1');
   final _formKey = GlobalKey<FormState>();
@@ -4731,23 +4899,51 @@ class _QuickCustomItemDialogState extends State<_QuickCustomItemDialog> {
               const SizedBox(height: 20),
               TextFormField(
                 controller: _nameController,
-                style: GoogleFonts.inter(color: textColor),
+                inputFormatters: [_nameSinhalaFormatter],
+                style: GoogleFonts.notoSansSinhala(color: textColor),
                 decoration: InputDecoration(
-                  labelText: 'Item Name / Description',
-                  hintText: 'e.g. Service / Loose Item',
+                  labelText: 'Item Name / Description (Optional)',
+                  hintText: 'Custom Item (e.g. Service / Loose Item)',
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  suffixIcon: SinhalaConvertSuffix(
-                    controller: _nameController,
-                    isDark: isDark,
-                    onConverted: () => setState(() {}),
+                  suffixIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: () => setState(() {
+                          _nameSinhalaFormatter.enabled =
+                              !_nameSinhalaFormatter.enabled;
+                        }),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          margin: const EdgeInsets.only(right: 8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _nameSinhalaFormatter.enabled
+                                ? Colors.teal.withValues(alpha: 0.15)
+                                : Colors.grey.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _nameSinhalaFormatter.enabled
+                                  ? Colors.teal
+                                  : Colors.grey.shade400,
+                            ),
+                          ),
+                          child: Text(
+                            _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _nameSinhalaFormatter.enabled
+                                  ? (isDark ? Colors.tealAccent : Colors.teal.shade800)
+                                  : (isDark ? Colors.white70 : Colors.grey.shade700),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                validator: (v) => v?.trim().isEmpty == true ? 'Enter item name' : null,
-              ),
-              SinhalaSuggestionBanner(
-                controller: _nameController,
-                isDark: isDark,
-                onApplied: () => setState(() {}),
               ),
               const SizedBox(height: 16),
               Row(
@@ -4813,7 +5009,8 @@ class _QuickCustomItemDialogState extends State<_QuickCustomItemDialog> {
                     label: Text('Add to Cart', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
                     onPressed: () {
                       if (_formKey.currentState?.validate() == true) {
-                        final name = _nameController.text.trim();
+                        final rawName = _nameController.text.trim();
+                        final name = rawName.isEmpty ? 'Custom Item' : rawName;
                         final price = double.parse(_priceController.text.trim());
                         final qty = double.parse(_qtyController.text.trim());
                         widget.onAdd(name, price, qty);
@@ -5000,57 +5197,28 @@ class _QuickStockPriceDialogState extends ConsumerState<_QuickStockPriceDialog> 
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // Product Name (English & Sinhala)
-                      TextFormField(
+                      SinglishTextFormField(
                         controller: _nameController,
+                        showSuggestionBanner: false,
                         style: GoogleFonts.inter(color: textColor, fontSize: 13),
                         decoration: InputDecoration(
                           labelText: 'Product Name (English / Base)',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          suffixIcon: SinhalaConvertSuffix(
-                            controller: _nameController,
-                            isDark: isDark,
-                            onConverted: () {
-                              final sinhala = SinhalaTransliterationService.transliterate(_nameController.text);
-                              if (_nameSinhalaController.text.trim().isEmpty) {
-                                _nameSinhalaController.text = sinhala;
-                              }
-                              setState(() {});
-                            },
-                          ),
                         ),
                         validator: (v) => v?.trim().isEmpty == true ? 'Required' : null,
                       ),
-                      SinhalaSuggestionBanner(
-                        controller: _nameController,
-                        isDark: isDark,
-                        onApplied: () {
-                          if (_nameSinhalaController.text.trim().isEmpty) {
-                            _nameSinhalaController.text = _nameController.text;
-                          }
-                          setState(() {});
-                        },
-                      ),
                       const SizedBox(height: 12),
-                      TextFormField(
+                      SinglishTextFormField(
                         controller: _nameSinhalaController,
+                        showSuggestionBanner: false,
                         style: GoogleFonts.notoSansSinhala(color: textColor, fontSize: 13),
                         decoration: InputDecoration(
                           labelText: 'Sinhala Name (සිංහල නම)',
                           hintText: 'e.g. කිරි තේ / සුදු සීනි',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          suffixIcon: SinhalaConvertSuffix(
-                            controller: _nameSinhalaController,
-                            isDark: isDark,
-                            onConverted: () => setState(() {}),
-                          ),
                         ),
-                      ),
-                      SinhalaSuggestionBanner(
-                        controller: _nameSinhalaController,
-                        isDark: isDark,
-                        onApplied: () => setState(() {}),
                       ),
                       const SizedBox(height: 16),
 

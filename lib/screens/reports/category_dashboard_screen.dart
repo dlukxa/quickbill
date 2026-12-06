@@ -599,17 +599,37 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
                       sectionsSpace: 3,
                       centerSpaceRadius: 42,
                       sections: [
-                        ...topSlices.map((item) {
-                          final cat = item['category'] as String? ?? 'General';
+                        ...topSlices.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final item = entry.value;
                           final val = _chartView == 'valuation'
                               ? ((item['retail_value'] as num?)?.toDouble() ?? 0)
                               : ((item['sales_revenue'] as num?)?.toDouble() ?? 0);
-                          final color = CategoryIconUtil.getColorForMainCategory(cat);
+                          const vibrantPalette = [
+                            Color(0xFF2563EB), // Blue
+                            Color(0xFF10B981), // Emerald
+                            Color(0xFFF59E0B), // Amber
+                            Color(0xFFEF4444), // Red
+                            Color(0xFF8B5CF6), // Violet
+                            Color(0xFFEC4899), // Pink
+                            Color(0xFF06B6D4), // Cyan
+                            Color(0xFFF97316), // Orange
+                          ];
+                          final pct = baseTotal > 0 ? (val / baseTotal) : 0.0;
+                          final color = pct > 0.05
+                              ? vibrantPalette[idx % vibrantPalette.length]
+                              : vibrantPalette[idx % vibrantPalette.length]
+                                  .withValues(alpha: 0.55);
                           return PieChartSectionData(
                             value: val,
                             color: color,
-                            title: '',
-                            radius: 35,
+                            title: pct > 0.05 ? '${(pct * 100).toStringAsFixed(0)}%' : '',
+                            titleStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                            radius: pct > 0.05 ? 38 : 32,
                           );
                         }),
                         if (remainderVal > 0)

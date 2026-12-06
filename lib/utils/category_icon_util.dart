@@ -278,7 +278,24 @@ class CategoryIconUtil {
       case 'Automotive':           return Icons.directions_car;
       case 'Other':                return Icons.category;
 
-      default: return Icons.inventory_2;
+      default:
+        final c = category.toLowerCase();
+        if (c.contains('පුද්ගලික') || c.contains('සත්කාර')) return Icons.face_retouching_natural;
+        if (c.contains('රූපලාවන්‍ය')) return Icons.spa_rounded;
+        if (c.contains('පළතුරු') || c.contains('එළවළු')) return Icons.eco_rounded;
+        if (c.contains('බීම')) return Icons.local_drink_rounded;
+        if (c.contains('සීනි') || c.contains('බිස්කට්') || c.contains('බේකරි')) return Icons.cookie_rounded;
+        if (c.contains('ආහාර') || c.contains('සිල්ලර')) return Icons.shopping_basket_rounded;
+        if (c.contains('මස්') || c.contains('මාළු')) return Icons.set_meal_rounded;
+        if (c.contains('ඖෂධ') || c.contains('බෙහෙත්')) return Icons.medication_rounded;
+        if (c.contains('ඇඳුම්') || c.contains('පැළඳුම්')) return Icons.checkroom_rounded;
+        if (c.contains('විදුලි') || c.contains('ඉලෙක්ට්‍රොනික්')) return Icons.electrical_services_rounded;
+        if (c.contains('පොත්') || c.contains('ලිපි')) return Icons.menu_book_rounded;
+        if (c.contains('සෙල්ලම්')) return Icons.toys_rounded;
+        if (c.contains('සුරතල්')) return Icons.pets_rounded;
+        if (c.contains('මෝටර්') || c.contains('වාහන')) return Icons.directions_car_rounded;
+        if (c.contains('සේවා')) return Icons.build_rounded;
+        return Icons.category_rounded;
     }
   }
 
@@ -385,7 +402,18 @@ class CategoryIconUtil {
       case 'Automotive':           return const Color(0xFF546E7A);
       case 'Other':                return const Color(0xFF9E9E9E);
 
-      default: return const Color(0xFF78909C);
+      default:
+        const palette = [
+          Color(0xFF2563EB), // Blue
+          Color(0xFF10B981), // Emerald
+          Color(0xFFF59E0B), // Amber
+          Color(0xFFEF4444), // Red
+          Color(0xFF8B5CF6), // Violet
+          Color(0xFFEC4899), // Pink
+          Color(0xFF06B6D4), // Cyan
+          Color(0xFFF97316), // Orange
+        ];
+        return palette[category.hashCode.abs() % palette.length];
     }
   }
 }

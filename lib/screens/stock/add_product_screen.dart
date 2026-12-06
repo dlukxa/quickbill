@@ -28,8 +28,16 @@ import '../../services/local_media_storage_service.dart';
 import '../../providers/supplier_provider.dart';
 import '../../services/sinhala_search_service.dart';
 import '../../services/sinhala_transliteration_service.dart';
+import '../../models/product_batch.dart';
+import '../../models/discount.dart';
+import '../../providers/batch_provider.dart';
+import '../../providers/discount_provider.dart';
+import '../../services/database_service.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
+import '../../widgets/sinhala_input_field.dart';
+import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
 import '../../utils/category_search_util.dart';
+import '../../utils/pos_l10n.dart';
 
 class AddProductScreen extends ConsumerStatefulWidget {
   final Product? product;
@@ -66,6 +74,11 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   String _selectedUnit = 'pcs';
   String _productType = 'product';
   bool _trackBatches = false;
+  DateTime? _mfgDate;
+  DateTime? _expDate;
+  final _discountController = TextEditingController();
+  String _discountType = 'fixed'; // 'fixed' | 'percentage'
+  final _nameSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   int? _selectedSupplierId;
   bool _isSubmitting = false;
   String? _imagePath;
@@ -121,8 +134,12 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       if (_nameSinhalaController.text.isNotEmpty || _nameEnglishController.text.isNotEmpty || _searchAliasesController.text.isNotEmpty) {
         _showAdvancedBilingual = true;
       }
-    } else if (widget.initialBarcode != null && widget.initialBarcode!.isNotEmpty) {
-      _barcodeController.text = widget.initialBarcode!;
+    } else {
+      final defaultMin = ref.read(settingsProvider).lowStockThreshold.toDouble();
+      _minStockController.text = defaultMin.toString();
+      if (widget.initialBarcode != null && widget.initialBarcode!.isNotEmpty) {
+        _barcodeController.text = widget.initialBarcode!;
+      }
     }
     _nameController.addListener(_onNameChanged);
   }
@@ -353,6 +370,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final posL10n = PosL10n.of(settings.languageCode);
     final isRetailOrGrocery = settings.businessType == 'Retail' || settings.businessType == 'Grocery';
 
     return Scaffold(
@@ -476,18 +494,47 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                         ],
                         TextFormField(
                           controller: _nameController,
+                          inputFormatters: [_nameSinhalaFormatter],
                           decoration: InputDecoration(
                             labelText: AppLocalizations.of(context)!.productNameLabel,
                             hintText: 'උදා: කිරි තේ / Milk Tea / White Sugar',
-                            suffixIcon: SinhalaConvertSuffix(
-                              controller: _nameController,
-                              onConverted: () {
-                                final sinhala = SinhalaTransliterationService.transliterate(_nameController.text);
-                                if (_nameSinhalaController.text.trim().isEmpty) {
-                                  _nameSinhalaController.text = sinhala;
-                                }
-                                setState(() {});
-                              },
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    _nameSinhalaFormatter.enabled =
+                                        !_nameSinhalaFormatter.enabled;
+                                  }),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: _nameSinhalaFormatter.enabled
+                                          ? Colors.teal.withValues(alpha: 0.15)
+                                          : Colors.grey.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: _nameSinhalaFormatter.enabled
+                                            ? Colors.teal
+                                            : Colors.grey.shade400,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: _nameSinhalaFormatter.enabled
+                                            ? Colors.teal.shade800
+                                            : Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             helperText: _nameController.text.trim().isNotEmpty
                                 ? (SinhalaTransliterationService.isSinhala(_nameController.text)
@@ -793,10 +840,38 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                   hintText: '0.00',
                                   prefixText: '${globalAppRegion.currencySymbol} ',
                                   suffixText: '/ $_selectedUnit',
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Calculate unit cost from pack/box cost',
+                                    icon: const Icon(Icons.calculate_outlined, size: 19),
+                                    onPressed: _showPackCostCalculatorDialog,
+                                  ),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onChanged: (_) => setState(() {}),
                               ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(Icons.info_outline_rounded, size: 14, color: context.subText),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                posL10n.unitPricingHelper(_selectedUnit),
+                                style: GoogleFonts.inter(fontSize: 11.5, color: context.subText),
+                              ),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: _showPackCostCalculatorDialog,
+                              icon: const Icon(Icons.calculate_outlined, size: 15),
+                              label: Text(posL10n.packToUnitCostBtn, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                             ),
                           ],
                         ),
@@ -807,45 +882,139 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                             if (pPrice <= 0) return const SizedBox.shrink();
                             final profit = pCost != null ? pPrice - pCost : pPrice;
                             final margin = pPrice > 0 && pCost != null ? ((profit / pPrice) * 100) : 100.0;
-                            return Container(
-                              margin: const EdgeInsets.only(top: 14),
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [
-                                    const Color(0xFF10B981).withValues(alpha: 0.15),
-                                    const Color(0xFF059669).withValues(alpha: 0.08),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.3)),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
+                            final isLoss = profit < 0;
+                            final bannerColor = isLoss ? Colors.redAccent : const Color(0xFF10B981);
+                            return Column(
+                              children: [
+                                Container(
+                                  margin: const EdgeInsets.only(top: 12),
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        bannerColor.withValues(alpha: 0.15),
+                                        bannerColor.withValues(alpha: 0.08),
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: bannerColor.withValues(alpha: 0.35)),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      const Icon(Icons.trending_up_rounded, color: Color(0xFF10B981), size: 18),
+                                      Flexible(
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              isLoss ? Icons.trending_down_rounded : Icons.trending_up_rounded,
+                                              color: bannerColor,
+                                              size: 18,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Flexible(
+                                              child: Text(
+                                                posL10n.estimatedProfitPerUnit(
+                                                  '${globalAppRegion.currencySymbol} ${profit.toStringAsFixed(2)}',
+                                                  _selectedUnit,
+                                                ),
+                                                style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w700, color: bannerColor),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                       const SizedBox(width: 8),
-                                      Text(
-                                        'Estimated Profit: ${globalAppRegion.currencySymbol} ${profit.toStringAsFixed(2)} / $_selectedUnit',
-                                        style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w700, color: const Color(0xFF10B981)),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: bannerColor,
+                                          borderRadius: BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          '${margin.toStringAsFixed(1)}% ${posL10n.marginLabel}',
+                                          style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
+                                        ),
                                       ),
                                     ],
                                   ),
+                                ),
+                                if (isLoss && pCost != null) ...[
+                                  const SizedBox(height: 10),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(14),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF10B981),
-                                      borderRadius: BorderRadius.circular(20),
+                                      color: Colors.amber.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
                                     ),
-                                    child: Text(
-                                      '${margin.toStringAsFixed(1)}% Margin',
-                                      style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 20),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                posL10n.packCostWarningTitle,
+                                                style: GoogleFonts.plusJakartaSans(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          posL10n.packCostWarningBody(
+                                            '${globalAppRegion.currencySymbol} ${pCost.toStringAsFixed(2)}',
+                                            '${globalAppRegion.currencySymbol} ${pPrice.toStringAsFixed(2)}',
+                                            _selectedUnit,
+                                          ),
+                                          style: GoogleFonts.inter(fontSize: 12, color: context.subText),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Wrap(
+                                          spacing: 10,
+                                          runSpacing: 8,
+                                          children: [
+                                            ElevatedButton.icon(
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: Colors.amber.shade700,
+                                                foregroundColor: Colors.white,
+                                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                              ),
+                                              onPressed: _showPackCostCalculatorDialog,
+                                              icon: const Icon(Icons.calculate_outlined, size: 16),
+                                              label: Text(posL10n.divideByPackBtn),
+                                            ),
+                                            if (_productType == 'product' && !_allowPack)
+                                              OutlinedButton.icon(
+                                                onPressed: () {
+                                                  setState(() {
+                                                    _allowPack = true;
+                                                    if (_packCostPriceController.text.trim().isEmpty) {
+                                                      _packCostPriceController.text = _costPriceController.text.trim();
+                                                    }
+                                                  });
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(posL10n.packSellingEnabledToast),
+                                                    ),
+                                                  );
+                                                },
+                                                icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                                                label: Text(posL10n.enablePackSellingBtn),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
-                              ),
+                              ],
                             );
                           },
                         ),
@@ -865,18 +1034,20 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                               child: const Icon(Icons.swap_horizontal_circle_outlined, color: AppTheme.primaryBlue, size: 20),
                             ),
                             const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Selling Methods (Flexible Billing Modes)',
-                                  style: GoogleFonts.plusJakartaSans(fontSize: 15, fontWeight: FontWeight.w800),
-                                ),
-                                Text(
-                                  'Enable cashiers to sell loose (e.g. 250g, 500g) and/or in pre-packaged units',
-                                  style: GoogleFonts.inter(fontSize: 11, color: context.subText),
-                                ),
-                              ],
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    posL10n.sellingMethodsTitle,
+                                    style: GoogleFonts.plusJakartaSans(fontSize: 15, fontWeight: FontWeight.w800),
+                                  ),
+                                  Text(
+                                    posL10n.sellingMethodsSubtitle,
+                                    style: GoogleFonts.inter(fontSize: 11, color: context.subText),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -915,7 +1086,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Sell Loose / by Direct Units (e.g. 250g, 500g, 1kg)',
+                                        posL10n.sellLooseOptionTitle,
                                         style: GoogleFonts.plusJakartaSans(fontSize: 13.5, fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(height: 2),
@@ -965,12 +1136,12 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Sell as Pre-Packaged Item (e.g. 1kg Pack, 500g Pack)',
+                                        posL10n.sellPackOptionTitle,
                                         style: GoogleFonts.plusJakartaSans(fontSize: 13.5, fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        'Custom pack selling price with automatic bulk inventory deduction',
+                                        posL10n.sellPackOptionSub,
                                         style: GoogleFonts.inter(fontSize: 11.5, color: context.subText),
                                       ),
                                     ],
@@ -1002,7 +1173,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
                                         decoration: InputDecoration(
-                                          labelText: 'Pack Size',
+                                          labelText: posL10n.packSizeFieldLabel,
                                           hintText: '1.0',
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1015,7 +1186,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                       child: DropdownButtonFormField<String>(
                                         value: _packSizeUnit,
                                         decoration: InputDecoration(
-                                          labelText: 'Size Unit',
+                                          labelText: posL10n.sizeUnitFieldLabel,
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                         ),
@@ -1037,7 +1208,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                       child: DropdownButtonFormField<String>(
                                         value: _packUnit,
                                         decoration: InputDecoration(
-                                          labelText: 'Pack Unit',
+                                          labelText: posL10n.packUnitFieldLabel,
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                         ),
@@ -1063,7 +1234,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
                                         decoration: InputDecoration(
-                                          labelText: 'Pack Selling Price',
+                                          labelText: posL10n.packSellPriceFieldLabel,
                                           hintText: '0.00',
                                           prefixText: '${globalAppRegion.currencySymbol} ',
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1078,7 +1249,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600),
                                         decoration: InputDecoration(
-                                          labelText: 'Pack Cost Price',
+                                          labelText: posL10n.packCostPriceFieldLabel,
                                           hintText: '0.00',
                                           prefixText: '${globalAppRegion.currencySymbol} ',
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1297,36 +1468,105 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                           subtitle: Text(AppLocalizations.of(context)!.trackBatchesSubtitle),
                           value: _trackBatches,
                           activeColor: AppTheme.primaryGreen,
-                          onChanged: (val) {
+                          onChanged: (val) async {
                             setState(() => _trackBatches = val);
+                            if (val && widget.product?.id != null) {
+                              final existing = await DatabaseService.instance
+                                  .getProductBatches(widget.product!.id!);
+                              final qty = double.tryParse(_stockController.text.trim()) ??
+                                  widget.product!.stock;
+                              if (existing.isEmpty && qty > 0) {
+                                final buy = widget.product!.costPrice ?? 0;
+                                final sell = double.tryParse(_priceController.text.trim()) ??
+                                    widget.product!.price;
+                                await ref.read(batchActionsProvider).addBatch(
+                                      ProductBatch(
+                                        productId: widget.product!.id!,
+                                        batchNumber: 'INITIAL-${widget.product!.id}',
+                                        barcode: _barcodeController.text.trim(),
+                                        purchasePrice: buy,
+                                        sellingPrice: sell,
+                                        stock: qty,
+                                        productionDate: _mfgDate,
+                                        expiryDate: _expDate,
+                                        purchaseDate: DateTime.now(),
+                                        branchId: widget.product!.branchId,
+                                      ),
+                                    );
+                                if (mounted) setState(() {});
+                              }
+                            }
                           },
                         ),
                         if (_trackBatches) ...[
                           const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primaryGreen.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.info_outline, size: 20, color: AppTheme.primaryGreen),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    AppLocalizations.of(context)!.batchStockNote,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 12, 
-                                      color: context.onSurface.withValues(alpha: 0.7),
-                                      fontWeight: FontWeight.w500,
+                          if (widget.product?.id == null)
+                            Text(
+                              'Save the product first, then you can add batches here.',
+                              style: TextStyle(fontSize: 12, color: context.onSurface.withValues(alpha: 0.7)),
+                            )
+                          else
+                            FutureBuilder<List<ProductBatch>>(
+                              future: DatabaseService.instance.getProductBatches(widget.product!.id!),
+                              builder: (context, snapshot) {
+                                final batches = snapshot.data ?? const <ProductBatch>[];
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Batches (${batches.length})',
+                                          style: const TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                        ElevatedButton.icon(
+                                          onPressed: () async {
+                                            final added = await showDialog<bool>(
+                                              context: context,
+                                              builder: (_) => QuickAddBatchDialog(
+                                                product: widget.product!,
+                                                defaultBarcode: _barcodeController.text.trim(),
+                                              ),
+                                            );
+                                            if (added == true && mounted) setState(() {});
+                                          },
+                                          icon: const Icon(Icons.add, size: 16),
+                                          label: const Text('Add Batch'),
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                ),
-                              ],
+                                    const SizedBox(height: 8),
+                                    if (batches.isEmpty)
+                                      const Text('No batches yet. Tap "Add Batch" above.', style: TextStyle(fontSize: 12, color: Colors.grey))
+                                    else
+                                      ...batches.map((b) => Card(
+                                            margin: const EdgeInsets.only(bottom: 6),
+                                            child: ListTile(
+                                              dense: true,
+                                              title: Text(
+                                                '${b.batchNumber} • Sell: Rs. ${(b.sellingPrice ?? 0).toStringAsFixed(2)}',
+                                                style: const TextStyle(fontWeight: FontWeight.w600),
+                                              ),
+                                              subtitle: Text(
+                                                'Qty: ${b.stock} • Buy: Rs. ${(b.purchasePrice ?? 0).toStringAsFixed(2)}${b.expiryDate != null ? ' • EXP: ${b.expiryDate!.toIso8601String().split('T').first}' : ''}',
+                                              ),
+                                              trailing: TextButton(
+                                                onPressed: () async {
+                                                  final updated = await showDialog<bool>(
+                                                    context: context,
+                                                    builder: (_) => QuickEditBatchDialog(batch: b),
+                                                  );
+                                                  if (updated == true && mounted) setState(() {});
+                                                },
+                                                child: const Text('Edit'),
+                                              ),
+                                            ),
+                                          )),
+                                  ],
+                                );
+                              },
                             ),
-                          ),
                         ],
                         if (!_trackBatches) ...[
                           const Divider(),
@@ -1334,34 +1574,158 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                           Row(
                             children: [
                               Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _mfgDate ?? DateTime.now(),
+                                      firstDate: DateTime(2015),
+                                      lastDate: DateTime(2040),
+                                    );
+                                    if (picked != null) setState(() => _mfgDate = picked);
+                                  },
+                                  icon: const Icon(Icons.calendar_today, size: 16),
+                                  label: Text(_mfgDate == null
+                                      ? 'Manufacture Date (Optional)'
+                                      : 'MFG: ${_mfgDate!.toIso8601String().split('T').first}'),
+                                ),
+                              ),
+                              if (_mfgDate != null)
+                                IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  tooltip: 'Clear Manufacture Date',
+                                  onPressed: () => setState(() => _mfgDate = null),
+                                ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _expDate ?? DateTime.now(),
+                                      firstDate: DateTime(2015),
+                                      lastDate: DateTime(2050),
+                                    );
+                                    if (picked != null) setState(() => _expDate = picked);
+                                  },
+                                  icon: const Icon(Icons.event_available, size: 16),
+                                  label: Text(_expDate == null
+                                      ? 'Expiry Date (Optional)'
+                                      : 'EXP: ${_expDate!.toIso8601String().split('T').first}'),
+                                ),
+                              ),
+                              if (_expDate != null)
+                                IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  tooltip: 'Clear Expiry Date',
+                                  onPressed: () => setState(() => _expDate = null),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Optional: If you later enable Batches, these dates move into Batch 0 automatically.',
+                            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                          ),
+                          const SizedBox(height: 16),
+                          const Divider(),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Product Discount (Optional)',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
                                 child: TextFormField(
-                                  controller: _stockController,
+                                  controller: _discountController,
                                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                   decoration: InputDecoration(
-                                    labelText: AppLocalizations.of(context)!.stockQuantityLabel,
-                                    hintText: '0.0',
+                                    labelText: 'Product Discount (Optional)',
+                                    hintText: _discountType == 'percentage' ? 'e.g. 10' : 'e.g. 50',
+                                    prefixText: _discountType == 'fixed' ? 'Rs. ' : null,
+                                    suffixText: _discountType == 'percentage' ? '%' : null,
                                   ),
-                                  validator: (value) {
-                                    if (_trackBatches) return null;
-                                    if (value != null && value.trim().isNotEmpty && double.tryParse(value.trim()) == null) {
-                                      return AppLocalizations.of(context)!.invalidQuantity;
-                                    }
-                                    return null;
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: _discountType,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(labelText: 'Type'),
+                                  items: const [
+                                    DropdownMenuItem(value: 'fixed', child: Text('Rs. (Fixed)')),
+                                    DropdownMenuItem(value: 'percentage', child: Text('% (Percent)')),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) setState(() => _discountType = v);
                                   },
                                 ),
                               ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _minStockController,
-                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                  decoration: InputDecoration(
-                                    labelText: AppLocalizations.of(context)!.minStockAlertLabel,
-                                    hintText: '10.0',
-                                  ),
+                              if (widget.product?.id != null) ...[
+                                const SizedBox(width: 8),
+                                ElevatedButton(
+                                  onPressed: () async {
+                                    final val = double.tryParse(_discountController.text.trim()) ?? 0.0;
+                                    final notifier = ref.read(discountsProvider.notifier);
+                                    final existing = notifier.getActiveDiscountSync(widget.product!.id!);
+                                    if (val <= 0) {
+                                      if (existing?.id != null) {
+                                        await notifier.deleteDiscount(existing!.id!);
+                                      }
+                                    } else {
+                                      final d = Discount(
+                                        id: existing?.id,
+                                        productId: widget.product!.id,
+                                        discountValue: val,
+                                        discountType: _discountType,
+                                        startDate: DateTime.now().subtract(const Duration(hours: 1)),
+                                        endDate: DateTime.now().add(const Duration(days: 365)),
+                                        isActive: true,
+                                      );
+                                      if (existing != null) {
+                                        await notifier.updateDiscount(d);
+                                      } else {
+                                        await notifier.addDiscount(d);
+                                      }
+                                    }
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Product discount updated')),
+                                      );
+                                    }
+                                  },
+                                  child: const Text('Apply'),
                                 ),
-                              ),
+                              ],
                             ],
+                          ),
+                          const SizedBox(height: 18),
+                          const Divider(),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: _stockController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: AppLocalizations.of(context)!.stockQuantityLabel,
+                              hintText: '0.0',
+                            ),
+                            validator: (value) {
+                              if (_trackBatches) return null;
+                              if (value != null && value.trim().isNotEmpty) {
+                                final parsed = double.tryParse(value.trim());
+                                if (parsed == null) {
+                                  return AppLocalizations.of(context)!.invalidQuantity;
+                                }
+                                if (parsed < 0) {
+                                  return posL10n.stockCannotBeNegative;
+                                }
+                              }
+                              return null;
+                            },
                           ),
                         ],
                       ],
@@ -1418,45 +1782,28 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                         const SizedBox(height: 12),
 
                         // Search box for categories with Singlish / Sinhala / English support
-                        TextFormField(
+                        SinglishTextFormField(
                           controller: _categorySearchController,
+                          showSuggestionBanner: false,
+                          onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             hintText: 'Search categories (Singlish / සිංහල / English)...',
                             prefixIcon: const Icon(Icons.search, size: 20),
-                            suffixIcon: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SinhalaConvertSuffix(
-                                  controller: _categorySearchController,
-                                  onConverted: () {
-                                    setState(() {});
-                                  },
-                                ),
-                                if (_categorySearchController.text.isNotEmpty)
-                                  IconButton(
+                            suffixIcon: _categorySearchController.text.isNotEmpty
+                                ? IconButton(
                                     icon: const Icon(Icons.clear, size: 18),
                                     onPressed: () {
                                       setState(() {
                                         _categorySearchController.clear();
                                       });
                                     },
-                                  ),
-                              ],
-                            ),
+                                  )
+                                : null,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
                           ),
-                          onChanged: (val) {
-                            setState(() {});
-                          },
-                        ),
-                        SinhalaSuggestionBanner(
-                          controller: _categorySearchController,
-                          onApplied: () {
-                            setState(() {});
-                          },
                         ),
                         const SizedBox(height: 16),
 
@@ -1765,6 +2112,51 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                     ),
                   ),
 
+                  if (_productType == 'product') ...[
+                    const SizedBox(height: 16),
+                    AppCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      child: Theme(
+                        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          childrenPadding: const EdgeInsets.only(bottom: 12),
+                          leading: const Icon(
+                            Icons.notifications_active_outlined,
+                            color: Color(0xFFF59E0B),
+                            size: 20,
+                          ),
+                          title: Text(
+                            AppLocalizations.of(context)!.minStockAlertLabel,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${AppLocalizations.of(context)!.minStockAlertLabel}: ${_minStockController.text.trim().isEmpty ? '10' : _minStockController.text.trim()}',
+                            style: TextStyle(fontSize: 11.5, color: context.subText),
+                          ),
+                          children: [
+                            TextFormField(
+                              controller: _minStockController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                labelText: AppLocalizations.of(context)!.minStockAlertLabel,
+                                hintText: '10.0',
+                                helperText: posL10n.minStockHelperText(
+                                  _minStockController.text.trim().isEmpty ? '10' : _minStockController.text.trim(),
+                                ),
+                                helperMaxLines: 2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+
                   const SizedBox(height: 40),
                   
                   GradientButton(
@@ -1790,6 +2182,24 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   ),
 );
 }
+
+  Future<void> _showPackCostCalculatorDialog() async {
+    final posL10n = PosL10n.of(ref.read(settingsProvider).languageCode);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _PackCostCalculatorDialog(
+        initialPackCost: _costPriceController.text.trim(),
+        selectedUnit: _selectedUnit,
+        currencySymbol: globalAppRegion.currencySymbol,
+        posL10n: posL10n,
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _costPriceController.text = result;
+      });
+    }
+  }
 
   Widget _buildUnitChip(String unit, String label) {
     final isSelected = _selectedUnit == unit;
@@ -1827,6 +2237,132 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PackCostCalculatorDialog extends StatefulWidget {
+  final String initialPackCost;
+  final String selectedUnit;
+  final String currencySymbol;
+  final PosL10n posL10n;
+
+  const _PackCostCalculatorDialog({
+    required this.initialPackCost,
+    required this.selectedUnit,
+    required this.currencySymbol,
+    required this.posL10n,
+  });
+
+  @override
+  State<_PackCostCalculatorDialog> createState() =>
+      _PackCostCalculatorDialogState();
+}
+
+class _PackCostCalculatorDialogState extends State<_PackCostCalculatorDialog> {
+  late final TextEditingController _packCostCtrl;
+  final TextEditingController _packQtyCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _packCostCtrl = TextEditingController(text: widget.initialPackCost);
+  }
+
+  @override
+  void dispose() {
+    _packCostCtrl.dispose();
+    _packQtyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final packCost = double.tryParse(_packCostCtrl.text.trim()) ?? 0.0;
+    final packQty = double.tryParse(_packQtyCtrl.text.trim()) ?? 0.0;
+    final unitCost = (packCost > 0 && packQty > 0) ? (packCost / packQty) : null;
+    final l10n = widget.posL10n;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      title: Text(l10n.packCalcTitle),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.packCalcDesc(widget.selectedUnit, widget.currencySymbol),
+              style: TextStyle(fontSize: 12.5, color: context.subText),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _packCostCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: l10n.packCalcTotalCostLabel,
+                prefixText: '${widget.currencySymbol} ',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _packQtyCtrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: l10n.packCalcUnitsLabel(widget.selectedUnit),
+                suffixText: widget.selectedUnit,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (unitCost != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Text(
+                  l10n.packCalcResultText(
+                    widget.selectedUnit,
+                    widget.currencySymbol,
+                    unitCost.toStringAsFixed(2),
+                  ),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.bold,
+                    color: const Color(0xFF10B981),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        ElevatedButton(
+          onPressed: unitCost == null
+              ? null
+              : () => Navigator.of(context).pop(unitCost.toStringAsFixed(2)),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primaryGreen,
+            foregroundColor: Colors.white,
+          ),
+          child: Text(l10n.packCalcApplyBtn),
+        ),
+      ],
     );
   }
 }

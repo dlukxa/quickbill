@@ -96,7 +96,7 @@ class WindowsUpdateService {
   /// Checks if a new update is available on Cloud Firestore (or GitHub Releases fallback).
   Future<UpdateInfo> checkForUpdate() async {
     log('Checking for updates...');
-    String currentVersion = '1.0.6.11';
+    String currentVersion = '1.1.0';
     try {
       final pkg = await PackageInfo.fromPlatform();
       if (pkg.buildNumber.isNotEmpty && !pkg.version.contains('+') && !pkg.version.contains('.${pkg.buildNumber}')) {

@@ -307,3 +307,18 @@ final peakHoursProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async
   return await DatabaseService.instance.getPeakHoursSalesData(range.start, range.end, branchId);
 });
 
+/// Shopkeeper Dashboard Pulse (drawer cash, today expenses, receivables, payables, stock alerts, 7-day sales)
+final shopDashboardPulseProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final isConsolidated = ref.watch(isConsolidatedProvider);
+  final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
+  return await DatabaseService.instance.getShopDashboardPulse(branchId);
+});
+
+/// Payment breakdown + credit collections for the active reporting date range
+final paymentBreakdownProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final range = ref.watch(reportDateRangeProvider);
+  final isConsolidated = ref.watch(isConsolidatedProvider);
+  final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
+  return await DatabaseService.instance.getPaymentBreakdown(range.start, range.end, branchId);
+});
+

@@ -16,7 +16,8 @@ import '../../widgets/gradient_button.dart';
 
 class ProcessReturnScreen extends ConsumerStatefulWidget {
   final Sale sale;
-  const ProcessReturnScreen({super.key, required this.sale});
+  final bool popTwiceOnSuccess;
+  const ProcessReturnScreen({super.key, required this.sale, this.popTwiceOnSuccess = true});
 
   @override
   ConsumerState<ProcessReturnScreen> createState() => _ProcessReturnScreenState();
@@ -130,9 +131,9 @@ class _ProcessReturnScreenState extends ConsumerState<ProcessReturnScreen> {
           const SnackBar(content: Text('Return processed successfully')),
         );
         Navigator.pop(context); // Close process screen
-        Navigator.pop(context); // Close List screen? or just this one. 
-        // Logic: Return to sales list or dash?
-        // Let's pop to list.
+        if (widget.popTwiceOnSuccess && Navigator.canPop(context)) {
+          Navigator.pop(context); // Close SaleDetailsScreen on mobile
+        }
       }
     } catch (e) {
       if (mounted) {

@@ -511,9 +511,20 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
 
     if (result.isSuccess) {
       _showBarcodeSnack(result.message);
+    } else if (result.requiresBatchSelection && result.product != null && mounted) {
+      final selectedBatch = await BatchSelectionSheet.show(context, result.product!);
+      if (selectedBatch != null) {
+        final unitPrice = selectedBatch.sellingPrice ?? result.product!.price;
+        ref.read(cartProvider.notifier).addProduct(
+          result.product!,
+          customPrice: unitPrice,
+          batch: selectedBatch,
+        );
+        _showBarcodeSnack('✓ ${result.product!.sinhalaOrName} (${selectedBatch.batchNumber}) added');
+      }
     } else {
       _showBarcodeSnack(
-        '⚠ Product not found: ${result.barcode}',
+        result.message,
         isError: true,
       );
     }

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/customer_provider.dart';
 import '../../providers/employee_provider.dart';
 import '../../services/auth_service.dart';
+import '../../services/desktop_auth_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/startup_logger.dart';
 import '../auth/profile_picker_screen.dart';
@@ -27,6 +28,7 @@ class DesktopWrapper extends ConsumerStatefulWidget {
 class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
   String? _shopUid;
   bool _isLoading = true;
+  TerminalAuthState _authState = TerminalAuthState.unlinked;
 
   @override
   void initState() {
@@ -35,15 +37,29 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
   }
 
   Future<void> _loadSavedShopUid() async {
-    StartupLogger.log('DesktopWrapper: _loadSavedShopUid() reading SharedPreferences');
+    StartupLogger.log('DesktopWrapper: _loadSavedShopUid() restoring DesktopAuthService session');
+    final authState = await DesktopAuthService.instance.restoreSession();
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_kShopUidKey);
-    StartupLogger.log('DesktopWrapper: loaded shopUid = $saved');
+
+    if (authState == TerminalAuthState.revoked || authState == TerminalAuthState.expired) {
+      await prefs.remove(_kShopUidKey);
+      await prefs.remove('active_shop_uid');
+      setState(() {
+        _authState = authState;
+        _shopUid = null;
+        _isLoading = false;
+      });
+      return;
+    }
+
+    final saved = DesktopAuthService.instance.shopUid ?? prefs.getString(_kShopUidKey);
+    StartupLogger.log('DesktopWrapper: loaded shopUid = $saved (authState: $authState)');
     if (saved != null) {
       await prefs.setString('active_shop_uid', saved);
       _syncShopData(saved);
     }
     setState(() {
+      _authState = authState;
       _shopUid = saved;
       _isLoading = false;
     });
@@ -84,13 +100,17 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
     await prefs.remove('active_shop_uid');
     await prefs.remove('current_employee_id');
     await ref.read(currentEmployeeProvider.notifier).logout();
+    await DesktopAuthService.instance.signOut();
     try {
       await AuthService.instance.signOut();
     } catch (e) {
       debugPrint('DesktopWrapper: signOut error: $e');
     }
     if (mounted) {
-      setState(() => _shopUid = null);
+      setState(() {
+        _shopUid = null;
+        _authState = TerminalAuthState.unlinked;
+      });
     }
   }
 
@@ -100,6 +120,36 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
       return const Scaffold(
         backgroundColor: Color(0xFF0F172A),
         body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Revoked / Expired → show clear re-pairing screen
+    if (_authState == TerminalAuthState.revoked) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF0F172A),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.gpp_bad_rounded, color: Colors.redAccent, size: 64),
+              const SizedBox(height: 16),
+              const Text(
+                'Terminal Access Revoked',
+                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'This POS terminal was revoked by the shop owner. Please pair again.',
+                style: TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: () => setState(() => _authState = TerminalAuthState.unlinked),
+                child: const Text('Pair Terminal Again'),
+              ),
+            ],
+          ),
+        ),
       );
     }
 

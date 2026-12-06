@@ -6,6 +6,9 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../config/theme.dart';
 import '../../models/discount.dart';
 import '../../models/product.dart';
+import '../../models/product_batch.dart';
+import '../../services/database_service.dart';
+import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
 import '../../providers/discount_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
@@ -82,6 +85,7 @@ class ExcelInventoryTable extends ConsumerStatefulWidget {
   final bool sortAscending;
   final Function(String column, bool ascending) onSort;
   final VoidCallback? onRefresh;
+  final bool isReadOnly;
 
   const ExcelInventoryTable({
     super.key,
@@ -92,6 +96,7 @@ class ExcelInventoryTable extends ConsumerStatefulWidget {
     required this.sortAscending,
     required this.onSort,
     this.onRefresh,
+    this.isReadOnly = false,
   });
 
   @override
@@ -108,6 +113,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   final ScrollController _bodyVScrollCtrl = ScrollController();
 
   final Set<int> _savingProductIds = {};
+  Map<int, List<ProductBatch>> _batchesByProductId = {};
   CellPosition? _recentlySavedCell;
   Timer? _savedFeedbackTimer;
   String? _cellErrorMessage;
@@ -136,6 +142,45 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         _headerScrollCtrl.jumpTo(_bodyHScrollCtrl.offset);
       }
     });
+    _loadBatches();
+  }
+
+  @override
+  void didUpdateWidget(covariant ExcelInventoryTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.products != widget.products) {
+      _loadBatches();
+    }
+  }
+
+  Future<void> _loadBatches() async {
+    final map = <int, List<ProductBatch>>{};
+    for (final p in widget.products) {
+      if (p.id != null) {
+        try {
+          map[p.id!] = await DatabaseService.instance.getProductBatches(p.id!);
+        } catch (_) {}
+      }
+    }
+    if (mounted) {
+      setState(() => _batchesByProductId = map);
+    }
+  }
+
+  List<({Product product, ProductBatch? batch, bool isSecondaryBatch})> _buildDisplayRows() {
+    final rows = <({Product product, ProductBatch? batch, bool isSecondaryBatch})>[];
+    for (final p in widget.products) {
+      final batches = p.id != null ? (_batchesByProductId[p.id!] ?? const <ProductBatch>[]) : const <ProductBatch>[];
+      if (batches.length <= 1) {
+        rows.add((product: p, batch: batches.isEmpty ? null : batches.first, isSecondaryBatch: false));
+      } else {
+        rows.add((product: p, batch: batches.first, isSecondaryBatch: false));
+        for (int i = 1; i < batches.length; i++) {
+          rows.add((product: p, batch: batches[i], isSecondaryBatch: true));
+        }
+      }
+    }
+    return rows;
   }
 
   @override
@@ -154,6 +199,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   // ──────────────────────────────────────────────────────────────────────────
 
   void _activateCell(int row, int col) {
+    if (widget.isReadOnly) return;
     if (row < 0 || row >= widget.products.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
 
@@ -167,6 +213,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   }
 
   void _startEditing(int row, int col) {
+    if (widget.isReadOnly) return;
     if (row < 0 || row >= widget.products.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
 
@@ -184,9 +231,17 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         initialText = product.baseBarcode ?? '';
         break;
       case ExcelColumns.stock:
-        initialText = product.stock == product.stock.roundToDouble()
-            ? product.stock.toInt().toString()
-            : product.stock.toString();
+        if (product.trackBatches) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Batch-tracked stock must be adjusted via Batch Management.'),
+            ),
+          );
+          return;
+        }
+        initialText = product.calculatedStock == product.calculatedStock.roundToDouble()
+            ? product.calculatedStock.toInt().toString()
+            : product.calculatedStock.toString();
         break;
       case ExcelColumns.minStock:
         initialText = product.minStock == product.minStock.roundToDouble()
@@ -207,9 +262,14 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         break;
       case ExcelColumns.discount:
         final activeDiscount = ref.read(discountsProvider.notifier).getActiveDiscountSync(product.id ?? 0);
-        initialText = activeDiscount != null
-            ? activeDiscount.discountValue.toString()
-            : '0';
+        if (activeDiscount != null) {
+          final valStr = activeDiscount.discountValue == activeDiscount.discountValue.roundToDouble()
+              ? activeDiscount.discountValue.toInt().toString()
+              : activeDiscount.discountValue.toString();
+          initialText = activeDiscount.discountType == 'percentage' ? '$valStr%' : valStr;
+        } else {
+          initialText = '0';
+        }
         break;
       default:
         initialText = '';
@@ -353,9 +413,20 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
           break;
 
         case ExcelColumns.discount:
-          final discountVal = double.tryParse(text) ?? 0.0;
+          final rawDisc = text.trim().toLowerCase();
+          final isPercentage = rawDisc.contains('%');
+          final cleanedDisc = rawDisc
+              .replaceAll('%', '')
+              .replaceAll('rs.', '')
+              .replaceAll('rs', '')
+              .trim();
+          final discountVal = double.tryParse(cleanedDisc) ?? 0.0;
           if (discountVal < 0) {
             _showError('Discount cannot be negative');
+            return false;
+          }
+          if (isPercentage && discountVal > 100) {
+            _showError('Percentage discount cannot exceed 100%');
             return false;
           }
           if (product.id != null) {
@@ -367,7 +438,6 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                   await discountNotifier.deleteDiscount(existing.id!);
                 }
               } else {
-                final isPercentage = discountVal <= 100;
                 final newDiscount = Discount(
                   id: existing?.id,
                   productId: product.id,
@@ -651,7 +721,19 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         colTaxWidth +
         colActionsWidth;
 
-    return Focus(
+    return TapRegion(
+      onTapOutside: (_) {
+        if (_editingCell != null) {
+          _commitEdit();
+        }
+        if (_activeCell != null || _editingCell != null) {
+          setState(() {
+            _activeCell = null;
+            _editingCell = null;
+          });
+        }
+      },
+      child: Focus(
       focusNode: _cellFocusNode,
       onKeyEvent: _handleKeyEvent,
       child: Container(
@@ -816,11 +898,62 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
                     width: totalTableWidth,
-                    child: ListView.builder(
-                      controller: _bodyVScrollCtrl,
-                      itemCount: widget.products.length,
-                      itemBuilder: (context, rowIndex) {
-                        final product = widget.products[rowIndex];
+                    child: Builder(
+                      builder: (context) {
+                        final displayRows = _buildDisplayRows();
+                        return ListView.builder(
+                          controller: _bodyVScrollCtrl,
+                          itemCount: displayRows.length,
+                          itemBuilder: (context, rowIndex) {
+                            final row = displayRows[rowIndex];
+                            final product = row.product;
+                            final batch = row.batch;
+                            final isSecondary = row.isSecondaryBatch;
+                            if (isSecondary && batch != null) {
+                              return Container(
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF0F172A).withValues(alpha: 0.65)
+                                      : const Color(0xFFF3F4F6),
+                                  border: Border(
+                                    bottom: BorderSide(color: borderColor, width: 0.8),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(width: colSelectWidth),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                                        child: Text(
+                                          '↳ ${product.name}  •  ${batch.barcode}  •  Batch: ${batch.batchNumber}  •  Qty: ${batch.stock}  •  Sell: Rs. ${(batch.sellingPrice ?? product.price).toStringAsFixed(2)}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: isDark ? Colors.grey.shade500 : Colors.grey.shade600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () async {
+                                        final updated = await showDialog<bool>(
+                                          context: context,
+                                          builder: (_) => QuickEditBatchDialog(batch: batch),
+                                        );
+                                        if (updated == true) {
+                                          await _loadBatches();
+                                        }
+                                      },
+                                      icon: const Icon(Icons.edit_outlined, size: 15),
+                                      label: const Text('Edit Batch'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                ),
+                              );
+                            }
                         final isSelected = widget.selectedProductIds.contains(product.id);
                         final isSaving = _savingProductIds.contains(product.id);
 
@@ -1108,6 +1241,8 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                           ),
                         );
                       },
+                    );
+                      },
                     ),
                   ),
                 ),
@@ -1116,6 +1251,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1138,12 +1274,14 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     final isRecentlySaved = _recentlySavedCell == pos;
 
     return InkWell(
-      onTap: () {
-        if (!isEditing) {
-          _activateCell(rowIndex, colIndex);
-          _startEditing(rowIndex, colIndex);
-        }
-      },
+      onTap: widget.isReadOnly
+          ? null
+          : () {
+              if (!isEditing) {
+                _activateCell(rowIndex, colIndex);
+                _startEditing(rowIndex, colIndex);
+              }
+            },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         width: width,
@@ -1211,8 +1349,10 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       keyboardType: isNumeric
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
-      inputFormatters: isNumeric
-          ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))]
+      inputFormatters: colIndex == ExcelColumns.discount
+          ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*%?'))]
+          : isNumeric
+              ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))]
           : null,
       style: GoogleFonts.inter(
         fontSize: 13,
@@ -1265,7 +1405,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                     ),
                   )),
             ],
-            onChanged: (newCat) => _updateCategory(product, newCat),
+            onChanged: widget.isReadOnly ? null : (newCat) => _updateCategory(product, newCat),
           ),
         ),
       ),
@@ -1296,9 +1436,11 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                       child: Text(u, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                     ))
                 .toList(),
-            onChanged: (newUnit) {
-              if (newUnit != null) _updateUnit(product, newUnit);
-            },
+            onChanged: widget.isReadOnly
+                ? null
+                : (newUnit) {
+                    if (newUnit != null) _updateUnit(product, newUnit);
+                  },
           ),
         ),
       ),
@@ -1386,9 +1528,11 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                 child: Text('Exempt', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
             ],
-            onChanged: (newStatus) {
-              if (newStatus != null) _updateTaxStatus(product, newStatus);
-            },
+            onChanged: widget.isReadOnly
+                ? null
+                : (newStatus) {
+                    if (newStatus != null) _updateTaxStatus(product, newStatus);
+                  },
           ),
         ),
       ),
@@ -1443,9 +1587,10 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       }
 
       final isPct = activeDiscount.discountType == 'percentage';
-      final label = isPct
-          ? '${activeDiscount.discountValue.toInt()}%'
-          : 'Rs. ${activeDiscount.discountValue.toInt()}';
+      final valStr = activeDiscount.discountValue == activeDiscount.discountValue.roundToDouble()
+          ? activeDiscount.discountValue.toInt().toString()
+          : activeDiscount.discountValue.toStringAsFixed(2);
+      final label = isPct ? '$valStr%' : 'Rs. $valStr';
 
       return Center(
         child: Container(

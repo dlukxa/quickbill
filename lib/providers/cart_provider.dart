@@ -26,8 +26,8 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     ProductBatch? batch,
     double? manualDiscount,
   }) {
-    final effectiveUnit = unit ?? (sellingMode == 'pack' ? (product.packUnit.isNotEmpty ? product.packUnit : 'pack') : product.baseUnit);
     final effectiveMode = sellingMode ?? (product.allowPack && !product.allowLoose ? 'pack' : (product.isVariableQuantity ? 'weight' : 'piece'));
+    final effectiveUnit = unit ?? (effectiveMode == 'pack' ? (product.packUnit.isNotEmpty ? product.packUnit : 'pack') : product.baseUnit);
 
     // Check if item exists in cart (same product AND same batch AND same unit AND same mode)
     final existingIndex = state.indexWhere(
@@ -241,13 +241,24 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         return;
       }
       final item = state[index];
-      state[index] = item.copyWith(
+      final isPack = (sellingMode ?? item.sellingMode) == 'pack';
+      state[index] = CartItem(
+        product: item.product,
+        serviceObj: item.serviceObj,
+        isQuickItem: item.isQuickItem,
+        itemType: item.itemType,
+        serviceId: item.serviceId,
+        customItemName: item.customItemName,
+        customItemPrice: item.customItemPrice,
         quantity: quantity,
         selectedUnit: unit,
         sellingMode: sellingMode ?? item.sellingMode,
-        packSize: packSize ?? item.packSize,
-        packSizeUnit: packSizeUnit ?? item.packSizeUnit,
-        customSellingPrice: customPrice ?? item.customSellingPrice,
+        packSize: isPack ? (packSize ?? item.packSize) : null,
+        packSizeUnit: isPack ? (packSizeUnit ?? item.packSizeUnit) : null,
+        customSellingPrice: customPrice,
+        batchId: item.batchId,
+        batchNumber: item.batchNumber,
+        batchStock: item.batchStock,
         discount: discount ?? item.discount,
       );
       state = [...state];

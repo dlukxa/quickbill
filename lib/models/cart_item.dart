@@ -173,6 +173,13 @@ class CartItem {
     if (isQuickItem || itemType == 'service') return double.infinity;
     if (product?.type == 'service' || product?.type == 'package') return double.infinity;
     final baseStock = batchStock ?? product!.calculatedStock;
+    if (sellingMode == 'pack') {
+      final size = packSize ?? product?.packSize ?? 1.0;
+      final sizeUnit = packSizeUnit ?? product?.packSizeUnit ?? productBaseUnit;
+      final packBaseSize =
+          UnitConversionService.convertToBaseQuantity(size, sizeUnit, productBaseUnit);
+      return packBaseSize > 0 ? (baseStock / packBaseSize) : 0.0;
+    }
     return UnitConversionService.convertFromBaseQuantity(baseStock, itemUnit, productBaseUnit);
   }
 

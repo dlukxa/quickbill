@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../config/theme.dart';
+import '../../services/desktop_auth_service.dart';
 
 enum PcLinkingErrorType {
   invalidQr,
@@ -46,6 +48,72 @@ class _LinkToPcScreenState extends ConsumerState<LinkToPcScreen> {
   String? _error;
   final MobileScannerController _controller = MobileScannerController();
 
+  Future<void> _handleSecurePairing(PairingQrPayload payload) async {
+    final authUser = FirebaseAuth.instance.currentUser;
+    if (authUser == null) {
+      setState(() => _error = 'Please sign in as the shop owner first.');
+      return;
+    }
+
+    setState(() {
+      _isProcessing = true;
+      _error = null;
+    });
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Authorize POS Terminal'),
+        content: Text(
+          'Allow "${payload.deviceName ?? 'Desktop POS'}" to access your shop?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Authorize'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) {
+      if (mounted) setState(() => _isProcessing = false);
+      return;
+    }
+
+    try {
+      final idToken = await authUser.getIdToken();
+      await Dio().post(
+        'https://us-central1-quickbill-2a76b.cloudfunctions.net/authorizePairing',
+        data: {
+          'data': {
+            'challengeId': payload.challengeId,
+            'nonce': payload.nonce,
+            'branchId': 1,
+          },
+        },
+        options: Options(headers: {'Authorization': 'Bearer $idToken'}),
+      );
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _isDone = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _error = 'Authorization failed: $e';
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -59,7 +127,14 @@ class _LinkToPcScreenState extends ConsumerState<LinkToPcScreen> {
 
     _logPcLink('QR code detected (length=${raw.length})');
 
-    // Parse quickbill://link?session={sessionId}
+    // 1. Secure Phase A/B QR pairing payload
+    final secureQr = PairingQrPayload.tryParse(raw);
+    if (secureQr != null) {
+      await _handleSecurePairing(secureQr);
+      return;
+    }
+
+    // 2. Legacy quickbill://link?session={sessionId}
     final uri = Uri.tryParse(raw);
     if (uri == null ||
         uri.scheme != 'quickbill' ||

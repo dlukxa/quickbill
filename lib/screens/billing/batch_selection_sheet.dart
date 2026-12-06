@@ -187,6 +187,8 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                     final batch = batches[index];
                     final isExpired = batch.isExpired;
                     final expiresSoon = batch.expiresSoon;
+                    final isRecommended = !isExpired && batches.indexWhere((b) => !b.isExpired && b.stock > 0) == index;
+                    final effectivePrice = batch.sellingPrice ?? widget.product.price;
                     
                     Color statusColor = AppTheme.primaryGreen;
                     String statusText = 'Active';
@@ -286,37 +288,63 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                                           ),
                                         ),
                                       ),
+                                      if (isRecommended)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            'Recommended (FEFO)',
+                                            style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppTheme.primaryBlue,
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     batch.expiryDate != null
-                                        ? 'Expiry: ${Formatters.date(batch.expiryDate!)}'
-                                        : 'No Expiry Date',
+                                        ? 'EXP: ${Formatters.date(batch.expiryDate!)}${batch.productionDate != null ? ' • MFD: ${Formatters.date(batch.productionDate!)}' : ''}'
+                                        : (batch.productionDate != null ? 'MFD: ${Formatters.date(batch.productionDate!)}' : 'No Expiry Date'),
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w500,
                                       color: isExpired ? AppTheme.errorRed.withValues(alpha: 0.7) : subColor,
                                     ),
                                   ),
+                                  if (batch.supplierName != null && batch.supplierName!.isNotEmpty)
+                                    Text(
+                                      'Supplier: ${batch.supplierName}',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        color: subColor,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                 ],
                               ),
                             ),
                             
-                            // Stock quantity
+                            // Selling price & Stock quantity
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '${Formatters.quantity(batch.stock)} ${widget.product.unit}',
+                                  Formatters.currency(effectivePrice),
                                   style: GoogleFonts.plusJakartaSans(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 15,
-                                    color: textColor,
+                                    color: AppTheme.primaryGreen,
                                   ),
                                 ),
                                 Text(
-                                  'In Stock',
+                                  '${Formatters.quantity(batch.stock)} ${widget.product.unit} in stock',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,

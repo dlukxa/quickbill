@@ -15,6 +15,7 @@ import '../../services/export_service.dart';
 import '../../services/sinhala_search_service.dart';
 import '../../utils/formatters.dart';
 import '../../utils/l10n_extensions.dart';
+import '../../utils/pos_l10n.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/animate_in.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
@@ -210,7 +211,12 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
                     children: [
                       Icon(Icons.fact_check_outlined, size: 20),
                       SizedBox(width: 10),
-                      Text('Export Physical Audit Variance (CSV)'),
+                      Flexible(
+                        child: Text(
+                          'Export Physical Audit Variance (CSV)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -344,8 +350,12 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
                   child: _buildHeaderCard(
                     title: 'PROJECTED MARGIN (අපේක්ෂිත ලාභය)',
                     value: Formatters.currency(grossProfit),
-                    color: AppTheme.primaryGreen,
-                    icon: Icons.trending_up_rounded,
+                    color: grossProfit < 0
+                        ? AppTheme.errorRed
+                        : AppTheme.primaryGreen,
+                    icon: grossProfit < 0
+                        ? Icons.trending_down_rounded
+                        : Icons.trending_up_rounded,
                     subtitle: '${marginPct.toStringAsFixed(1)}% Gross Margin',
                   ),
                 ),
@@ -491,6 +501,7 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
     AsyncValue<List<Product>> productsAsync,
     bool isDark,
   ) {
+    final posL10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
     return productsAsync.when(
       data: (products) {
         final healthyCount = products.where((p) => !p.isLowStock && !p.isOutOfStock).length;
@@ -500,6 +511,10 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
           final cost = p.costPrice ?? 0.0;
           if (p.price <= 0 || cost <= 0) return false;
           return ((p.price - cost) / p.price) >= 0.30;
+        }).length;
+        final lossMarginCount = products.where((p) {
+          final cost = p.costPrice ?? 0.0;
+          return p.calculatedStock > 0 && (cost > p.price || p.price <= 0);
         }).length;
 
         return categoryBreakdownAsync.when(
@@ -566,6 +581,19 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
                         onTap: () {
                           setState(() {
                             _healthFilter = 'high_margin';
+                            _tabController.animateTo(1);
+                          });
+                        },
+                      ),
+                      _buildStockHealthPill(
+                        label: posL10n.lossMarginTitle,
+                        sublabel: posL10n.itemsCountBadge(lossMarginCount),
+                        color: AppTheme.errorRed,
+                        icon: Icons.trending_down_rounded,
+                        onTap: () {
+                          setState(() {
+                            _healthFilter = 'loss_margin';
+                            _sortBy = 'loss_desc';
                             _tabController.animateTo(1);
                           });
                         },
@@ -825,6 +853,7 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
   // TAB 2: ITEMIZED VALUATION LEDGER
   // ===========================================================================
   Widget _buildLedgerTab(AsyncValue<List<Product>> productsAsync, bool isDark) {
+    final posL10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
     return productsAsync.when(
       data: (products) {
         // 1. Unique categories list
@@ -862,10 +891,21 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
             if (p.price <= 0 || cost <= 0) return false;
             return ((p.price - cost) / p.price) >= 0.30;
           }).toList();
+        } else if (_healthFilter == 'loss_margin') {
+          filtered = filtered.where((p) {
+            final cost = p.costPrice ?? 0.0;
+            return p.calculatedStock > 0 && (cost > p.price || p.price <= 0);
+          }).toList();
         }
 
         // Sort
-        if (_sortBy == 'value_desc') {
+        if (_sortBy == 'loss_desc') {
+          filtered.sort((a, b) {
+            final lossA = ((a.costPrice ?? 0.0) - a.price) * a.calculatedStock;
+            final lossB = ((b.costPrice ?? 0.0) - b.price) * b.calculatedStock;
+            return lossB.compareTo(lossA);
+          });
+        } else if (_sortBy == 'value_desc') {
           filtered.sort((a, b) => (b.calculatedStock * b.price).compareTo(a.calculatedStock * a.price));
         } else if (_sortBy == 'margin_desc') {
           filtered.sort((a, b) {
@@ -935,11 +975,12 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
                       // Sort Dropdown
                       DropdownButton<String>(
                         value: _sortBy,
-                        items: const [
-                          DropdownMenuItem(value: 'value_desc', child: Text('Sort: Highest Value', style: TextStyle(fontSize: 13))),
-                          DropdownMenuItem(value: 'margin_desc', child: Text('Sort: Highest Margin', style: TextStyle(fontSize: 13))),
-                          DropdownMenuItem(value: 'stock_asc', child: Text('Sort: Lowest Stock', style: TextStyle(fontSize: 13))),
-                          DropdownMenuItem(value: 'name_asc', child: Text('Sort: Name (A-Z)', style: TextStyle(fontSize: 13))),
+                        items: [
+                          const DropdownMenuItem(value: 'value_desc', child: Text('Sort: Highest Value', style: TextStyle(fontSize: 13))),
+                          DropdownMenuItem(value: 'loss_desc', child: Text(posL10n.sortBiggestLossFirst, style: const TextStyle(fontSize: 13))),
+                          const DropdownMenuItem(value: 'margin_desc', child: Text('Sort: Highest Margin', style: TextStyle(fontSize: 13))),
+                          const DropdownMenuItem(value: 'stock_asc', child: Text('Sort: Lowest Stock', style: TextStyle(fontSize: 13))),
+                          const DropdownMenuItem(value: 'name_asc', child: Text('Sort: Name (A-Z)', style: TextStyle(fontSize: 13))),
                         ],
                         onChanged: (val) {
                           if (val != null) setState(() => _sortBy = val);
@@ -963,6 +1004,8 @@ class _InventoryReportScreenState extends ConsumerState<InventoryReportScreen>
                         _buildFilterChip('Out of Stock', 'out', null),
                         const SizedBox(width: 6),
                         _buildFilterChip('High Margin (≥30%)', 'high_margin', null),
+                        const SizedBox(width: 6),
+                        _buildFilterChip(posL10n.lossMarginTitle, 'loss_margin', null),
                       ],
                     ),
                   ),

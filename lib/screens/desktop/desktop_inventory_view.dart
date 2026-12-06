@@ -6,9 +6,11 @@ import '../../models/product.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
 import '../../services/sinhala_search_service.dart';
+import '../../widgets/sinhala_input_field.dart';
 import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
 import '../../widgets/inventory/bulk_stock_adjustment_dialog.dart';
+import '../../widgets/inventory/min_stock_settings_dialog.dart';
 import '../../widgets/inventory/excel_inventory_table.dart';
 import '../stock/add_product_screen.dart';
 import '../stock/product_price_manager_screen.dart';
@@ -28,7 +30,9 @@ class DesktopInventoryView extends ConsumerStatefulWidget {
 
 class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
   String _searchQuery = '';
+  bool _isExcelEditMode = false;
   final _searchController = TextEditingController();
+  final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   String _statusFilter = 'all'; // 'all', 'low', 'out'
   String? _selectedCategory;
 
@@ -162,7 +166,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
           cmp = cA.compareTo(cB);
           break;
         case 'stock':
-          cmp = a.stock.compareTo(b.stock);
+          cmp = a.calculatedStock.compareTo(b.calculatedStock);
           break;
         case 'minStock':
           cmp = a.minStock.compareTo(b.minStock);
@@ -205,16 +209,18 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
           final activeProducts =
               allProducts.where((p) => p.deleted != true).toList();
 
-          // Statistics
+          // Statistics (using calculatedStock for batch-tracked & legacy products)
           final totalCount = activeProducts.length;
           final lowStockList = activeProducts
-              .where((p) => p.stock > 0 && p.stock <= p.minStock)
+              .where((p) => p.type == 'product' && p.calculatedStock > 0 && p.calculatedStock < p.minStock)
               .toList();
           final outOfStockList =
-              activeProducts.where((p) => p.stock <= 0).toList();
+              activeProducts.where((p) => p.type == 'product' && p.calculatedStock <= 0).toList();
           final totalValuation = activeProducts.fold(
             0.0,
-            (sum, p) => sum + (p.stock * (p.costPrice ?? p.price)),
+            (sum, p) => p.type == 'product'
+                ? sum + (p.calculatedStock * (p.costPrice ?? 0.0))
+                : sum,
           );
 
           // Unique Categories
@@ -276,6 +282,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
+                      flex: 2,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -338,114 +345,159 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                       ),
                     ),
                     const SizedBox(width: 16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (_selectedProductIds.isNotEmpty)
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: Text('Bulk Adjust (${_selectedProductIds.length})'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primaryGreen,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            onPressed: () => _openBulkAdjust(activeProducts),
-                          ),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.price_change_rounded, size: 16),
-                          label: Text(posL10n.pricesAndUnits),
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const ProductPriceManagerScreen(),
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.archive_outlined, size: 16),
-                          label: Text(posL10n.archived),
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const ArchivedProductsScreen(),
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          icon: Badge(
-                            isLabelVisible: alertCount > 0,
-                            backgroundColor: expirySummary.totalExpiredProducts > 0
-                                ? AppTheme.errorRed
-                                : const Color(0xFFF59E0B),
-                            label: Text(
-                              '$alertCount',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.event_busy_rounded,
-                              size: 16,
-                              color: alertCount > 0
-                                  ? (expirySummary.totalExpiredProducts > 0
-                                      ? AppTheme.errorRed
-                                      : const Color(0xFFF59E0B))
-                                  : null,
-                            ),
-                          ),
-                          label: const Text('Expiry Alerts'),
-                          style: alertCount > 0
-                              ? OutlinedButton.styleFrom(
-                                  side: BorderSide(
-                                    color: (expirySummary.totalExpiredProducts > 0
-                                            ? AppTheme.errorRed
-                                            : const Color(0xFFF59E0B))
-                                        .withValues(alpha: 0.5),
+                    Flexible(
+                      flex: 3,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_selectedProductIds.isNotEmpty) ...[
+                                ElevatedButton.icon(
+                                  icon: const Icon(Icons.tune_rounded, size: 16),
+                                  label: Text('Bulk Adjust (${_selectedProductIds.length})'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.primaryGreen,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
                                   ),
-                                  foregroundColor: expirySummary.totalExpiredProducts > 0
+                                  onPressed: () => _openBulkAdjust(activeProducts),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.price_change_rounded, size: 16),
+                                label: Text(posL10n.pricesAndUnits),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ProductPriceManagerScreen(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.archive_outlined, size: 16),
+                                label: Text(posL10n.archived),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ArchivedProductsScreen(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                icon: Badge(
+                                  isLabelVisible: alertCount > 0,
+                                  backgroundColor: expirySummary.totalExpiredProducts > 0
                                       ? AppTheme.errorRed
                                       : const Color(0xFFF59E0B),
-                                )
-                              : null,
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const ExpiryManagementScreen(),
-                            ),
+                                  label: Text(
+                                    '$alertCount',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.event_busy_rounded,
+                                    size: 16,
+                                    color: alertCount > 0
+                                        ? (expirySummary.totalExpiredProducts > 0
+                                            ? AppTheme.errorRed
+                                            : const Color(0xFFF59E0B))
+                                        : null,
+                                  ),
+                                ),
+                                label: const Text('Expiry Alerts'),
+                                style: alertCount > 0
+                                    ? OutlinedButton.styleFrom(
+                                        side: BorderSide(
+                                          color: (expirySummary.totalExpiredProducts > 0
+                                                  ? AppTheme.errorRed
+                                                  : const Color(0xFFF59E0B))
+                                              .withValues(alpha: 0.5),
+                                        ),
+                                        foregroundColor: expirySummary.totalExpiredProducts > 0
+                                            ? AppTheme.errorRed
+                                            : const Color(0xFFF59E0B),
+                                      )
+                                    : null,
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ExpiryManagementScreen(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                icon: Badge(
+                                  isLabelVisible: lowStockList.isNotEmpty,
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                  label: Text(
+                                    '${lowStockList.length}',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 16,
+                                    color: lowStockList.isNotEmpty
+                                        ? const Color(0xFFF59E0B)
+                                        : null,
+                                  ),
+                                ),
+                                label: Text(posL10n.minStockAlertsBtn),
+                                onPressed: () => MinStockSettingsDialog.show(
+                                  context,
+                                  lowStockCount: lowStockList.length,
+                                  onViewLowStock: () => setState(() {
+                                    _statusFilter = 'low';
+                                    _currentPage = 1;
+                                  }),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.file_upload_outlined, size: 16),
+                                label: const Text('Import CSV'),
+                                onPressed: () => CsvImportWizardSheet.show(context),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton.icon(
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: Text(posL10n.newProduct),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.primaryGreen,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                onPressed: () => _openAddProduct(),
+                              ),
+                            ],
                           ),
                         ),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.file_upload_outlined, size: 16),
-                          label: const Text('Import CSV'),
-                          onPressed: () => CsvImportWizardSheet.show(context),
-                        ),
-                        ElevatedButton.icon(
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: Text(posL10n.newProduct),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primaryGreen,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          onPressed: () => _openAddProduct(),
-                        ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -524,6 +576,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         flex: 4,
                         child: TextField(
                           controller: _searchController,
+                          inputFormatters: [_searchSinhalaFormatter],
                           onChanged: (val) => setState(() {
                             _searchQuery = val;
                             _currentPage = 1;
@@ -531,8 +584,44 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           decoration: InputDecoration(
                             hintText: 'Search by Name, Sinhala Name, or Barcode...',
                             prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                            suffixIcon: _searchQuery.isNotEmpty
-                                ? IconButton(
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    _searchSinhalaFormatter.enabled =
+                                        !_searchSinhalaFormatter.enabled;
+                                  }),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: _searchSinhalaFormatter.enabled
+                                          ? Colors.teal.withValues(alpha: 0.15)
+                                          : Colors.grey.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: _searchSinhalaFormatter.enabled
+                                            ? Colors.teal
+                                            : Colors.grey.shade400,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _searchSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: _searchSinhalaFormatter.enabled
+                                            ? Colors.teal.shade800
+                                            : Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (_searchQuery.isNotEmpty)
+                                  IconButton(
                                     icon: const Icon(Icons.clear_rounded, size: 18),
                                     onPressed: () {
                                       _searchController.clear();
@@ -541,8 +630,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                         _currentPage = 1;
                                       });
                                     },
-                                  )
-                                : null,
+                                  ),
+                              ],
+                            ),
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -553,6 +643,15 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                             ),
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => setState(() => _isExcelEditMode = !_isExcelEditMode),
+                        icon: Icon(
+                          _isExcelEditMode ? Icons.edit_outlined : Icons.visibility_outlined,
+                          size: 18,
+                        ),
+                        label: Text(_isExcelEditMode ? 'Edit Mode' : 'View Only'),
                       ),
                       const SizedBox(width: 12),
 
@@ -746,6 +845,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           ),
                         )
                       : ExcelInventoryTable(
+                          isReadOnly: !_isExcelEditMode,
                           products: pageItems,
                           selectedProductIds: _selectedProductIds,
                           onSelectionChanged: (set) =>

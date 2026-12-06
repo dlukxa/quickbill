@@ -21,7 +21,7 @@ class QuickItemSheet extends ConsumerStatefulWidget {
 class _QuickItemSheetState extends ConsumerState<QuickItemSheet> {
   final _nameController = TextEditingController();
   final _priceController = TextEditingController();
-  final _quantityController = TextEditingController(text: '1');
+  final _quantityController = TextEditingController();
   final _focusNode = FocusNode();
 
   @override

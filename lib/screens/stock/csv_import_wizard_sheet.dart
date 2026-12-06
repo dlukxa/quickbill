@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,10 +7,17 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/theme.dart';
 import '../../models/csv_import_model.dart';
+import '../../models/sales_csv_import_model.dart';
 import '../../providers/branch_provider.dart';
+import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
+import '../../providers/report_provider.dart';
+import '../../providers/sale_provider.dart';
 import '../../services/csv_inventory_import_service.dart';
+import '../../services/csv_sales_import_service.dart';
 import '../../services/sync_service.dart';
+import '../../utils/pos_l10n.dart';
+import 'sales_csv_wizard_steps.dart';
 
 enum ImportWizardStep {
   selectFile,
@@ -19,20 +28,28 @@ enum ImportWizardStep {
 }
 
 class CsvImportWizardSheet extends ConsumerStatefulWidget {
-  const CsvImportWizardSheet({super.key});
+  final CsvImportTarget initialTarget;
+
+  const CsvImportWizardSheet({
+    super.key,
+    this.initialTarget = CsvImportTarget.inventory,
+  });
 
   /// Opens the 10x CSV Import Wizard as a responsive Dialog (on desktop)
   /// or full-height bottom sheet (on mobile).
-  static Future<bool?> show(BuildContext context) {
+  static Future<bool?> show(
+    BuildContext context, {
+    CsvImportTarget initialTarget = CsvImportTarget.inventory,
+  }) {
     final isWide = MediaQuery.of(context).size.width > 750;
     if (isWide) {
       return showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => const Dialog(
+        builder: (_) => Dialog(
           backgroundColor: Colors.transparent,
-          insetPadding: EdgeInsets.symmetric(horizontal: 48, vertical: 32),
-          child: CsvImportWizardSheet(),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 48, vertical: 32),
+          child: CsvImportWizardSheet(initialTarget: initialTarget),
         ),
       );
     } else {
@@ -40,7 +57,7 @@ class CsvImportWizardSheet extends ConsumerStatefulWidget {
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (_) => const CsvImportWizardSheet(),
+        builder: (_) => CsvImportWizardSheet(initialTarget: initialTarget),
       );
     }
   }
@@ -50,17 +67,26 @@ class CsvImportWizardSheet extends ConsumerStatefulWidget {
 }
 
 class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
+  late CsvImportTarget _target;
   ImportWizardStep _currentStep = ImportWizardStep.selectFile;
 
   // File state
   PlatformFile? _selectedFile;
+  Uint8List? _selectedBytes;
   bool _isParsing = false;
 
-  // CSV Data & Mapping
+  // Inventory CSV Data & Mapping
   CsvPreviewData? _previewData;
   Map<int, CsvColumnType> _columnMapping = {};
 
-  // Settings
+  // Sales CSV Data & Mapping
+  SalesCsvPreviewData? _salesPreviewData;
+  Map<int, SalesCsvColumnType> _salesColumnMapping = {};
+  SalesImportConflictStrategy _salesConflictStrategy =
+      SalesImportConflictStrategy.skipExisting;
+  bool _salesDeductStock = false;
+
+  // Inventory Settings
   ImportConflictStrategy _conflictStrategy = ImportConflictStrategy.updateAndAddStock;
   bool _autoGenerateBarcodes = true;
 
@@ -72,6 +98,33 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
   // Progress & Summary
   CsvImportProgress? _importProgress;
   CsvImportSummary? _importSummary;
+  SalesCsvImportSummary? _salesImportSummary;
+
+  @override
+  void initState() {
+    super.initState();
+    _target = widget.initialTarget;
+  }
+
+  void _switchTarget(CsvImportTarget target) {
+    if (_target == target) return;
+    setState(() {
+      _target = target;
+      _selectedFile = null;
+      _selectedBytes = null;
+      _previewData = null;
+      _salesPreviewData = null;
+      _columnMapping = {};
+      _salesColumnMapping = {};
+      _importProgress = null;
+      _importSummary = null;
+      _salesImportSummary = null;
+      _previewFilter = 'all';
+      _searchQuery = '';
+      _searchController.clear();
+      _currentStep = ImportWizardStep.selectFile;
+    });
+  }
 
   @override
   void dispose() {
@@ -89,37 +142,74 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv'],
+      withData: true,
     );
 
-    if (result == null || result.files.single.path == null) return;
+    if (result == null || result.files.isEmpty) return;
+    final picked = result.files.single;
+    if (picked.bytes == null && picked.path == null) return;
 
     setState(() {
-      _selectedFile = result.files.single;
+      _selectedFile = picked;
       _isParsing = true;
     });
 
     try {
-      final preview = await CsvInventoryImportService.instance.parseAndValidateCsv(
-        filePath: _selectedFile!.path!,
-        branchId: _branchId,
-      );
+      final bytes =
+          picked.bytes ?? await File(picked.path!).readAsBytes();
+      _selectedBytes = bytes;
 
-      setState(() {
-        _previewData = preview;
-        _columnMapping = Map.from(preview.columnMapping);
-        _isParsing = false;
+      if (_target == CsvImportTarget.sales) {
+        final preview = await CsvSalesImportService.instance.parseAndValidateCsv(
+          bytes: bytes,
+          branchId: _branchId,
+        );
 
-        // If both required fields (name and sellingPrice) were detected automatically,
-        // we can take the user directly to Preview & Validation, with option to review mapping!
-        final hasName = _columnMapping.values.contains(CsvColumnType.name);
-        final hasPrice = _columnMapping.values.contains(CsvColumnType.sellingPrice);
+        setState(() {
+          _salesPreviewData = preview;
+          _salesColumnMapping = Map.from(preview.columnMapping);
+          _previewFilter = 'all';
+          _searchQuery = '';
+          _isParsing = false;
 
-        if (hasName && hasPrice) {
-          _currentStep = ImportWizardStep.previewValidate;
-        } else {
-          _currentStep = ImportWizardStep.mapColumns;
-        }
-      });
+          final hasProduct =
+              _salesColumnMapping.values.contains(SalesCsvColumnType.productName) ||
+                  _salesColumnMapping.values.contains(SalesCsvColumnType.barcode);
+          final hasAmount =
+              _salesColumnMapping.values.contains(SalesCsvColumnType.unitPrice) ||
+                  _salesColumnMapping.values.contains(SalesCsvColumnType.lineTotal);
+
+          if (hasProduct && hasAmount) {
+            _currentStep = ImportWizardStep.previewValidate;
+          } else {
+            _currentStep = ImportWizardStep.mapColumns;
+          }
+        });
+      } else {
+        final preview =
+            await CsvInventoryImportService.instance.parseAndValidateCsv(
+          filePath: picked.path!,
+          branchId: _branchId,
+        );
+
+        setState(() {
+          _previewData = preview;
+          _columnMapping = Map.from(preview.columnMapping);
+          _previewFilter = 'all';
+          _searchQuery = '';
+          _isParsing = false;
+
+          final hasName = _columnMapping.values.contains(CsvColumnType.name);
+          final hasPrice =
+              _columnMapping.values.contains(CsvColumnType.sellingPrice);
+
+          if (hasName && hasPrice) {
+            _currentStep = ImportWizardStep.previewValidate;
+          } else {
+            _currentStep = ImportWizardStep.mapColumns;
+          }
+        });
+      }
     } catch (e) {
       setState(() => _isParsing = false);
       if (mounted) {
@@ -135,7 +225,11 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
 
   Future<void> _downloadSampleCsv() async {
     try {
-      await CsvInventoryImportService.instance.generateAndDownloadSampleCsv();
+      if (_target == CsvImportTarget.sales) {
+        await CsvSalesImportService.instance.generateAndDownloadSampleCsv();
+      } else {
+        await CsvInventoryImportService.instance.generateAndDownloadSampleCsv();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -161,6 +255,36 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
   // ---------------------------------------------------------------------------
 
   Future<void> _applyColumnMappingAndValidate() async {
+    if (_target == CsvImportTarget.sales) {
+      if (_selectedBytes == null && _selectedFile?.path == null) return;
+      setState(() => _isParsing = true);
+      try {
+        final bytes =
+            _selectedBytes ?? await File(_selectedFile!.path!).readAsBytes();
+        final preview = await CsvSalesImportService.instance.parseAndValidateCsv(
+          bytes: bytes,
+          overrideMapping: _salesColumnMapping,
+          branchId: _branchId,
+        );
+        setState(() {
+          _salesPreviewData = preview;
+          _isParsing = false;
+          _currentStep = ImportWizardStep.previewValidate;
+        });
+      } catch (e) {
+        setState(() => _isParsing = false);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Validation error: $e'),
+              backgroundColor: AppTheme.errorRed,
+            ),
+          );
+        }
+      }
+      return;
+    }
+
     if (_selectedFile?.path == null) return;
 
     setState(() => _isParsing = true);
@@ -195,6 +319,72 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
   // ---------------------------------------------------------------------------
 
   Future<void> _startImport() async {
+    if (_target == CsvImportTarget.sales) {
+      if (_salesPreviewData == null || _salesPreviewData!.billGroups.isEmpty) {
+        return;
+      }
+
+      setState(() {
+        _currentStep = ImportWizardStep.importing;
+        _importProgress = CsvImportProgress(
+          total: _salesPreviewData!.billGroups.length,
+          processed: 0,
+          currentName: 'Initializing sales transaction...',
+          progress: 0.0,
+        );
+      });
+
+      try {
+        final summary = await CsvSalesImportService.instance.executeBatchImport(
+          previewData: _salesPreviewData!,
+          conflictStrategy: _salesConflictStrategy,
+          deductStock: _salesDeductStock,
+          branchId: _branchId,
+          onProgress: (p) {
+            if (mounted) {
+              setState(() => _importProgress = p);
+            }
+          },
+        );
+
+        setState(() {
+          _salesImportSummary = summary;
+          _currentStep = ImportWizardStep.summary;
+        });
+
+        // Invalidate sales, dashboard, and analytics providers immediately
+        ref.invalidate(salesProvider);
+        ref.invalidate(todaySalesProvider);
+        ref.invalidate(recentSalesProvider);
+        ref.invalidate(todayStatsProvider);
+        ref.invalidate(salesChartProvider);
+        ref.invalidate(profitLossProvider);
+        ref.invalidate(summaryProfitabilityProvider);
+        ref.invalidate(shopDashboardPulseProvider);
+        ref.invalidate(paymentBreakdownProvider);
+        ref.invalidate(topProductsProvider);
+        ref.invalidate(categorySalesProvider);
+        ref.invalidate(topCustomersProvider);
+        if (_salesDeductStock) {
+          ref.invalidate(productsProvider);
+          ref.invalidate(lowStockProductsProvider);
+        }
+
+        SyncService.instance.pushLocalChanges();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Sales import failed: $e'),
+              backgroundColor: AppTheme.errorRed,
+            ),
+          );
+          setState(() => _currentStep = ImportWizardStep.previewValidate);
+        }
+      }
+      return;
+    }
+
     if (_previewData == null || _previewData!.parsedRows.isEmpty) return;
 
     setState(() {
@@ -331,7 +521,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Advanced Inventory CSV Import',
+                      _target == CsvImportTarget.sales
+                          ? PosL10n.of(ref.watch(settingsProvider).languageCode).salesCsvWizardTitle
+                          : 'Advanced Inventory CSV Import',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -339,7 +531,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                       ),
                     ),
                     Text(
-                      'AI & heuristic header mapping • Conflict restock • 10x faster',
+                      _target == CsvImportTarget.sales
+                          ? PosL10n.of(ref.watch(settingsProvider).languageCode).salesCsvWizardSubtitle
+                          : 'AI & heuristic header mapping • Conflict restock • 10x faster',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         color: textSecondary,
@@ -376,7 +570,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
               _buildStepDivider(_currentStep.index > ImportWizardStep.mapColumns.index),
               _buildStepIndicator(
                 stepIndex: 3,
-                title: 'Validate & Restock',
+                title: _target == CsvImportTarget.sales
+                    ? 'Review & Save'
+                    : 'Validate & Restock',
                 isActive: _currentStep == ImportWizardStep.previewValidate,
                 isCompleted: _currentStep.index > ImportWizardStep.previewValidate.index,
               ),
@@ -462,6 +658,79 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
     required Color textPrimary,
     required Color textSecondary,
   }) {
+    final posL10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
+    if (_target == CsvImportTarget.sales) {
+      switch (_currentStep) {
+        case ImportWizardStep.selectFile:
+          return _buildSelectFileStep(isDark, cardBg, border, textPrimary, textSecondary);
+        case ImportWizardStep.mapColumns:
+          if (_salesPreviewData == null) {
+            return const Center(child: Text('No CSV data available'));
+          }
+          return SalesCsvWizardSteps.buildMapColumnsStep(
+            context: context,
+            previewData: _salesPreviewData!,
+            columnMapping: _salesColumnMapping,
+            isDark: isDark,
+            cardBg: cardBg,
+            border: border,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+            isParsing: _isParsing,
+            onChanged: (colIndex, newType) {
+              setState(() => _salesColumnMapping[colIndex] = newType);
+            },
+            onBack: () => setState(() => _currentStep = ImportWizardStep.selectFile),
+            onNext: _applyColumnMappingAndValidate,
+          );
+        case ImportWizardStep.previewValidate:
+          if (_salesPreviewData == null) {
+            return const Center(child: Text('No preview data'));
+          }
+          return SalesCsvWizardSteps.buildPreviewValidateStep(
+            context: context,
+            posL10n: posL10n,
+            previewData: _salesPreviewData!,
+            conflictStrategy: _salesConflictStrategy,
+            deductStock: _salesDeductStock,
+            previewFilter: _previewFilter,
+            searchQuery: _searchQuery,
+            isDark: isDark,
+            cardBg: cardBg,
+            border: border,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+            onConflictChanged: (s) => setState(() => _salesConflictStrategy = s),
+            onDeductStockChanged: (v) => setState(() => _salesDeductStock = v),
+            onFilterChanged: (f) => setState(() => _previewFilter = f),
+            onSearchChanged: (q) => setState(() => _searchQuery = q),
+            onBack: () => setState(() => _currentStep = ImportWizardStep.mapColumns),
+            onStartImport: _startImport,
+          );
+        case ImportWizardStep.importing:
+          return SalesCsvWizardSteps.buildImportingStep(
+            progress: _importProgress,
+            cardBg: cardBg,
+            border: border,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+          );
+        case ImportWizardStep.summary:
+          if (_salesImportSummary == null) {
+            return const Center(child: Text('Done'));
+          }
+          return SalesCsvWizardSteps.buildSummaryStep(
+            context: context,
+            posL10n: posL10n,
+            summary: _salesImportSummary!,
+            cardBg: cardBg,
+            border: border,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+          );
+      }
+    }
+
     switch (_currentStep) {
       case ImportWizardStep.selectFile:
         return _buildSelectFileStep(isDark, cardBg, border, textPrimary, textSecondary);
@@ -487,11 +756,104 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
     Color textPrimary,
     Color textSecondary,
   ) {
+    final posL10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
+    final isSales = _target == CsvImportTarget.sales;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Target Type Switcher: Inventory vs Sales
+          Container(
+            padding: const EdgeInsets.all(6),
+            margin: const EdgeInsets.only(bottom: 18),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: _isParsing ? null : () => _switchTarget(CsvImportTarget.inventory),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: !isSales
+                            ? AppTheme.primaryGreen
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.inventory_2_rounded,
+                            size: 16,
+                            color: !isSales ? Colors.white : textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              posL10n.csvTargetInventory,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: !isSales ? Colors.white : textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: InkWell(
+                    onTap: _isParsing ? null : () => _switchTarget(CsvImportTarget.sales),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: isSales
+                            ? AppTheme.primaryGreen
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.receipt_long_rounded,
+                            size: 16,
+                            color: isSales ? Colors.white : textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              posL10n.csvTargetSales,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isSales ? Colors.white : textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           // Drag & Drop / Tap to Upload Card
           InkWell(
             onTap: _isParsing ? null : _pickFile,
@@ -530,8 +892,14 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                   const SizedBox(height: 16),
                   Text(
                     _isParsing
-                        ? 'Analyzing CSV & Cross-Referencing Products...'
-                        : (_selectedFile != null ? _selectedFile!.name : 'Select or Browse CSV File'),
+                        ? (isSales
+                            ? 'Analyzing Sales CSV & Grouping Bills...'
+                            : 'Analyzing CSV & Cross-Referencing Products...')
+                        : (_selectedFile != null
+                            ? _selectedFile!.name
+                            : (isSales
+                                ? 'Select Sales / Invoices CSV File'
+                                : 'Select or Browse CSV File')),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -543,7 +911,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                   Text(
                     _selectedFile != null
                         ? '${(_selectedFile!.size / 1024).toStringAsFixed(1)} KB • Click to choose another file'
-                        : 'Supports Excel exports, Keells/Cargills lists, QuickBooks, Shopify (auto-detects delimiters)',
+                        : (isSales
+                            ? 'Supports Excel sales exports, POS bill lists (auto-groups multi-item bills by Bill Number)'
+                            : 'Supports Excel exports, Keells/Cargills lists, QuickBooks, Shopify (auto-detects delimiters)'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 13,
                       color: textSecondary,
@@ -596,7 +966,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Need a template for your store?',
+                        isSales
+                            ? 'Need a Sales CSV template?'
+                            : 'Need a template for your store?',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -605,7 +977,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Download our pre-formatted CSV template with Sinhala & English items (Excel BOM compatible).',
+                        isSales
+                            ? 'Download a sample Sales CSV with multi-item bills, payment methods & Excel BOM support.'
+                            : 'Download our pre-formatted CSV template with Sinhala & English items (Excel BOM compatible).',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           color: textSecondary,

@@ -1,0 +1,117 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isShopOwner(shopUid) {
+      return isAuthenticated() && request.auth.uid == shopUid;
+    }
+
+    function isActiveTerminal(shopUid) {
+      return isAuthenticated()
+        && request.auth.token.shopUid == shopUid
+        && request.auth.token.deviceId is string
+        && exists(/databases/$(database)/documents/users/$(shopUid)/terminals/$(request.auth.token.deviceId))
+        && get(/databases/$(database)/documents/users/$(shopUid)/terminals/$(request.auth.token.deviceId)).data.active == true;
+    }
+
+    function isAuthorizedForShop(shopUid) {
+      return isShopOwner(shopUid) || isActiveTerminal(shopUid);
+    }
+
+    function isAllowedShopCollection(collection) {
+      return collection in [
+        'products',
+        'product_batches',
+        'sales',
+        'customers',
+        'customer_payments',
+        'expenses',
+        'purchases',
+        'purchase_items',
+        'suppliers',
+        'sales_returns',
+        'sales_return_items',
+        'stock_history',
+        'batch_stock_history',
+        'employees',
+        'employee_shifts',
+        'branches',
+        'discounts',
+        'package_items',
+        'price_history',
+        'services',
+        'appointments',
+        'staff_availability',
+        'custom_orders',
+        'config'
+      ];
+    }
+
+    function isBranchAuthorized(shopUid) {
+      return !('branch_id' in request.resource.data)
+        || request.auth.uid == shopUid
+        || !('branchId' in request.auth.token)
+        || request.resource.data.branch_id == request.auth.token.branchId;
+    }
+
+    // =========================================================================
+    // Default Deny All
+    // =========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Legacy Insecure Collection (Locked Down)
+    // =========================================================================
+
+    match /pc_sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Shop-Scoped Isolation
+    // =========================================================================
+
+    match /users/{shopUid} {
+      // Server-managed collections (Cloud Functions Admin SDK only for writes)
+      match /pairing_challenges/{challengeId} {
+        allow read, write: if false;
+      }
+
+      match /terminals/{deviceId} {
+        allow read: if isShopOwner(shopUid)
+          || (isActiveTerminal(shopUid) && request.auth.token.deviceId == deviceId);
+        allow write: if false;
+      }
+
+      match /processed_ops/{opId} {
+        allow read, write: if false;
+      }
+
+      match /audit_logs/{logId} {
+        allow read: if isShopOwner(shopUid);
+        allow write: if false;
+      }
+
+      // Shop data collections
+      match /{collection}/{docId} {
+        allow read: if isAllowedShopCollection(collection) && isAuthorizedForShop(shopUid);
+        allow create, update: if isAllowedShopCollection(collection)
+          && isAuthorizedForShop(shopUid)
+          && isBranchAuthorized(shopUid);
+        allow delete: if isAllowedShopCollection(collection) && isShopOwner(shopUid);
+      }
+    }
+  }
+}

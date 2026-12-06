@@ -37,7 +37,7 @@ import 'startup_logger.dart';
 
 class DatabaseService {
   static Database? _database;
-  static const int _databaseVersion = 32;
+  static const int _databaseVersion = 33;
   static final DatabaseService instance = DatabaseService._init();
   static final Map<String, List<String>> _tableColumnsCache = {};
 
@@ -50,7 +50,8 @@ class DatabaseService {
   /// This prevents ID collisions across multiple devices that would otherwise
   /// overwrite each other in Firestore when using SQLite's AUTOINCREMENT IDs.
   static int generateUniqueId() {
-    return (DateTime.now().millisecondsSinceEpoch * 10000) + _random.nextInt(10000);
+    return (DateTime.now().millisecondsSinceEpoch * 10000) +
+        _random.nextInt(10000);
   }
 
   static final _random = Random();
@@ -80,10 +81,12 @@ class DatabaseService {
 
   /// Intercepts insert operations to securely inject globally unique IDs
   /// for tables that sync to Firestore, bypassing native AUTOINCREMENT collisions.
-  Future<int> _insertWithId(DatabaseExecutor executor, String table, Map<String, dynamic> data, {ConflictAlgorithm? conflictAlgorithm}) async {
+  Future<int> _insertWithId(
+      DatabaseExecutor executor, String table, Map<String, dynamic> data,
+      {ConflictAlgorithm? conflictAlgorithm}) async {
     // Sanitize data (convert Timestamps to strings for SQLite)
     var mutableData = _sanitizeData(data);
-    
+
     // Check if this is a table we sync to the cloud
     if (_syncedTables.contains(table)) {
       // Inject our globally unique time-based ID if one isn't already provided (e.g., from restoreRecord)
@@ -97,10 +100,13 @@ class DatabaseService {
       if (cols.isNotEmpty) {
         mutableData.removeWhere((key, value) => !cols.contains(key));
       }
-      return await executor.insert(table, mutableData, conflictAlgorithm: conflictAlgorithm);
+      return await executor.insert(table, mutableData,
+          conflictAlgorithm: conflictAlgorithm);
     } catch (e) {
-      if (e.toString().contains('no such table: $table') || e.toString().contains('no such table: price_history')) {
-        debugPrint('🔧 Missing table detected during insert into $table. Auto-creating table...');
+      if (e.toString().contains('no such table: $table') ||
+          e.toString().contains('no such table: price_history')) {
+        debugPrint(
+            '🔧 Missing table detected during insert into $table. Auto-creating table...');
         if (table == 'price_history') {
           await executor.execute('''
             CREATE TABLE IF NOT EXISTS price_history (
@@ -126,7 +132,8 @@ class DatabaseService {
           if (cols.isNotEmpty) {
             mutableData.removeWhere((key, value) => !cols.contains(key));
           }
-          return await executor.insert(table, mutableData, conflictAlgorithm: conflictAlgorithm);
+          return await executor.insert(table, mutableData,
+              conflictAlgorithm: conflictAlgorithm);
         }
       }
       if (e.toString().contains('no column named')) {
@@ -136,14 +143,16 @@ class DatabaseService {
         if (cols.isNotEmpty) {
           mutableData.removeWhere((key, value) => !cols.contains(key));
         }
-        return await executor.insert(table, mutableData, conflictAlgorithm: conflictAlgorithm);
+        return await executor.insert(table, mutableData,
+            conflictAlgorithm: conflictAlgorithm);
       }
       rethrow;
     }
   }
 
   /// Safely insert or update a barcode lookup entry to avoid UNIQUE constraint violations.
-  Future<void> _safeSetBarcodeLookup(DatabaseExecutor executor, String barcode, int productId, int? batchId) async {
+  Future<void> _safeSetBarcodeLookup(DatabaseExecutor executor, String barcode,
+      int productId, int? batchId) async {
     final trimmed = barcode.trim();
     if (trimmed.isEmpty) {
       if (batchId != null) {
@@ -193,27 +202,15 @@ class DatabaseService {
       }
     } else {
       // Barcode already exists!
-      final existingId = existing.first['id'] as int;
       final existingProductId = existing.first['product_id'] as int;
-      final existingBatchId = existing.first['batch_id'] as int?;
 
       if (existingProductId == productId) {
-        // Same product:
-        if (existingBatchId == null) {
-          // If it was the product's primary barcode mapping, link it to this batch
-          await executor.update(
-            'barcode_lookup',
-            {
-              'batch_id': batchId,
-              'created_at': DateTime.now().toIso8601String(),
-            },
-            where: 'id = ?',
-            whereArgs: [existingId],
-          );
-        }
+        // Same product: keep primary product barcode mapping (batch_id = NULL) intact
+        // so multiple batches can share the same product barcode.
       } else {
         // Different product! Skip to avoid constraint violations and cross-product barcode issues.
-        debugPrint("⚠️ Barcode '$trimmed' is already mapped to product ID $existingProductId, skipping lookup insert.");
+        debugPrint(
+            "⚠️ Barcode '$trimmed' is already mapped to product ID $existingProductId, skipping lookup insert.");
       }
     }
   }
@@ -253,7 +250,7 @@ class DatabaseService {
       }
       return _database!;
     }
-    
+
     if (_initDbFuture != null) {
       final db = await _initDbFuture!;
       if (db.isOpen) {
@@ -268,7 +265,7 @@ class DatabaseService {
         _initDbFuture = null;
       }
     }
-    
+
     _initDbFuture = _initDatabase();
     _database = await _initDbFuture!;
     _integrityChecked = true;
@@ -320,7 +317,7 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 32,  // Bumped to 32 to reset default tax_status to exempt (opt-in VAT)
+      version: _databaseVersion,
       onConfigure: (db) async {
         try {
           await db.rawQuery('PRAGMA journal_mode=WAL;');
@@ -328,10 +325,14 @@ class DatabaseService {
           debugPrint('DatabaseService: Failed to enable WAL mode: $e');
         }
         // Enable Foreign Key enforcement — SQLite does NOT enforce them by default.
-        // Without this, child records can reference non-existent parent IDs,
-        // creating orphaned data that corrupts reports and analytics.
+        // Skip during an active schema upgrade (0 < user_version < _databaseVersion)
+        // so table-rebuild migrations can drop/rename parent tables safely, then
+        // re-enable in onOpen.
         try {
-          await db.execute('PRAGMA foreign_keys = ON;');
+          final currentVer = Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version;')) ?? 0;
+          if (currentVer == 0 || currentVer >= _databaseVersion) {
+            await db.execute('PRAGMA foreign_keys = ON;');
+          }
         } catch (e) {
           debugPrint('DatabaseService: Failed to enable foreign keys: $e');
         }
@@ -339,7 +340,9 @@ class DatabaseService {
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
-        StartupLogger.log('DatabaseService: Database opened successfully at: $path (version: ${await db.getVersion()})');
+        await db.execute('PRAGMA foreign_keys = ON;');
+        StartupLogger.log(
+            'DatabaseService: Database opened successfully at: $path (version: ${await db.getVersion()})');
         // Run a quick integrity check on startup to detect corruption early.
         // This catches damage from battery death, OS force-kills, or storage errors
         // before the app silently operates on corrupted data.
@@ -375,14 +378,17 @@ class DatabaseService {
         // Clear last_pull_timestamp so the next sync downloads everything.
         try {
           final count = Sqflite.firstIntValue(
-            await db.rawQuery('SELECT COUNT(*) FROM products WHERE deleted = 0'),
-          ) ?? 0;
+                await db.rawQuery(
+                    'SELECT COUNT(*) FROM products WHERE deleted = 0'),
+              ) ??
+              0;
           if (count == 0) {
             final prefs = await SharedPreferences.getInstance();
             final hadTimestamp = prefs.getString('last_pull_timestamp');
             if (hadTimestamp != null) {
               await prefs.remove('last_pull_timestamp');
-              debugPrint('🔄 AUTO-HEAL: Products table empty, cleared last_pull_timestamp to force full re-sync.');
+              debugPrint(
+                  '🔄 AUTO-HEAL: Products table empty, cleared last_pull_timestamp to force full re-sync.');
             }
           }
         } catch (e) {
@@ -424,7 +430,7 @@ class DatabaseService {
       await txn.delete('sync_queue');
       debugPrint('🗑️ All 21 database tables cleared.');
     });
-    
+
     // Also clear the last sync timestamp so the next sync pulls everything from scratch
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -436,7 +442,8 @@ class DatabaseService {
   }
 
   Future<void> _onCreate(Database db, int version) async {
-    StartupLogger.log('DatabaseService: Creating initial database schema (v$version)');
+    StartupLogger.log(
+        'DatabaseService: Creating initial database schema (v$version)');
     // Sync queue table first to allow seeding other tables to log to it
     await db.execute('''
       CREATE TABLE sync_queue (
@@ -449,7 +456,8 @@ class DatabaseService {
         synced INTEGER DEFAULT 0
       )
     ''');
-    await db.execute('CREATE INDEX idx_sync_queue_synced ON sync_queue(synced)');
+    await db
+        .execute('CREATE INDEX idx_sync_queue_synced ON sync_queue(synced)');
 
     // Branches table
     await db.execute('''
@@ -517,13 +525,14 @@ class DatabaseService {
         branch_id INTEGER NOT NULL DEFAULT 1,
         product_id INTEGER NOT NULL,
         batch_number TEXT NOT NULL,
-        barcode TEXT UNIQUE NOT NULL,
+        barcode TEXT NOT NULL,
         factory_location TEXT,
         supplier_name TEXT,
         production_date TEXT,
         expiry_date TEXT,
         purchase_date TEXT,
         purchase_price REAL,
+        selling_price REAL,
         stock REAL NOT NULL DEFAULT 0.0,
         initial_stock REAL,
         notes TEXT,
@@ -629,7 +638,7 @@ class DatabaseService {
         FOREIGN KEY (product_id) REFERENCES products(id)
       )
     ''');
- 
+
     // Employees table
     await db.execute('''
       CREATE TABLE employees (
@@ -651,9 +660,10 @@ class DatabaseService {
         FOREIGN KEY (branch_id) REFERENCES branches(id)
       )
     ''');
-    
+
     // Seed initial admin if not exists
-    final adminCheck = await db.query('employees', where: 'id = ?', whereArgs: [1]);
+    final adminCheck =
+        await db.query('employees', where: 'id = ?', whereArgs: [1]);
     if (adminCheck.isEmpty) {
       final String timestamp = DateTime.now().toIso8601String();
       await _insertWithId(db, 'employees', {
@@ -693,7 +703,7 @@ class DatabaseService {
         FOREIGN KEY (employee_id) REFERENCES employees(id)
       )
     ''');
- 
+
     // Batch Stock history table
     await db.execute('''
       CREATE TABLE batch_stock_history (
@@ -712,7 +722,6 @@ class DatabaseService {
         FOREIGN KEY (product_id) REFERENCES products(id)
       )
     ''');
-
 
     // Customers table
     await db.execute('''
@@ -787,38 +796,65 @@ class DatabaseService {
         product_id INTEGER REFERENCES products(id),
         product_name TEXT NOT NULL,
         quantity REAL NOT NULL,
+        received_quantity REAL,
         cost_price REAL NOT NULL,
+        selling_price REAL,
+        barcode TEXT,
         batch_number TEXT,
+        production_date TEXT,
         expiry_date TEXT
       )''');
 
     // Create indexes
-    await db.execute('CREATE INDEX idx_products_base_barcode ON products(base_barcode)');
-    await db.execute('CREATE INDEX idx_products_name ON products(name COLLATE NOCASE)');
-    await db.execute('CREATE INDEX idx_products_category ON products(category)');
-    await db.execute('CREATE INDEX idx_products_track_batches ON products(track_batches)');
-    await db.execute('CREATE INDEX idx_products_expiry ON products(expiry_date)');
+    await db.execute(
+        'CREATE INDEX idx_products_base_barcode ON products(base_barcode)');
+    await db.execute(
+        'CREATE INDEX idx_products_name ON products(name COLLATE NOCASE)');
+    await db
+        .execute('CREATE INDEX idx_products_category ON products(category)');
+    await db.execute(
+        'CREATE INDEX idx_products_track_batches ON products(track_batches)');
+    await db
+        .execute('CREATE INDEX idx_products_expiry ON products(expiry_date)');
     await db.execute('CREATE INDEX idx_products_synced ON products(synced)');
-    await db.execute('CREATE INDEX idx_product_batches_product_id ON product_batches(product_id)');
-    await db.execute('CREATE INDEX idx_product_batches_barcode ON product_batches(barcode)');
-    await db.execute('CREATE INDEX idx_product_batches_expiry ON product_batches(expiry_date)');
-    await db.execute('CREATE INDEX idx_barcode_lookup_barcode ON barcode_lookup(barcode)');
-    await db.execute('CREATE INDEX idx_barcode_lookup_product_id ON barcode_lookup(product_id)');
+    await db.execute(
+        'CREATE INDEX idx_product_batches_product_id ON product_batches(product_id)');
+    await db.execute(
+        'CREATE INDEX idx_product_batches_barcode ON product_batches(barcode)');
+    await db.execute(
+        'CREATE INDEX idx_product_batches_expiry ON product_batches(expiry_date)');
+    await db.execute(
+        'CREATE INDEX idx_product_batches_branch_id ON product_batches(branch_id)');
+    await db.execute(
+        'CREATE UNIQUE INDEX idx_product_batches_unique_active ON product_batches(branch_id, product_id, batch_number) WHERE deleted = 0');
+    await db.execute(
+        'CREATE INDEX idx_barcode_lookup_barcode ON barcode_lookup(barcode)');
+    await db.execute(
+        'CREATE INDEX idx_barcode_lookup_product_id ON barcode_lookup(product_id)');
     await db.execute('CREATE INDEX idx_sales_created_at ON sales(created_at)');
     await db.execute('CREATE INDEX idx_sales_synced ON sales(synced)');
-    await db.execute('CREATE INDEX idx_product_batches_synced ON product_batches(synced)');
-    await db.execute('CREATE INDEX idx_sale_items_sale_id ON sale_items(sale_id)');
-    await db.execute('CREATE INDEX idx_sale_items_batch_id ON sale_items(batch_id)');
-    await db.execute('CREATE INDEX idx_stock_history_product_id ON stock_history(product_id)');
-    await db.execute('CREATE INDEX idx_batch_stock_history_batch_id ON batch_stock_history(batch_id)');
+    await db.execute(
+        'CREATE INDEX idx_product_batches_synced ON product_batches(synced)');
+    await db
+        .execute('CREATE INDEX idx_sale_items_sale_id ON sale_items(sale_id)');
+    await db.execute(
+        'CREATE INDEX idx_sale_items_batch_id ON sale_items(batch_id)');
+    await db.execute(
+        'CREATE INDEX idx_stock_history_product_id ON stock_history(product_id)');
+    await db.execute(
+        'CREATE INDEX idx_batch_stock_history_batch_id ON batch_stock_history(batch_id)');
     await db.execute('CREATE INDEX idx_customers_name ON customers(name)');
     await db.execute('CREATE INDEX idx_customers_phone ON customers(phone)');
     await db.execute('CREATE INDEX idx_customers_synced ON customers(synced)');
-    await db.execute('CREATE INDEX idx_customer_payments_customer_id ON customer_payments(customer_id)');
-    await db.execute('CREATE INDEX idx_sales_customer_id ON sales(customer_id)');
+    await db.execute(
+        'CREATE INDEX idx_customer_payments_customer_id ON customer_payments(customer_id)');
+    await db
+        .execute('CREATE INDEX idx_sales_customer_id ON sales(customer_id)');
     await db.execute('CREATE INDEX idx_suppliers_name ON suppliers(name)');
-    await db.execute('CREATE INDEX idx_purchases_supplier_id ON purchases(supplier_id)');
-    await db.execute('CREATE INDEX idx_purchase_items_purchase_id ON purchase_items(purchase_id)');
+    await db.execute(
+        'CREATE INDEX idx_purchases_supplier_id ON purchases(supplier_id)');
+    await db.execute(
+        'CREATE INDEX idx_purchase_items_purchase_id ON purchase_items(purchase_id)');
 
     // Expenses table
     await db.execute('''
@@ -838,7 +874,8 @@ class DatabaseService {
       )
     ''');
     await db.execute('CREATE INDEX idx_expenses_date ON expenses(date)');
-    await db.execute('CREATE INDEX idx_expenses_category ON expenses(category)');
+    await db
+        .execute('CREATE INDEX idx_expenses_category ON expenses(category)');
 
     // Sales Returns table
     await db.execute('''
@@ -873,10 +910,11 @@ class DatabaseService {
         FOREIGN KEY (batch_id) REFERENCES product_batches(id)
       )
     ''');
-    
-    
-    await db.execute('CREATE INDEX idx_sales_returns_sale_id ON sales_returns(sale_id)');
-    await db.execute('CREATE INDEX idx_sales_return_items_return_id ON sales_return_items(return_id)');
+
+    await db.execute(
+        'CREATE INDEX idx_sales_returns_sale_id ON sales_returns(sale_id)');
+    await db.execute(
+        'CREATE INDEX idx_sales_return_items_return_id ON sales_return_items(return_id)');
 
     // Package Items table
     await db.execute('''
@@ -891,7 +929,8 @@ class DatabaseService {
         FOREIGN KEY (component_id) REFERENCES products(id) ON DELETE CASCADE
       )
     ''');
-    await db.execute('CREATE INDEX idx_package_items_package_id ON package_items(package_id)');
+    await db.execute(
+        'CREATE INDEX idx_package_items_package_id ON package_items(package_id)');
 
     // Discounts table
     await db.execute('''
@@ -914,8 +953,10 @@ class DatabaseService {
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
       )
     ''');
-    await db.execute('CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
-    await db.execute('CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
+    await db.execute(
+        'CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
+    await db.execute(
+        'CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
 
     // New Multi-Vertical Tables
     await db.execute('''
@@ -1029,63 +1070,158 @@ class DatabaseService {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    StartupLogger.log('DatabaseService: Starting schema migration from v$oldVersion to v$newVersion');
-    if (oldVersion < 32) {
-      debugPrint('🚀 Migrating to Database v32: Resetting products tax_status to exempt for opt-in VAT');
+    StartupLogger.log(
+        'DatabaseService: Starting schema migration from v$oldVersion to v$newVersion');
+    if (oldVersion < 33) {
+      debugPrint(
+          '🚀 Migrating to Database v33: Multi-batch shared barcode & batch selling_price');
       try {
-        await db.execute("UPDATE products SET tax_status = 'exempt' WHERE tax_status = 'taxable' OR tax_status IS NULL");
+        await db.execute('''
+          CREATE TABLE product_batches_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            branch_id INTEGER NOT NULL DEFAULT 1,
+            product_id INTEGER NOT NULL,
+            batch_number TEXT NOT NULL,
+            barcode TEXT NOT NULL,
+            factory_location TEXT,
+            supplier_name TEXT,
+            production_date TEXT,
+            expiry_date TEXT,
+            purchase_date TEXT,
+            purchase_price REAL,
+            selling_price REAL,
+            stock REAL NOT NULL DEFAULT 0.0,
+            initial_stock REAL,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            synced INTEGER DEFAULT 0,
+            deleted INTEGER DEFAULT 0,
+            FOREIGN KEY (branch_id) REFERENCES branches(id),
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+          )
+        ''');
+
+        await db.execute('''
+          INSERT INTO product_batches_new (
+            id, branch_id, product_id, batch_number, barcode,
+            factory_location, supplier_name, production_date, expiry_date,
+            purchase_date, purchase_price, selling_price, stock, initial_stock,
+            notes, created_at, updated_at, synced, deleted
+          )
+          SELECT
+            b.id,
+            COALESCE(b.branch_id, 1),
+            b.product_id,
+            b.batch_number,
+            b.barcode,
+            b.factory_location,
+            b.supplier_name,
+            b.production_date,
+            b.expiry_date,
+            b.purchase_date,
+            b.purchase_price,
+            (SELECT p.price FROM products p WHERE p.id = b.product_id),
+            b.stock,
+            b.initial_stock,
+            b.notes,
+            b.created_at,
+            b.updated_at,
+            b.synced,
+            b.deleted
+          FROM product_batches b
+        ''');
+
+        await db.execute('DROP TABLE product_batches');
+        await db.execute(
+            'ALTER TABLE product_batches_new RENAME TO product_batches');
+
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_batches_product_id ON product_batches(product_id)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_batches_barcode ON product_batches(barcode)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_batches_expiry ON product_batches(expiry_date)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_batches_synced ON product_batches(synced)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_product_batches_branch_id ON product_batches(branch_id)');
+        await db.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_product_batches_unique_active ON product_batches(branch_id, product_id, batch_number) WHERE deleted = 0');
+      } catch (e) {
+        debugPrint('⚠️ v33 product_batches migration error: $e');
+        rethrow;
+      }
+    }
+
+    if (oldVersion < 32) {
+      debugPrint(
+          '🚀 Migrating to Database v32: Resetting products tax_status to exempt for opt-in VAT');
+      try {
+        await db.execute(
+            "UPDATE products SET tax_status = 'exempt' WHERE tax_status = 'taxable' OR tax_status IS NULL");
       } catch (e) {
         debugPrint('⚠️ products update tax_status error: $e');
       }
     }
 
     if (oldVersion < 31) {
-      debugPrint('🚀 Migrating to Database v31: Adding Sri Lanka VAT and Tax fields');
+      debugPrint(
+          '🚀 Migrating to Database v31: Adding Sri Lanka VAT and Tax fields');
       // Products table
       try {
-        await db.execute("ALTER TABLE products ADD COLUMN tax_status TEXT DEFAULT 'exempt'");
+        await db.execute(
+            "ALTER TABLE products ADD COLUMN tax_status TEXT DEFAULT 'exempt'");
       } catch (e) {
         debugPrint('⚠️ products.tax_status may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE products ADD COLUMN custom_tax_rate REAL");
+        await db
+            .execute("ALTER TABLE products ADD COLUMN custom_tax_rate REAL");
       } catch (e) {
         debugPrint('⚠️ products.custom_tax_rate may already exist: $e');
       }
 
       // Sales table
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN taxable_amount REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN taxable_amount REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sales.taxable_amount may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN tax_exempt_amount REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN tax_exempt_amount REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sales.tax_exempt_amount may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN tax_zero_rated_amount REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN tax_zero_rated_amount REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sales.tax_zero_rated_amount may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN is_vat_enabled INTEGER DEFAULT 0");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN is_vat_enabled INTEGER DEFAULT 0");
       } catch (e) {
         debugPrint('⚠️ sales.is_vat_enabled may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN vat_rate REAL DEFAULT 0.0");
+        await db
+            .execute("ALTER TABLE sales ADD COLUMN vat_rate REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sales.vat_rate may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN pricing_type TEXT DEFAULT 'inclusive'");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN pricing_type TEXT DEFAULT 'inclusive'");
       } catch (e) {
         debugPrint('⚠️ sales.pricing_type may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN invoice_type TEXT DEFAULT 'normal'");
+        await db.execute(
+            "ALTER TABLE sales ADD COLUMN invoice_type TEXT DEFAULT 'normal'");
       } catch (e) {
         debugPrint('⚠️ sales.invoice_type may already exist: $e');
       }
@@ -1095,50 +1231,58 @@ class DatabaseService {
         debugPrint('⚠️ sales.customer_tin may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sales ADD COLUMN customer_vat_number TEXT");
+        await db
+            .execute("ALTER TABLE sales ADD COLUMN customer_vat_number TEXT");
       } catch (e) {
         debugPrint('⚠️ sales.customer_vat_number may already exist: $e');
       }
 
       // Sale Items table
       try {
-        await db.execute("ALTER TABLE sale_items ADD COLUMN tax_status TEXT DEFAULT 'exempt'");
+        await db.execute(
+            "ALTER TABLE sale_items ADD COLUMN tax_status TEXT DEFAULT 'exempt'");
       } catch (e) {
         debugPrint('⚠️ sale_items.tax_status may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sale_items ADD COLUMN tax_rate REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sale_items ADD COLUMN tax_rate REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sale_items.tax_rate may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sale_items ADD COLUMN tax_amount REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sale_items ADD COLUMN tax_amount REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sale_items.tax_amount may already exist: $e');
       }
       try {
-        await db.execute("ALTER TABLE sale_items ADD COLUMN taxable_amount REAL DEFAULT 0.0");
+        await db.execute(
+            "ALTER TABLE sale_items ADD COLUMN taxable_amount REAL DEFAULT 0.0");
       } catch (e) {
         debugPrint('⚠️ sale_items.taxable_amount may already exist: $e');
       }
     }
 
     if (oldVersion < 30) {
-      debugPrint('🚀 Migrating to Database v30: Adding expiry_date to products table');
+      debugPrint(
+          '🚀 Migrating to Database v30: Adding expiry_date to products table');
       try {
         await db.execute('ALTER TABLE products ADD COLUMN expiry_date TEXT');
       } catch (e) {
         debugPrint('⚠️ products.expiry_date may already exist: $e');
       }
       try {
-        await db.execute('CREATE INDEX IF NOT EXISTS idx_products_expiry ON products(expiry_date)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_products_expiry ON products(expiry_date)');
       } catch (e) {
         debugPrint('⚠️ idx_products_expiry may already exist: $e');
       }
     }
 
     if (oldVersion < 29) {
-      debugPrint('🚀 Migrating to Database v29: Adding Sinhala, English, and Search Aliases columns to products table');
+      debugPrint(
+          '🚀 Migrating to Database v29: Adding Sinhala, English, and Search Aliases columns to products table');
       try {
         await db.execute('ALTER TABLE products ADD COLUMN name_sinhala TEXT');
       } catch (e) {
@@ -1155,7 +1299,8 @@ class DatabaseService {
         debugPrint('⚠️ products.search_aliases may already exist: $e');
       }
       try {
-        await db.execute('ALTER TABLE products ADD COLUMN normalized_terms TEXT');
+        await db
+            .execute('ALTER TABLE products ADD COLUMN normalized_terms TEXT');
       } catch (e) {
         debugPrint('⚠️ products.normalized_terms may already exist: $e');
       }
@@ -1163,10 +1308,11 @@ class DatabaseService {
 
     if (oldVersion < 28) {
       debugPrint('🚀 Migrating to Database v28: Adding missing schema columns');
-      
+
       // Products table
       try {
-        await db.execute("ALTER TABLE products ADD COLUMN type TEXT DEFAULT 'product'");
+        await db.execute(
+            "ALTER TABLE products ADD COLUMN type TEXT DEFAULT 'product'");
       } catch (e) {
         debugPrint('⚠️ products.type may already exist: $e');
       }
@@ -1183,14 +1329,16 @@ class DatabaseService {
         debugPrint('⚠️ employees.staff_id may already exist: $e');
       }
       try {
-        await db.execute('ALTER TABLE employees ADD COLUMN must_change_password INTEGER DEFAULT 0');
+        await db.execute(
+            'ALTER TABLE employees ADD COLUMN must_change_password INTEGER DEFAULT 0');
       } catch (e) {
         debugPrint('⚠️ employees.must_change_password may already exist: $e');
       }
 
       // Purchases table
       try {
-        await db.execute('ALTER TABLE purchases ADD COLUMN employee_id INTEGER');
+        await db
+            .execute('ALTER TABLE purchases ADD COLUMN employee_id INTEGER');
       } catch (e) {
         debugPrint('⚠️ purchases.employee_id may already exist: $e');
       }
@@ -1202,7 +1350,8 @@ class DatabaseService {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('last_pull_timestamp');
-        debugPrint('✅ Migration v27: Cleared last_pull_timestamp to force full re-sync.');
+        debugPrint(
+            '✅ Migration v27: Cleared last_pull_timestamp to force full re-sync.');
       } catch (e) {
         debugPrint('Migration v27: Error clearing last_pull_timestamp: $e');
       }
@@ -1210,28 +1359,37 @@ class DatabaseService {
 
     if (oldVersion < 26) {
       // Fix corrupted boolean values stored as strings 'false' and 'true'
-      final tables = await db.query('sqlite_master', columns: ['name'], where: 'type = ?', whereArgs: ['table']);
+      final tables = await db.query('sqlite_master',
+          columns: ['name'], where: 'type = ?', whereArgs: ['table']);
       for (final table in tables) {
         final tableName = table['name'] as String;
         if (tableName.startsWith('sqlite_')) continue;
         try {
           final columns = await getTableColumns(tableName, db);
-          
+
           if (columns.contains('deleted')) {
-            await db.execute("UPDATE $tableName SET deleted = 0 WHERE deleted = 'false'");
-            await db.execute("UPDATE $tableName SET deleted = 1 WHERE deleted = 'true'");
+            await db.execute(
+                "UPDATE $tableName SET deleted = 0 WHERE deleted = 'false'");
+            await db.execute(
+                "UPDATE $tableName SET deleted = 1 WHERE deleted = 'true'");
           }
           if (columns.contains('synced')) {
-            await db.execute("UPDATE $tableName SET synced = 0 WHERE synced = 'false'");
-            await db.execute("UPDATE $tableName SET synced = 1 WHERE synced = 'true'");
+            await db.execute(
+                "UPDATE $tableName SET synced = 0 WHERE synced = 'false'");
+            await db.execute(
+                "UPDATE $tableName SET synced = 1 WHERE synced = 'true'");
           }
           if (columns.contains('track_batches')) {
-            await db.execute("UPDATE $tableName SET track_batches = 0 WHERE track_batches = 'false'");
-            await db.execute("UPDATE $tableName SET track_batches = 1 WHERE track_batches = 'true'");
+            await db.execute(
+                "UPDATE $tableName SET track_batches = 0 WHERE track_batches = 'false'");
+            await db.execute(
+                "UPDATE $tableName SET track_batches = 1 WHERE track_batches = 'true'");
           }
           if (columns.contains('is_active')) {
-            await db.execute("UPDATE $tableName SET is_active = 0 WHERE is_active = 'false'");
-            await db.execute("UPDATE $tableName SET is_active = 1 WHERE is_active = 'true'");
+            await db.execute(
+                "UPDATE $tableName SET is_active = 0 WHERE is_active = 'false'");
+            await db.execute(
+                "UPDATE $tableName SET is_active = 1 WHERE is_active = 'true'");
           }
         } catch (e) {
           debugPrint('Migration error for table $tableName: $e');
@@ -1246,7 +1404,8 @@ class DatabaseService {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('last_pull_timestamp');
-        debugPrint('✅ Migration v26: Cleared last_pull_timestamp to force full re-sync.');
+        debugPrint(
+            '✅ Migration v26: Cleared last_pull_timestamp to force full re-sync.');
       } catch (e) {
         debugPrint('Migration v26: Error clearing last_pull_timestamp: $e');
       }
@@ -1254,14 +1413,17 @@ class DatabaseService {
 
     if (oldVersion < 2) {
       // Add batch tracking support to existing database
-      
+
       // Add new columns to products table
-      await db.execute('ALTER TABLE products ADD COLUMN unit TEXT DEFAULT "pcs"');
-      await db.execute('ALTER TABLE products ADD COLUMN track_batches INTEGER DEFAULT 0');
-      
+      await db
+          .execute('ALTER TABLE products ADD COLUMN unit TEXT DEFAULT "pcs"');
+      await db.execute(
+          'ALTER TABLE products ADD COLUMN track_batches INTEGER DEFAULT 0');
+
       // Rename barcode to base_barcode
-      await db.execute('ALTER TABLE products RENAME COLUMN barcode TO base_barcode');
-      
+      await db.execute(
+          'ALTER TABLE products RENAME COLUMN barcode TO base_barcode');
+
       // Create new batch tables
       await db.execute('''
         CREATE TABLE product_batches (
@@ -1319,7 +1481,8 @@ class DatabaseService {
       await db.execute('ALTER TABLE sale_items ADD COLUMN batch_number TEXT');
 
       // Migrate existing barcodes to barcode_lookup table
-      final products = await db.query('products', where: 'base_barcode IS NOT NULL AND base_barcode != ""');
+      final products = await db.query('products',
+          where: 'base_barcode IS NOT NULL AND base_barcode != ""');
       for (var product in products) {
         await _insertWithId(db, 'barcode_lookup', {
           'barcode': product['base_barcode'],
@@ -1331,19 +1494,27 @@ class DatabaseService {
       }
 
       // Create new indexes
-      await db.execute('CREATE INDEX idx_products_track_batches ON products(track_batches)');
-      await db.execute('CREATE INDEX idx_product_batches_product_id ON product_batches(product_id)');
-      await db.execute('CREATE INDEX idx_product_batches_barcode ON product_batches(barcode)');
-      await db.execute('CREATE INDEX idx_product_batches_expiry ON product_batches(expiry_date)');
-      await db.execute('CREATE INDEX idx_barcode_lookup_barcode ON barcode_lookup(barcode)');
-      await db.execute('CREATE INDEX idx_barcode_lookup_product_id ON barcode_lookup(product_id)');
-      await db.execute('CREATE INDEX idx_sale_items_batch_id ON sale_items(batch_id)');
-      await db.execute('CREATE INDEX idx_batch_stock_history_batch_id ON batch_stock_history(batch_id)');
+      await db.execute(
+          'CREATE INDEX idx_products_track_batches ON products(track_batches)');
+      await db.execute(
+          'CREATE INDEX idx_product_batches_product_id ON product_batches(product_id)');
+      await db.execute(
+          'CREATE INDEX idx_product_batches_barcode ON product_batches(barcode)');
+      await db.execute(
+          'CREATE INDEX idx_product_batches_expiry ON product_batches(expiry_date)');
+      await db.execute(
+          'CREATE INDEX idx_barcode_lookup_barcode ON barcode_lookup(barcode)');
+      await db.execute(
+          'CREATE INDEX idx_barcode_lookup_product_id ON barcode_lookup(product_id)');
+      await db.execute(
+          'CREATE INDEX idx_sale_items_batch_id ON sale_items(batch_id)');
+      await db.execute(
+          'CREATE INDEX idx_batch_stock_history_batch_id ON batch_stock_history(batch_id)');
     }
 
     if (oldVersion < 3) {
       // Add customer management support
-      
+
       // Create customers table
       await db.execute('''
         CREATE TABLE customers (
@@ -1378,8 +1549,10 @@ class DatabaseService {
       // Create indexes for customer tables
       await db.execute('CREATE INDEX idx_customers_name ON customers(name)');
       await db.execute('CREATE INDEX idx_customers_phone ON customers(phone)');
-      await db.execute('CREATE INDEX idx_customer_payments_customer_id ON customer_payments(customer_id)');
-      await db.execute('CREATE INDEX idx_sales_customer_id ON sales(customer_id)');
+      await db.execute(
+          'CREATE INDEX idx_customer_payments_customer_id ON customer_payments(customer_id)');
+      await db
+          .execute('CREATE INDEX idx_sales_customer_id ON sales(customer_id)');
     }
 
     if (oldVersion < 4) {
@@ -1424,13 +1597,16 @@ class DatabaseService {
         )''');
 
       await db.execute('CREATE INDEX idx_suppliers_name ON suppliers(name)');
-      await db.execute('CREATE INDEX idx_purchases_supplier_id ON purchases(supplier_id)');
-      await db.execute('CREATE INDEX idx_purchase_items_purchase_id ON purchase_items(purchase_id)');
+      await db.execute(
+          'CREATE INDEX idx_purchases_supplier_id ON purchases(supplier_id)');
+      await db.execute(
+          'CREATE INDEX idx_purchase_items_purchase_id ON purchase_items(purchase_id)');
     }
 
     if (oldVersion < 5) {
       // Add cost_price to sale_items for historical profit tracking
-      await db.execute('ALTER TABLE sale_items ADD COLUMN cost_price REAL DEFAULT 0.0');
+      await db.execute(
+          'ALTER TABLE sale_items ADD COLUMN cost_price REAL DEFAULT 0.0');
     }
 
     if (oldVersion < 6) {
@@ -1447,7 +1623,7 @@ class DatabaseService {
           deleted INTEGER DEFAULT 0
         )
       ''');
-      
+
       // Seed initial admin
       await _insertWithId(db, 'employees', {
         'name': 'Shop Owner',
@@ -1461,20 +1637,24 @@ class DatabaseService {
     if (oldVersion < 7) {
       // Add employee tracking to sales and stock history
       await db.execute('ALTER TABLE sales ADD COLUMN employee_id INTEGER');
-      await db.execute('ALTER TABLE stock_history ADD COLUMN employee_id INTEGER');
-      await db.execute('ALTER TABLE batch_stock_history ADD COLUMN employee_id INTEGER');
-      
+      await db
+          .execute('ALTER TABLE stock_history ADD COLUMN employee_id INTEGER');
+      await db.execute(
+          'ALTER TABLE batch_stock_history ADD COLUMN employee_id INTEGER');
+
       // Create index for performance
-      await db.execute('CREATE INDEX idx_sales_employee_id ON sales(employee_id)');
+      await db
+          .execute('CREATE INDEX idx_sales_employee_id ON sales(employee_id)');
     }
 
     if (oldVersion < 8) {
       // Phase 24: Bulk & Fractional Inventory Support
       // SQLite handles INTEGER to REAL transition naturally for existing columns.
-      // We primarily need the version bump to ensure new installs get the REAL type 
+      // We primarily need the version bump to ensure new installs get the REAL type
       // and app code treats these values as doubles.
       // No explicit ALTER TABLE needed as SQLite dynamic typing allows REAL in INTEGER columns.
-      debugPrint('🚀 Migrating to Database v8: Fractional Stock Support enabled.');
+      debugPrint(
+          '🚀 Migrating to Database v8: Fractional Stock Support enabled.');
     }
 
     if (oldVersion < 9) {
@@ -1508,46 +1688,54 @@ class DatabaseService {
           FOREIGN KEY (batch_id) REFERENCES product_batches(id)
         )
       ''');
-      
-      await db.execute('CREATE INDEX idx_sales_returns_sale_id ON sales_returns(sale_id)');
-      await db.execute('CREATE INDEX idx_sales_return_items_return_id ON sales_return_items(return_id)');
-      
-      debugPrint('🚀 Migrating to Database v9: Returns & Refunds tables created.');
+
+      await db.execute(
+          'CREATE INDEX idx_sales_returns_sale_id ON sales_returns(sale_id)');
+      await db.execute(
+          'CREATE INDEX idx_sales_return_items_return_id ON sales_return_items(return_id)');
+
+      debugPrint(
+          '🚀 Migrating to Database v9: Returns & Refunds tables created.');
     }
 
     if (oldVersion < 11) {
       // Fix missing columns that were accidentally omitted from onCreate or previous milestones
       try {
-        await db.execute('ALTER TABLE sale_items ADD COLUMN discount REAL DEFAULT 0.0');
+        await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN discount REAL DEFAULT 0.0');
       } catch (e) {
         debugPrint('⚠️ sale_items.discount already exists: $e');
       }
-      
+
       try {
-        await db.execute('ALTER TABLE batch_stock_history ADD COLUMN employee_id INTEGER');
+        await db.execute(
+            'ALTER TABLE batch_stock_history ADD COLUMN employee_id INTEGER');
       } catch (e) {
         debugPrint('⚠️ batch_stock_history.employee_id already exists: $e');
       }
-      
+
       debugPrint('🚀 Migrating to Database v11: Schema corrections applied.');
     }
 
     if (oldVersion < 12) {
       // Phase 1: Multi-User System
-      
+
       // Add permissions and updated_at to employees
       try {
         await db.execute('ALTER TABLE employees ADD COLUMN permissions TEXT');
         await db.execute('ALTER TABLE employees ADD COLUMN updated_at TEXT');
-        await db.execute("ALTER TABLE employees ADD COLUMN status TEXT DEFAULT 'active'");
+        await db.execute(
+            "ALTER TABLE employees ADD COLUMN status TEXT DEFAULT 'active'");
       } catch (e) {
         debugPrint('⚠️ Error altering employees table: $e');
       }
 
       // Migrate is_active to status
       try {
-        await db.rawUpdate("UPDATE employees SET status = 'active' WHERE is_active = 1");
-        await db.rawUpdate("UPDATE employees SET status = 'inactive' WHERE is_active = 0");
+        await db.rawUpdate(
+            "UPDATE employees SET status = 'active' WHERE is_active = 1");
+        await db.rawUpdate(
+            "UPDATE employees SET status = 'inactive' WHERE is_active = 0");
       } catch (e) {
         debugPrint('⚠️ Error migrating is_active: $e');
       }
@@ -1570,17 +1758,19 @@ class DatabaseService {
 
       // Update existing admin role to 'owner' if needed
       try {
-        await db.rawUpdate("UPDATE employees SET role = 'owner' WHERE role = 'admin'");
+        await db.rawUpdate(
+            "UPDATE employees SET role = 'owner' WHERE role = 'admin'");
       } catch (e) {
         debugPrint('⚠️ Error updating roles: $e');
       }
-      
-      debugPrint('🚀 Migrating to Database v12: Multi-User System tables created.');
+
+      debugPrint(
+          '🚀 Migrating to Database v12: Multi-User System tables created.');
     }
 
     if (oldVersion < 13) {
       // Phase: Multi-Branch System
-      
+
       // 1. Create branches table
       await db.execute('''
         CREATE TABLE branches (
@@ -1609,26 +1799,38 @@ class DatabaseService {
 
       // 3. Add branch_id to all relevant tables
       final tablesToUpdate = [
-        'products', 'employees', 'sales', 'purchases', 
-        'expenses', 'customers', 'suppliers', 'product_batches',
-        'stock_history', 'batch_stock_history', 'sales_returns'
+        'products',
+        'employees',
+        'sales',
+        'purchases',
+        'expenses',
+        'customers',
+        'suppliers',
+        'product_batches',
+        'stock_history',
+        'batch_stock_history',
+        'sales_returns'
       ];
-      
+
       for (var table in tablesToUpdate) {
         try {
-          await db.execute('ALTER TABLE $table ADD COLUMN branch_id INTEGER NOT NULL DEFAULT 1');
+          await db.execute(
+              'ALTER TABLE $table ADD COLUMN branch_id INTEGER NOT NULL DEFAULT 1');
         } catch (e) {
           debugPrint('⚠️ Error adding branch_id to $table: $e');
         }
       }
 
-      debugPrint('🚀 Migrating to Database v13: Multi-Branch System implemented.');
+      debugPrint(
+          '🚀 Migrating to Database v13: Multi-Branch System implemented.');
     }
 
     if (oldVersion < 14) {
       try {
-        await db.execute('ALTER TABLE employees ADD COLUMN last_device_id TEXT');
-        debugPrint('🚀 Migrating to Database v14: Staff Multi-Device support added.');
+        await db
+            .execute('ALTER TABLE employees ADD COLUMN last_device_id TEXT');
+        debugPrint(
+            '🚀 Migrating to Database v14: Staff Multi-Device support added.');
       } catch (e) {
         debugPrint('⚠️ Migration error (v14): $e');
       }
@@ -1656,8 +1858,10 @@ class DatabaseService {
             FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute('CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
-        await db.execute('CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
+        await db.execute(
+            'CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
+        await db.execute(
+            'CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
         debugPrint('🚀 Migrating to Database v15: Discounts table created.');
       } catch (e) {
         debugPrint('⚠️ Migration error (v15): $e');
@@ -1667,7 +1871,8 @@ class DatabaseService {
     if (oldVersion < 16) {
       try {
         // Check if table exists before creating
-        final tables = await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='discounts'");
+        final tables = await db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='discounts'");
         if (tables.isEmpty) {
           await db.execute('''
             CREATE TABLE discounts (
@@ -1689,8 +1894,10 @@ class DatabaseService {
               FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
             )
           ''');
-          await db.execute('CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
-          await db.execute('CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
+          await db.execute(
+              'CREATE INDEX idx_discounts_product_id ON discounts(product_id)');
+          await db.execute(
+              'CREATE INDEX idx_discounts_dates ON discounts(start_date, end_date)');
           debugPrint('🚀 Migrating to Database v16: Discounts table created.');
         } else {
           debugPrint('✅ Database v16: Discounts table already exists.');
@@ -1705,15 +1912,17 @@ class DatabaseService {
       } catch (e) {
         debugPrint('⚠️ sales.server_timestamp already exists: $e');
       }
-      debugPrint('🚀 Migrating to Database v19: Added server_timestamp to sales table.');
+      debugPrint(
+          '🚀 Migrating to Database v19: Added server_timestamp to sales table.');
     }
     if (oldVersion < 20) {
       try {
-        await db.execute('ALTER TABLE sales ADD COLUMN service_charge REAL DEFAULT 0.0');
+        await db.execute(
+            'ALTER TABLE sales ADD COLUMN service_charge REAL DEFAULT 0.0');
       } catch (e) {
         debugPrint('⚠️ sales.service_charge may already exist: $e');
       }
-      
+
       // Package Items table
       await db.execute('''
         CREATE TABLE IF NOT EXISTS package_items (
@@ -1727,27 +1936,33 @@ class DatabaseService {
           FOREIGN KEY (component_id) REFERENCES products(id) ON DELETE CASCADE
         )
       ''');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_package_items_package_id ON package_items(package_id)');
-      
-      debugPrint('🚀 Migrating to Database v20: Added service_charge, and package_items table.');
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_package_items_package_id ON package_items(package_id)');
+
+      debugPrint(
+          '🚀 Migrating to Database v20: Added service_charge, and package_items table.');
     }
 
     if (oldVersion < 21) {
       try {
-        await db.execute('ALTER TABLE products ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
+        await db.execute(
+            'ALTER TABLE products ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
       } catch (e) {
         debugPrint('⚠️ products.supplier_id may already exist: $e');
       }
-      debugPrint('🚀 Migrating to Database v21: Added supplier_id to products table.');
+      debugPrint(
+          '🚀 Migrating to Database v21: Added supplier_id to products table.');
     }
 
     if (oldVersion < 22) {
       try {
-        await db.execute('ALTER TABLE sales_returns ADD COLUMN server_timestamp TEXT');
+        await db.execute(
+            'ALTER TABLE sales_returns ADD COLUMN server_timestamp TEXT');
       } catch (e) {
         debugPrint('⚠️ sales_returns.server_timestamp may already exist: $e');
       }
-      debugPrint('🚀 Migrating to Database v22: Added server_timestamp to sales_returns table.');
+      debugPrint(
+          '🚀 Migrating to Database v22: Added server_timestamp to sales_returns table.');
     }
 
     if (oldVersion < 23) {
@@ -1756,29 +1971,51 @@ class DatabaseService {
       } catch (e) {
         debugPrint('⚠️ suppliers.notes may already exist: $e');
       }
-      debugPrint('🚀 Migrating to Database v23: Added notes to suppliers table.');
+      debugPrint(
+          '🚀 Migrating to Database v23: Added notes to suppliers table.');
     }
 
     if (oldVersion < 24) {
       try {
-        await db.execute('ALTER TABLE suppliers ADD COLUMN provided_items TEXT');
+        await db
+            .execute('ALTER TABLE suppliers ADD COLUMN provided_items TEXT');
       } catch (e) {
         debugPrint('⚠️ suppliers.provided_items may already exist: $e');
       }
-      debugPrint('🚀 Migrating to Database v24: Added provided_items to suppliers table.');
+      debugPrint(
+          '🚀 Migrating to Database v24: Added provided_items to suppliers table.');
     }
 
     if (oldVersion < 25) {
       debugPrint('🚀 Migrating to Database v25: Multi-Vertical Architecture');
-      
+
       // 1. ALTER existing tables
-      try { await db.execute('ALTER TABLE branches ADD COLUMN operating_hours TEXT'); } catch (e) {}
-      try { await db.execute('ALTER TABLE sales ADD COLUMN appointment_id INTEGER'); } catch (e) {}
-      try { await db.execute('ALTER TABLE sales ADD COLUMN custom_order_id INTEGER'); } catch (e) {}
-      try { await db.execute('ALTER TABLE sales ADD COLUMN cashier_name TEXT'); } catch (e) {}
-      try { await db.execute('ALTER TABLE sale_items ADD COLUMN item_type TEXT DEFAULT "product"'); } catch (e) {}
-      try { await db.execute('ALTER TABLE sale_items ADD COLUMN service_id INTEGER'); } catch (e) {}
-      try { await db.execute('ALTER TABLE employees ADD COLUMN skill_service_ids TEXT'); } catch (e) {}
+      try {
+        await db
+            .execute('ALTER TABLE branches ADD COLUMN operating_hours TEXT');
+      } catch (e) {}
+      try {
+        await db.execute('ALTER TABLE sales ADD COLUMN appointment_id INTEGER');
+      } catch (e) {}
+      try {
+        await db
+            .execute('ALTER TABLE sales ADD COLUMN custom_order_id INTEGER');
+      } catch (e) {}
+      try {
+        await db.execute('ALTER TABLE sales ADD COLUMN cashier_name TEXT');
+      } catch (e) {}
+      try {
+        await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN item_type TEXT DEFAULT "product"');
+      } catch (e) {}
+      try {
+        await db
+            .execute('ALTER TABLE sale_items ADD COLUMN service_id INTEGER');
+      } catch (e) {}
+      try {
+        await db
+            .execute('ALTER TABLE employees ADD COLUMN skill_service_ids TEXT');
+      } catch (e) {}
 
       // 2. CREATE new tables
       await db.execute('''
@@ -1870,11 +2107,12 @@ class DatabaseService {
         )
       ''');
     }
-    StartupLogger.log('DatabaseService: Schema migration to v$newVersion completed successfully');
+    StartupLogger.log(
+        'DatabaseService: Schema migration to v$newVersion completed successfully');
   }
 
   // ==================== BRANCH OPERATIONS ====================
-  
+
   Future<int> insertBranch(Branch branch) async {
     final db = await database;
     return await db.transaction((txn) async {
@@ -1995,7 +2233,8 @@ class DatabaseService {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'services',
-      where: 'branch_id = ? AND deleted = 0 AND (name LIKE ? OR category LIKE ?)',
+      where:
+          'branch_id = ? AND deleted = 0 AND (name LIKE ? OR category LIKE ?)',
       whereArgs: [branchId, '%$query%', '%$query%'],
       orderBy: 'name ASC',
     );
@@ -2018,6 +2257,9 @@ class DatabaseService {
   // ==================== PRODUCT OPERATIONS ====================
 
   Future<int> insertProduct(Product product) async {
+    if (product.stock < 0) {
+      throw ArgumentError('Product stock cannot be negative');
+    }
     final db = await database;
     final tokens = SinhalaSearchService.generateSearchTokens(
       name: product.name,
@@ -2032,7 +2274,7 @@ class DatabaseService {
 
     return await db.transaction((txn) async {
       final id = await _insertWithId(txn, 'products', productToSave.toMap());
-      
+
       if (productToSave.baseBarcode != null) {
         await _safeSetBarcodeLookup(txn, productToSave.baseBarcode!, id, null);
       }
@@ -2047,9 +2289,10 @@ class DatabaseService {
           'notes': 'Initial Stock',
           'created_at': DateTime.now().toIso8601String(),
         });
-        await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+        await _addToSyncQueue('stock_history', historyId, 'INSERT',
+            executor: txn);
       }
-      
+
       await _addToSyncQueue('products', id, 'INSERT', executor: txn);
       return id;
     });
@@ -2061,7 +2304,8 @@ class DatabaseService {
     const int batchSize = 50;
 
     for (var i = 0; i < products.length; i += batchSize) {
-      final end = (i + batchSize < products.length) ? i + batchSize : products.length;
+      final end =
+          (i + batchSize < products.length) ? i + batchSize : products.length;
       final batchProducts = products.sublist(i, end);
 
       await db.transaction((txn) async {
@@ -2077,10 +2321,12 @@ class DatabaseService {
               ? product
               : product.copyWith(normalizedTerms: tokens.join(','));
 
-          final id = await _insertWithId(txn, 'products', productToSave.toMap());
-          
+          final id =
+              await _insertWithId(txn, 'products', productToSave.toMap());
+
           if (productToSave.baseBarcode != null) {
-            await _safeSetBarcodeLookup(txn, productToSave.baseBarcode!, id, null);
+            await _safeSetBarcodeLookup(
+                txn, productToSave.baseBarcode!, id, null);
           }
 
           if (productToSave.stock > 0) {
@@ -2092,9 +2338,10 @@ class DatabaseService {
               'notes': 'Initial Stock',
               'created_at': DateTime.now().toIso8601String(),
             });
-            await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+            await _addToSyncQueue('stock_history', historyId, 'INSERT',
+                executor: txn);
           }
-          
+
           await _addToSyncQueue('products', id, 'INSERT', executor: txn);
           count++;
         }
@@ -2152,7 +2399,8 @@ class DatabaseService {
     return SinhalaSearchService.filterAndRank(allProducts, clean);
   }
 
-  Future<List<Product>> getLowStockProducts(int branchId, [int? threshold]) async {
+  Future<List<Product>> getLowStockProducts(int branchId,
+      [int? threshold]) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.rawQuery('''
       SELECT p.*, 
@@ -2169,11 +2417,14 @@ class DatabaseService {
                 END) ASC
       LIMIT 70
     ''', [branchId, threshold ?? 10]);
-    
+
     return List.generate(maps.length, (i) => Product.fromMap(maps[i]));
   }
 
   Future<int> updateProduct(Product product) async {
+    if (product.stock < 0) {
+      throw ArgumentError('Product stock cannot be negative');
+    }
     final db = await database;
     final tokens = SinhalaSearchService.generateSearchTokens(
       name: product.name,
@@ -2200,7 +2451,9 @@ class DatabaseService {
           final oldCost = (existing.first['cost_price'] as num?)?.toDouble();
           final oldUnit = existing.first['unit'] as String?;
 
-          if (oldPrice != productToSave.price || oldCost != productToSave.costPrice || oldUnit != productToSave.unit) {
+          if (oldPrice != productToSave.price ||
+              oldCost != productToSave.costPrice ||
+              oldUnit != productToSave.unit) {
             final historyId = await _insertWithId(txn, 'price_history', {
               'product_id': productToSave.id,
               'branch_id': productToSave.branchId,
@@ -2214,7 +2467,8 @@ class DatabaseService {
               'changed_by': 'Admin',
               'created_at': DateTime.now().toIso8601String(),
             });
-            await _addToSyncQueue('price_history', historyId, 'INSERT', executor: txn);
+            await _addToSyncQueue('price_history', historyId, 'INSERT',
+                executor: txn);
           }
         }
       }
@@ -2239,9 +2493,10 @@ class DatabaseService {
           where: 'product_id = ? AND is_primary = ?',
           whereArgs: [product.id, 1],
         );
-        
+
         // Safely set the new primary lookup
-        await _safeSetBarcodeLookup(txn, product.baseBarcode!, product.id!, null);
+        await _safeSetBarcodeLookup(
+            txn, product.baseBarcode!, product.id!, null);
       }
 
       if (product.id != null) {
@@ -2282,7 +2537,7 @@ class DatabaseService {
         where: 'id = ?',
         whereArgs: [id],
       );
-      
+
       // Delete all barcode lookups for this product
       await txn.delete(
         'barcode_lookup',
@@ -2301,7 +2556,7 @@ class DatabaseService {
         where: 'product_id = ?',
         whereArgs: [id],
       );
-      
+
       await _addToSyncQueue('products', id, 'DELETE', executor: txn);
       return count;
     });
@@ -2320,7 +2575,8 @@ class DatabaseService {
   }
 
   /// Retrieves recent price changes across the branch.
-  Future<List<PriceHistory>> getAllPriceHistory({int branchId = 1, int limit = 100}) async {
+  Future<List<PriceHistory>> getAllPriceHistory(
+      {int branchId = 1, int limit = 100}) async {
     final db = await database;
     final results = await db.query(
       'price_history',
@@ -2367,13 +2623,13 @@ class DatabaseService {
 
   Future<int> insertSale(Sale sale, List<CartItem> cartItems) async {
     final db = await database;
-    
+
     // Use transaction for atomic operation
     return await db.transaction((txn) async {
       // Insert sale
       final saleId = await _insertWithId(txn, 'sales', sale.toMap());
       await _addToSyncQueue('sales', saleId, 'INSERT', executor: txn);
-      
+
       // If sale is on credit and has a customer, update customer debt
       if (sale.paymentMethod == 'credit' && sale.customerId != null) {
         await txn.rawUpdate('''
@@ -2381,18 +2637,21 @@ class DatabaseService {
           SET total_debt = total_debt + ?, updated_at = ?, synced = 0
           WHERE id = ?
         ''', [sale.total, DateTime.now().toIso8601String(), sale.customerId]);
-        await _addToSyncQueue('customers', sale.customerId!, 'UPDATE', executor: txn);
+        await _addToSyncQueue('customers', sale.customerId!, 'UPDATE',
+            executor: txn);
       }
       // Precompute line tax breakdown for accurate historical record
-      final taxInputs = cartItems.map((item) => TaxInputItem(
-        productId: item.product?.id,
-        name: item.itemName,
-        quantity: item.quantity,
-        unitPrice: item.itemPrice,
-        itemDiscount: item.discount,
-        taxStatus: item.taxStatus,
-        customTaxRate: item.customTaxRate,
-      )).toList();
+      final taxInputs = cartItems
+          .map((item) => TaxInputItem(
+                productId: item.product?.id,
+                name: item.itemName,
+                quantity: item.quantity,
+                unitPrice: item.itemPrice,
+                itemDiscount: item.discount,
+                taxStatus: item.taxStatus,
+                customTaxRate: item.customTaxRate,
+              ))
+          .toList();
 
       final taxBreakdown = TaxCalculator.calculate(
         items: taxInputs,
@@ -2405,12 +2664,13 @@ class DatabaseService {
       // Insert sale items
       for (int i = 0; i < cartItems.length; i++) {
         final cartItem = cartItems[i];
-        final itemTax = (i < taxBreakdown.items.length) ? taxBreakdown.items[i] : null;
+        final itemTax =
+            (i < taxBreakdown.items.length) ? taxBreakdown.items[i] : null;
         final lineTaxStatus = itemTax?.taxStatus ?? cartItem.taxStatus;
         final lineTaxRate = itemTax?.taxRate ?? 0.0;
         final lineTaxAmount = itemTax?.taxAmount ?? 0.0;
         final lineTaxableAmount = itemTax?.taxableAmount ?? 0.0;
-        
+
         // Skip inventory logic for quick items and services
         if (cartItem.isQuickItem || cartItem.itemType == 'service') {
           // Ensure a dummy product with ID 999999999 exists so the SQLite FOREIGN KEY constraint isn't violated
@@ -2424,7 +2684,8 @@ class DatabaseService {
           // Just insert the sale item record
           final saleItem = SaleItem(
             saleId: saleId,
-            productId: 999999999, // Quick items/services don't have a standard product ID
+            productId:
+                999999999, // Quick items/services don't have a standard product ID
             itemType: cartItem.itemType,
             serviceId: cartItem.serviceId,
             productName: cartItem.itemName,
@@ -2441,18 +2702,16 @@ class DatabaseService {
           await _insertWithId(txn, 'sale_items', saleItem.toMap());
           continue; // Skip inventory updates
         }
-        
+
         // Check if product tracks batches
-        // We need to fetch product info inside transaction to be safe? 
+        // We need to fetch product info inside transaction to be safe?
         // Or rely on passing trackBatches via CartItem/Product?
         // Let's query the product's track_batches status
-        final productParams = await txn.query(
-          'products', 
-          columns: ['track_batches', 'stock', 'cost_price', 'type'],
-          where: 'id = ?', 
-          whereArgs: [cartItem.product!.id]
-        );
-        
+        final productParams = await txn.query('products',
+            columns: ['track_batches', 'stock', 'cost_price', 'type'],
+            where: 'id = ?',
+            whereArgs: [cartItem.product!.id]);
+
         if (productParams.isEmpty) {
           // Product not found in products table (e.g. ad-hoc item or removed product).
           // Fall back gracefully using placeholder product 999999999 so foreign key constraints are not violated.
@@ -2482,9 +2741,12 @@ class DatabaseService {
           continue;
         }
 
-        final trackBatches = (productParams.first['track_batches'] as int?) == 1;
-        final double fallbackCost = (productParams.first['cost_price'] as num?)?.toDouble() ?? 0.0;
-        final String productType = (productParams.first['type'] as String?) ?? 'product';
+        final trackBatches =
+            (productParams.first['track_batches'] as int?) == 1;
+        final double fallbackCost =
+            (productParams.first['cost_price'] as num?)?.toDouble() ?? 0.0;
+        final String productType =
+            (productParams.first['type'] as String?) ?? 'product';
 
         if (productType == 'service') {
           final saleItem = SaleItem(
@@ -2521,45 +2783,58 @@ class DatabaseService {
             taxableAmount: lineTaxableAmount,
           );
           await _insertWithId(txn, 'sale_items', saleItem.toMap());
-          
+
           // Deplete stock for physical components of the package
-          final components = await txn.query('package_items', where: 'package_id = ?', whereArgs: [cartItem.product!.id]);
+          final components = await txn.query('package_items',
+              where: 'package_id = ?', whereArgs: [cartItem.product!.id]);
           for (var comp in components) {
             final compId = comp['component_id'] as int;
             final qtyMultiplier = (comp['quantity'] as num).toDouble();
-            final totalComponentQtyToDeplete = qtyMultiplier * cartItem.quantity;
-            
-            final compParams = await txn.query('products', columns: ['track_batches', 'type'], where: 'id = ?', whereArgs: [compId]);
+            final totalComponentQtyToDeplete =
+                qtyMultiplier * cartItem.quantity;
+
+            final compParams = await txn.query('products',
+                columns: ['track_batches', 'type'],
+                where: 'id = ?',
+                whereArgs: [compId]);
             if (compParams.isEmpty) continue;
-            
+
             final compType = (compParams.first['type'] as String?) ?? 'product';
             if (compType == 'service') continue;
-            
-            final compTrackBatches = (compParams.first['track_batches'] as int) == 1;
-            
+
+            final compTrackBatches =
+                (compParams.first['track_batches'] as int) == 1;
+
             if (compTrackBatches) {
               final nowComp = DateTime.now();
-              final todayMidnightComp = DateTime(nowComp.year, nowComp.month, nowComp.day).toIso8601String();
+              final todayMidnightComp =
+                  DateTime(nowComp.year, nowComp.month, nowComp.day)
+                      .toIso8601String();
               final batches = await txn.query(
                 'product_batches',
-                where: 'product_id = ? AND deleted = ? AND stock > ? AND (expiry_date IS NULL OR expiry_date >= ?)',
+                where:
+                    'product_id = ? AND deleted = ? AND stock > ? AND (expiry_date IS NULL OR expiry_date >= ?)',
                 whereArgs: [compId, 0, 0, todayMidnightComp],
                 orderBy: 'expiry_date ASC',
               );
-              
+
               double remainingToSell = totalComponentQtyToDeplete;
               for (var batch in batches) {
                 if (remainingToSell <= 0) break;
                 final batchStock = (batch['stock'] as num?)?.toDouble() ?? 0.0;
                 final batchId = batch['id'] as int;
-                final takeFromBatch = remainingToSell > batchStock ? batchStock : remainingToSell;
-                
+                final takeFromBatch =
+                    remainingToSell > batchStock ? batchStock : remainingToSell;
+
                 await txn.rawUpdate('''
                   UPDATE product_batches SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?
-                ''', [takeFromBatch, DateTime.now().toIso8601String(), batchId]);
-                await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
-                
-                final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
+                ''',
+                    [takeFromBatch, DateTime.now().toIso8601String(), batchId]);
+                await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+                    executor: txn);
+
+                final batchHistoryId =
+                    await _insertWithId(txn, 'batch_stock_history', {
                   'branch_id': sale.branchId,
                   'batch_id': batchId,
                   'product_id': compId,
@@ -2569,17 +2844,30 @@ class DatabaseService {
                   'employee_id': sale.employeeId,
                   'created_at': DateTime.now().toIso8601String(),
                 });
-                await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
+                await _addToSyncQueue(
+                    'batch_stock_history', batchHistoryId, 'INSERT',
+                    executor: txn);
                 remainingToSell -= takeFromBatch;
               }
             }
-            
-            // Deduct total component stock from products table
-            await txn.rawUpdate('''
-              UPDATE products SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?
-            ''', [totalComponentQtyToDeplete, DateTime.now().toIso8601String(), compId]);
+
+            // Deduct total component stock from products table (never allow negative stock)
+            final updatedCompRows = await txn.rawUpdate('''
+              UPDATE products
+              SET stock = stock - ?, updated_at = ?, synced = 0
+              WHERE id = ? AND stock >= ?
+            ''', [
+              totalComponentQtyToDeplete,
+              DateTime.now().toIso8601String(),
+              compId,
+              totalComponentQtyToDeplete - 0.0001,
+            ]);
+            if (updatedCompRows == 0) {
+              throw Exception(
+                  'Insufficient stock for package component #$compId.');
+            }
             await _addToSyncQueue('products', compId, 'UPDATE', executor: txn);
-            
+
             final historyId = await _insertWithId(txn, 'stock_history', {
               'branch_id': sale.branchId,
               'product_id': compId,
@@ -2589,122 +2877,206 @@ class DatabaseService {
               'employee_id': sale.employeeId,
               'created_at': DateTime.now().toIso8601String(),
             });
-            await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+            await _addToSyncQueue('stock_history', historyId, 'INSERT',
+                executor: txn);
           }
           continue; // Done with package
         }
-        
-        if (trackBatches) {
-          // BATCH TRACKING LOGIC
-          
-          if (cartItem.batchId != null) {
-            // Case 1: Specific batch selected manually
-            final batchData = await txn.query(
-              'product_batches',
-              columns: ['purchase_price'],
-              where: 'id = ?',
-              whereArgs: [cartItem.batchId],
-              limit: 1
-            );
-            final double batchCost = (batchData.isNotEmpty ? (batchData.first['purchase_price'] as num?)?.toDouble() : null) ?? fallbackCost;
 
-             final saleItem = SaleItem(
+        if (trackBatches) {
+          // BATCH TRACKING LOGIC (strictly in baseQuantity)
+          final double requiredBaseQty = cartItem.baseQuantity;
+          final nowDirect = DateTime.now();
+          final todayMidnightDirect =
+              DateTime(nowDirect.year, nowDirect.month, nowDirect.day);
+
+          if (cartItem.batchId != null) {
+            // Case 1: Specific batch selected
+            final batchData = await txn.query('product_batches',
+                columns: [
+                  'id',
+                  'product_id',
+                  'purchase_price',
+                  'selling_price',
+                  'stock',
+                  'expiry_date',
+                  'deleted'
+                ],
+                where: 'id = ?',
+                whereArgs: [cartItem.batchId],
+                limit: 1);
+            if (batchData.isEmpty ||
+                (batchData.first['deleted'] as int? ?? 0) == 1 ||
+                batchData.first['product_id'] != cartItem.product!.id) {
+              throw Exception(
+                  'Selected batch ${cartItem.batchNumber ?? cartItem.batchId} is invalid or deleted.');
+            }
+            final expStr = batchData.first['expiry_date'] as String?;
+            if (expStr != null) {
+              final exp = DateTime.tryParse(expStr);
+              if (exp != null &&
+                  DateTime(exp.year, exp.month, exp.day)
+                      .isBefore(todayMidnightDirect)) {
+                throw Exception(
+                    'Selected batch ${cartItem.batchNumber ?? cartItem.batchId} is expired.');
+              }
+            }
+            final double currentBatchStock =
+                (batchData.first['stock'] as num?)?.toDouble() ?? 0.0;
+            if (currentBatchStock + 0.0001 < requiredBaseQty) {
+              throw Exception(
+                  'Insufficient stock in batch ${cartItem.batchNumber ?? cartItem.batchId}.');
+            }
+
+            final double batchCost =
+                (batchData.first['purchase_price'] as num?)?.toDouble() ??
+                    fallbackCost;
+            final double unitPrice = cartItem.itemPrice;
+
+            final saleItem = SaleItem(
               saleId: saleId,
               productId: cartItem.product!.id!,
               productName: cartItem.product!.name,
-              quantity: cartItem.quantity,
-              unitPrice: cartItem.product!.price,
+              quantity: requiredBaseQty,
+              unitPrice: unitPrice,
               total: cartItem.total,
               costPrice: batchCost,
               batchId: cartItem.batchId,
               batchNumber: cartItem.batchNumber,
               discount: cartItem.discount,
+              soldUnit: cartItem.itemUnit,
+              soldQuantity: cartItem.quantity,
+              sellingMode: cartItem.sellingMode,
+              packSize: cartItem.packSize,
               taxStatus: lineTaxStatus,
               taxRate: lineTaxRate,
               taxAmount: lineTaxAmount,
               taxableAmount: lineTaxableAmount,
             );
             await _insertWithId(txn, 'sale_items', saleItem.toMap());
-            
-            // Update batch stock
-             await txn.rawUpdate('''
+
+            // Atomic conditional stock deduction
+            final updatedRows = await txn.rawUpdate('''
               UPDATE product_batches 
               SET stock = stock - ?, updated_at = ?, synced = 0
-              WHERE id = ?
-            ''', [cartItem.quantity, DateTime.now().toIso8601String(), cartItem.batchId]);
-            await _addToSyncQueue('product_batches', cartItem.batchId!, 'UPDATE', executor: txn);
-            
+              WHERE id = ? AND deleted = 0 AND stock >= ?
+            ''', [
+              requiredBaseQty,
+              DateTime.now().toIso8601String(),
+              cartItem.batchId,
+              requiredBaseQty - 0.0001
+            ]);
+            if (updatedRows == 0) {
+              throw Exception(
+                  'Concurrent stock conflict for batch ${cartItem.batchNumber ?? cartItem.batchId}.');
+            }
+            await _addToSyncQueue(
+                'product_batches', cartItem.batchId!, 'UPDATE',
+                executor: txn);
+
             // Log batch history
-            final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
+            final batchHistoryId =
+                await _insertWithId(txn, 'batch_stock_history', {
               'branch_id': sale.branchId,
               'batch_id': cartItem.batchId,
               'product_id': cartItem.product!.id,
-              'quantity_change': -cartItem.quantity,
+              'quantity_change': -requiredBaseQty,
               'type': 'sale',
               'reference_id': saleId,
               'employee_id': sale.employeeId,
               'created_at': DateTime.now().toIso8601String(),
             });
-            await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
-
+            await _addToSyncQueue(
+                'batch_stock_history', batchHistoryId, 'INSERT',
+                executor: txn);
           } else {
-            // Case 2: No batch selected, use FEFO (First Expire First Out)
-            // Get available non-expired batches sorted by expiry
-            final nowDirect = DateTime.now();
-            final todayMidnightDirect = DateTime(nowDirect.year, nowDirect.month, nowDirect.day).toIso8601String();
+            // Case 2: No batch selected, use FEFO (NULL expiry last)
             final batches = await txn.query(
               'product_batches',
-              where: 'product_id = ? AND deleted = ? AND stock > ? AND (expiry_date IS NULL OR expiry_date >= ?)',
-              whereArgs: [cartItem.product!.id, 0, 0, todayMidnightDirect],
-              orderBy: 'expiry_date ASC',
+              where:
+                  'product_id = ? AND deleted = ? AND stock > ? AND (expiry_date IS NULL OR expiry_date >= ?)',
+              whereArgs: [
+                cartItem.product!.id,
+                0,
+                0,
+                todayMidnightDirect.toIso8601String()
+              ],
+              orderBy:
+                  'CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC, created_at ASC',
             );
-            
-            double remainingToSell = cartItem.quantity;
-            
+
+            double remainingToSell = requiredBaseQty;
+
             for (var batch in batches) {
-              if (remainingToSell <= 0) break;
-              
-              // Ensure we treat batch stock as double
+              if (remainingToSell <= 0.0001) break;
+
               final batchStock = (batch['stock'] as num?)?.toDouble() ?? 0.0;
               final batchId = batch['id'] as int;
               final batchNumber = batch['batch_number'] as String;
-              final double batchCost = (batch['purchase_price'] as num?)?.toDouble() ?? fallbackCost;
-              
-              final takeFromBatch = remainingToSell > batchStock ? batchStock : remainingToSell;
-              
-              final fraction = cartItem.quantity > 0 ? (takeFromBatch / cartItem.quantity) : 1.0;
-              final splitTaxAmount = TaxCalculator.round2(lineTaxAmount * fraction);
-              final splitTaxableAmount = TaxCalculator.round2(lineTaxableAmount * fraction);
+              final double batchCost =
+                  (batch['purchase_price'] as num?)?.toDouble() ?? fallbackCost;
+              final double batchSellingPrice =
+                  (batch['selling_price'] as num?)?.toDouble() ??
+                      cartItem.itemPrice;
 
-              // Create split sale item
+              final takeFromBatch =
+                  remainingToSell > batchStock ? batchStock : remainingToSell;
+              final fraction =
+                  requiredBaseQty > 0 ? (takeFromBatch / requiredBaseQty) : 1.0;
+              final splitTaxAmount =
+                  TaxCalculator.round2(lineTaxAmount * fraction);
+              final splitTaxableAmount =
+                  TaxCalculator.round2(lineTaxableAmount * fraction);
+
+              final isPackMode = cartItem.sellingMode == 'pack';
+              final double lineUnitPrice =
+                  isPackMode ? cartItem.itemPrice : batchSellingPrice;
+              final double lineTotal = isPackMode
+                  ? TaxCalculator.round2(cartItem.total * fraction)
+                  : (batchSellingPrice * takeFromBatch) -
+                      (fraction * cartItem.discount);
+
               final saleItem = SaleItem(
                 saleId: saleId,
                 productId: cartItem.product!.id!,
-                productName: cartItem.product!.name, // Could append batch info if needed
+                productName: cartItem.product!.name,
                 quantity: takeFromBatch,
-                unitPrice: cartItem.product!.price,
-                total: (cartItem.product!.price * takeFromBatch) - (fraction * cartItem.discount),
+                unitPrice: lineUnitPrice,
+                total: lineTotal,
                 costPrice: batchCost,
                 batchId: batchId,
                 batchNumber: batchNumber,
                 discount: fraction * cartItem.discount,
+                soldUnit: cartItem.itemUnit,
+                soldQuantity: cartItem.quantity * fraction,
+                sellingMode: cartItem.sellingMode,
+                packSize: cartItem.packSize,
                 taxStatus: lineTaxStatus,
                 taxRate: lineTaxRate,
                 taxAmount: splitTaxAmount,
                 taxableAmount: splitTaxableAmount,
               );
               await _insertWithId(txn, 'sale_items', saleItem.toMap());
-              
-              // Update batch stock
-               await txn.rawUpdate('''
+
+              final updatedRows = await txn.rawUpdate('''
                 UPDATE product_batches 
                 SET stock = stock - ?, updated_at = ?, synced = 0
-                WHERE id = ?
-              ''', [takeFromBatch, DateTime.now().toIso8601String(), batchId]);
-              await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
-              
-              // Log batch history
-              final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
+                WHERE id = ? AND deleted = 0 AND stock >= ?
+              ''', [
+                takeFromBatch,
+                DateTime.now().toIso8601String(),
+                batchId,
+                takeFromBatch - 0.0001
+              ]);
+              if (updatedRows == 0) {
+                throw Exception(
+                    'Concurrent stock conflict for batch $batchNumber.');
+              }
+              await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+                  executor: txn);
+
+              final batchHistoryId =
+                  await _insertWithId(txn, 'batch_stock_history', {
                 'branch_id': sale.branchId,
                 'batch_id': batchId,
                 'product_id': cartItem.product!.id,
@@ -2714,38 +3086,18 @@ class DatabaseService {
                 'employee_id': sale.employeeId,
                 'created_at': DateTime.now().toIso8601String(),
               });
-              await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
-              
+              await _addToSyncQueue(
+                  'batch_stock_history', batchHistoryId, 'INSERT',
+                  executor: txn);
+
               remainingToSell -= takeFromBatch;
             }
-            
-            // If we still have remaining (ran out of batch stock but selling anyway?)
-            // We should probably allow selling even if negative, recording as "No Batch"
-            // Or strict enforcement. For now, let's treat remainder as general stock (no batch)
-            // to avoid blocking sale.
-              if (remainingToSell > 0) {
-                final fraction = cartItem.quantity > 0 ? (remainingToSell / cartItem.quantity) : 1.0;
-                final splitTaxAmount = TaxCalculator.round2(lineTaxAmount * fraction);
-                final splitTaxableAmount = TaxCalculator.round2(lineTaxableAmount * fraction);
 
-                final saleItem = SaleItem(
-                  saleId: saleId,
-                  productId: cartItem.product!.id!,
-                  productName: cartItem.product!.name,
-                  quantity: remainingToSell,
-                  unitPrice: cartItem.product!.price,
-                  total: (cartItem.product!.price * remainingToSell) - (fraction * cartItem.discount),
-                  costPrice: fallbackCost,
-                  discount: fraction * cartItem.discount,
-                  taxStatus: lineTaxStatus,
-                  taxRate: lineTaxRate,
-                  taxAmount: splitTaxAmount,
-                  taxableAmount: splitTaxableAmount,
-                );
-              await _insertWithId(txn, 'sale_items', saleItem.toMap());
+            if (remainingToSell > 0.0001) {
+              throw Exception(
+                  'Insufficient batch stock for ${cartItem.product!.name}.');
             }
           }
-          
         } else {
           // NO BATCH TRACKING (Standard behavior)
           final saleItem = SaleItem(
@@ -2768,15 +3120,38 @@ class DatabaseService {
           );
           await _insertWithId(txn, 'sale_items', saleItem.toMap());
         }
-        
-        // Update product total stock (common for both cases) using baseQuantity
-        await txn.rawUpdate('''
-          UPDATE products 
-          SET stock = stock - ?, updated_at = ?, synced = 0
-          WHERE id = ?
-        ''', [cartItem.baseQuantity, DateTime.now().toIso8601String(), cartItem.product!.id]);
-        await _addToSyncQueue('products', cartItem.product!.id!, 'UPDATE', executor: txn);
-        
+
+        // Update product total stock (never allow negative stock for physical products)
+        final nowIso = DateTime.now().toIso8601String();
+        if (cartItem.product!.trackBatches) {
+          await txn.rawUpdate('''
+            UPDATE products
+            SET stock = COALESCE((
+              SELECT SUM(stock) FROM product_batches WHERE product_id = ? AND deleted = 0
+            ), 0.0),
+            updated_at = ?,
+            synced = 0
+            WHERE id = ?
+          ''', [cartItem.product!.id, nowIso, cartItem.product!.id]);
+        } else if (cartItem.product!.type == 'product') {
+          final updatedProdRows = await txn.rawUpdate('''
+            UPDATE products 
+            SET stock = stock - ?, updated_at = ?, synced = 0
+            WHERE id = ? AND stock >= ?
+          ''', [
+            cartItem.baseQuantity,
+            nowIso,
+            cartItem.product!.id,
+            cartItem.baseQuantity - 0.0001,
+          ]);
+          if (updatedProdRows == 0) {
+            throw Exception(
+                'Insufficient stock for ${cartItem.product!.name}. Stock cannot go negative.');
+          }
+        }
+        await _addToSyncQueue('products', cartItem.product!.id!, 'UPDATE',
+            executor: txn);
+
         // Add stock history (common)
         final historyId = await _insertWithId(txn, 'stock_history', {
           'branch_id': sale.branchId,
@@ -2787,9 +3162,10 @@ class DatabaseService {
           'employee_id': sale.employeeId,
           'created_at': DateTime.now().toIso8601String(),
         });
-        await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+        await _addToSyncQueue('stock_history', historyId, 'INSERT',
+            executor: txn);
       }
-      
+
       return saleId;
     });
   }
@@ -2805,17 +3181,19 @@ class DatabaseService {
     return await _attachItemsToSales(maps);
   }
 
-  Future<List<Sale>> _attachItemsToSales(List<Map<String, dynamic>> maps) async {
+  Future<List<Sale>> _attachItemsToSales(
+      List<Map<String, dynamic>> maps) async {
     if (maps.isEmpty) return [];
-    
+
     final db = await database;
     final sales = List.generate(maps.length, (i) => Sale.fromMap(maps[i]));
     final saleIds = sales.map((s) => s.id).whereType<int>().toList();
-    
+
     if (saleIds.isEmpty) return sales;
 
     // Fetch employee names (cashiers) for these sales
-    final employeeIds = sales.map((s) => s.employeeId).whereType<int>().toSet().toList();
+    final employeeIds =
+        sales.map((s) => s.employeeId).whereType<int>().toSet().toList();
     final Map<int, String> employeeNames = {};
     if (employeeIds.isNotEmpty) {
       final empPlaceholders = List.filled(employeeIds.length, '?').join(',');
@@ -2837,19 +3215,21 @@ class DatabaseService {
       where: 'sale_id IN ($placeholders)',
       whereArgs: saleIds,
     );
-    
+
     // Group items by sale_id
     final Map<int, List<SaleItem>> itemsBySaleId = {};
     for (var map in itemMaps) {
       final item = SaleItem.fromMap(map);
       itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
     }
-    
+
     // Attach items and cashier to sales
-    return sales.map((s) => s.copyWith(
-      items: itemsBySaleId[s.id] ?? [],
-      cashierName: employeeNames[s.employeeId],
-    )).toList();
+    return sales
+        .map((s) => s.copyWith(
+              items: itemsBySaleId[s.id] ?? [],
+              cashierName: employeeNames[s.employeeId],
+            ))
+        .toList();
   }
 
   Future<Sale?> getSaleById(int id) async {
@@ -2861,7 +3241,7 @@ class DatabaseService {
       limit: 1,
     );
     if (maps.isEmpty) return null;
-    
+
     final sales = await _attachItemsToSales(maps);
     return sales.isNotEmpty ? sales.first : null;
   }
@@ -2869,8 +3249,9 @@ class DatabaseService {
   Future<List<Sale>> getSalesToday(int branchId) async {
     final db = await database;
     final today = DateTime.now();
-    final startOfDay = DateTime(today.year, today.month, today.day).toIso8601String();
-    
+    final startOfDay =
+        DateTime(today.year, today.month, today.day).toIso8601String();
+
     final List<Map<String, dynamic>> maps = await db.query(
       'sales',
       where: '(branch_id = ? OR ? = 0) AND deleted = ? AND created_at >= ?',
@@ -2880,12 +3261,20 @@ class DatabaseService {
     return await _attachItemsToSales(maps);
   }
 
-  Future<List<Sale>> getSalesByRange(DateTime start, DateTime end, int branchId) async {
+  Future<List<Sale>> getSalesByRange(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'sales',
-      where: '(branch_id = ? OR ? = 0) AND deleted = ? AND created_at BETWEEN ? AND ?',
-      whereArgs: [branchId, branchId, 0, start.toIso8601String(), end.toIso8601String()],
+      where:
+          '(branch_id = ? OR ? = 0) AND deleted = ? AND created_at BETWEEN ? AND ?',
+      whereArgs: [
+        branchId,
+        branchId,
+        0,
+        start.toIso8601String(),
+        end.toIso8601String()
+      ],
       orderBy: 'created_at DESC',
     );
     return await _attachItemsToSales(maps);
@@ -3005,8 +3394,9 @@ class DatabaseService {
   Future<Map<String, dynamic>> getTodayStats(int branchId) async {
     final db = await database;
     final today = DateTime.now();
-    final startOfDay = DateTime(today.year, today.month, today.day).toIso8601String();
-    
+    final startOfDay =
+        DateTime(today.year, today.month, today.day).toIso8601String();
+
     // 1. Get raw sales and bill-level discounts
     final salesResult = await db.rawQuery('''
       SELECT 
@@ -3052,13 +3442,21 @@ class DatabaseService {
     ''', [branchId, branchId, startOfDay]);
 
     final salesData = Map<String, dynamic>.from(salesResult.first);
-    final double rawSales = (salesData['total_sales'] as num?)?.toDouble() ?? 0.0;
-    final double billDiscounts = (salesData['bill_discounts'] as num?)?.toDouble() ?? 0.0;
-    final double itemDiscounts = (itemDiscountsResult.first['item_discounts'] as num?)?.toDouble() ?? 0.0;
-    final double refunds = (refundsResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
+    final double rawSales =
+        (salesData['total_sales'] as num?)?.toDouble() ?? 0.0;
+    final double billDiscounts =
+        (salesData['bill_discounts'] as num?)?.toDouble() ?? 0.0;
+    final double itemDiscounts =
+        (itemDiscountsResult.first['item_discounts'] as num?)?.toDouble() ??
+            0.0;
+    final double refunds =
+        (refundsResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
     final int billCount = (salesData['bill_count'] as num?)?.toInt() ?? 0;
-    final double rawCogs = (cogsResult.first['cogs'] as num?)?.toDouble() ?? 0.0;
-    final double restockCogs = (restockableCostResult.first['restock_cogs'] as num?)?.toDouble() ?? 0.0;
+    final double rawCogs =
+        (cogsResult.first['cogs'] as num?)?.toDouble() ?? 0.0;
+    final double restockCogs =
+        (restockableCostResult.first['restock_cogs'] as num?)?.toDouble() ??
+            0.0;
     final double cogs = (rawCogs - restockCogs).clamp(0.0, double.infinity);
 
     final double netSales = rawSales - refunds;
@@ -3090,7 +3488,8 @@ class DatabaseService {
     return data;
   }
 
-  Future<List<Map<String, dynamic>>> getRefundsByRange(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getRefundsByRange(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final result = await db.rawQuery('''
       SELECT 
@@ -3125,30 +3524,38 @@ class DatabaseService {
       refund['items'] = items;
       refundsWithItems.add(refund);
     }
-    
+
     return refundsWithItems;
   }
 
   /// Get Damage and Waste report aggregating stock write-offs and damaged returns
-  Future<List<Map<String, dynamic>>> getDamageAndWasteReport(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getDamageAndWasteReport(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
-    
+
     // We combine two sources using UNION ALL:
     // 1. Manual stock adjustments (write-offs) where quantity_change < 0
     // 2. Customer returns marked as 'damaged'
-    
+
     final result = await db.rawQuery('''
       SELECT 
         'write_off' as source,
         sh.created_at as date,
         p.name as product_name,
         ABS(sh.quantity_change) as quantity,
-        ABS(sh.quantity_change) * p.cost_price as cost_value,
-        sh.notes as reason
+        ABS(sh.quantity_change) * COALESCE(p.cost_price, 0) as cost_value,
+        COALESCE(sh.notes, sh.type) as reason
       FROM stock_history sh
       JOIN products p ON sh.product_id = p.id
-      WHERE sh.type = 'adjustment' AND sh.quantity_change < 0
-        AND (sh.notes NOT LIKE 'Write-off: Returned to Supplier%' OR sh.notes IS NULL)
+      WHERE sh.quantity_change < 0
+        AND (
+          sh.type IN ('wastage_expired', 'wastage_damaged', 'wastage_spoiled')
+          OR (
+            sh.type = 'adjustment'
+            AND (sh.notes NOT LIKE 'Write-off: Returned to Supplier%' OR sh.notes IS NULL)
+            AND (sh.notes NOT LIKE '%returned to supplier%' OR sh.notes IS NULL)
+          )
+        )
         AND (sh.branch_id = ? OR ? = 0)
         AND sh.created_at BETWEEN ? AND ?
         
@@ -3170,34 +3577,50 @@ class DatabaseService {
         
       ORDER BY date DESC
     ''', [
-      branchId, branchId, start.toIso8601String(), end.toIso8601String(),
-      branchId, branchId, start.toIso8601String(), end.toIso8601String(),
+      branchId,
+      branchId,
+      start.toIso8601String(),
+      end.toIso8601String(),
+      branchId,
+      branchId,
+      start.toIso8601String(),
+      end.toIso8601String(),
     ]);
 
     return result;
   }
 
   /// Get Supplier Returns report aggregating stock write-offs specifically for returning to suppliers
-  Future<List<Map<String, dynamic>>> getSupplierReturnsReport(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getSupplierReturnsReport(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
-    
+
     final result = await db.rawQuery('''
       SELECT 
         'return_supplier' as source,
         sh.created_at as date,
         p.name as product_name,
+        s.name as supplier_name,
+        sh.reference_id as supplier_id,
         ABS(sh.quantity_change) as quantity,
-        ABS(sh.quantity_change) * p.cost_price as cost_value,
-        sh.notes as reason
+        ABS(sh.quantity_change) * COALESCE(p.cost_price, 0) as cost_value,
+        COALESCE(sh.notes, 'Returned to Supplier') as reason
       FROM stock_history sh
       JOIN products p ON sh.product_id = p.id
-      WHERE sh.type = 'adjustment' AND sh.quantity_change < 0
-        AND sh.notes LIKE 'Write-off: Returned to Supplier%'
+      LEFT JOIN suppliers s ON sh.reference_id = s.id
+      WHERE sh.quantity_change < 0
+        AND (
+          sh.type IN ('supplier_return', 'wastage_returned to supplier')
+          OR (sh.type = 'adjustment' AND (sh.notes LIKE 'Write-off: Returned to Supplier%' OR sh.notes LIKE '%returned to supplier%'))
+        )
         AND (sh.branch_id = ? OR ? = 0)
         AND sh.created_at BETWEEN ? AND ?
       ORDER BY date DESC
     ''', [
-      branchId, branchId, start.toIso8601String(), end.toIso8601String(),
+      branchId,
+      branchId,
+      start.toIso8601String(),
+      end.toIso8601String(),
     ]);
 
     return result;
@@ -3208,33 +3631,50 @@ class DatabaseService {
   Future<String> generateBillNumber(String entityCode) async {
     final db = await database;
     final today = DateTime.now();
-    
+
     // Calculate the start of the current month in local time to restart numbering monthly
     final startOfMonth = DateTime(today.year, today.month, 1).toIso8601String();
-    
+
     final result = await db.rawQuery('''
       SELECT COUNT(*) as count FROM sales WHERE created_at >= ?
     ''', [startOfMonth]);
-    
+
     final count = result.first['count'] as int;
-    
+
     // YY: last two digits of calendar year
     final yearStr = today.year.toString();
     final yy = yearStr.substring(yearStr.length - 2);
-    
+
     // MMM: first three characters of name of the calendar month in uppercase letters
-    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    const months = [
+      'JAN',
+      'FEB',
+      'MAR',
+      'APR',
+      'MAY',
+      'JUN',
+      'JUL',
+      'AUG',
+      'SEP',
+      'OCT',
+      'NOV',
+      'DEC'
+    ];
     final mmm = months[today.month - 1];
-    
+
     // QQQQ: Entity code (cleaned to ensure no spaces, limit to 15 characters)
     final cleanedEntityCode = entityCode.trim().replaceAll(' ', '');
-    final qqqq = cleanedEntityCode.isEmpty ? '1' : (cleanedEntityCode.length > 15 ? cleanedEntityCode.substring(0, 15) : cleanedEntityCode);
-    
+    final qqqq = cleanedEntityCode.isEmpty
+        ? '1'
+        : (cleanedEntityCode.length > 15
+            ? cleanedEntityCode.substring(0, 15)
+            : cleanedEntityCode);
+
     // XXXXX: Numeric serial number of the invoice (solely numerical characters, no symbols/alphabets, padded to 5 digits minimum)
     final xxxxx = (count + 1).toString().padLeft(5, '0');
-    
+
     final serial = '$yy${mmm}_${qqqq}_$xxxxx';
-    
+
     // Limit to 40 characters in length per requirement
     if (serial.length > 40) {
       return serial.substring(0, 40);
@@ -3257,7 +3697,8 @@ class DatabaseService {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'customers',
-      where: 'deleted = 0 AND (branch_id = ? OR branch_id IS NULL OR branch_id = 0 OR ? = 0)',
+      where:
+          'deleted = 0 AND (branch_id = ? OR branch_id IS NULL OR branch_id = 0 OR ? = 0)',
       whereArgs: [branchId, branchId],
       orderBy: 'name ASC',
     );
@@ -3301,7 +3742,8 @@ class DatabaseService {
         whereArgs: [customer.id],
       );
       if (customer.id != null) {
-        await _addToSyncQueue('customers', customer.id!, 'UPDATE', executor: txn);
+        await _addToSyncQueue('customers', customer.id!, 'UPDATE',
+            executor: txn);
       }
       return count;
     });
@@ -3337,8 +3779,13 @@ class DatabaseService {
         UPDATE customers 
         SET total_debt = total_debt - ?, updated_at = ?, synced = 0
         WHERE id = ?
-      ''', [payment.amount, DateTime.now().toIso8601String(), payment.customerId]);
-      await _addToSyncQueue('customers', payment.customerId, 'UPDATE', executor: txn);
+      ''', [
+        payment.amount,
+        DateTime.now().toIso8601String(),
+        payment.customerId
+      ]);
+      await _addToSyncQueue('customers', payment.customerId, 'UPDATE',
+          executor: txn);
 
       return id;
     });
@@ -3378,21 +3825,22 @@ class DatabaseService {
     });
   }
 
-
   // ==================== BATCH OPERATIONS ====================
 
   /// Add new batch for a product
   Future<int> addProductBatch(ProductBatch batch) async {
     final db = await database;
-    
+
     return await db.transaction((txn) async {
       // Insert batch
-      final batchId = await _insertWithId(txn, 'product_batches', batch.toMap());
-      await _addToSyncQueue('product_batches', batchId, 'INSERT', executor: txn);
-      
+      final batchId =
+          await _insertWithId(txn, 'product_batches', batch.toMap());
+      await _addToSyncQueue('product_batches', batchId, 'INSERT',
+          executor: txn);
+
       // Add barcode to lookup table
       await _safeSetBarcodeLookup(txn, batch.barcode, batch.productId, batchId);
-      
+
       // Record stock history
       final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
         'batch_id': batchId,
@@ -3402,8 +3850,9 @@ class DatabaseService {
         'notes': 'Initial stock for batch ${batch.batchNumber}',
         'created_at': DateTime.now().toIso8601String(),
       });
-      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
-      
+      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+          executor: txn);
+
       return batchId;
     });
   }
@@ -3419,12 +3868,14 @@ class DatabaseService {
         whereArgs: [batch.id],
         limit: 1,
       );
-      
+
       if (oldBatchMaps.isNotEmpty) {
         final oldBarcode = (oldBatchMaps.first['barcode'] as String?)?.trim();
         final newBarcode = batch.barcode.trim();
-        
-        if (oldBarcode != null && oldBarcode.isNotEmpty && oldBarcode != newBarcode) {
+
+        if (oldBarcode != null &&
+            oldBarcode.isNotEmpty &&
+            oldBarcode != newBarcode) {
           // Check if the product's base barcode is the same as the old barcode
           final productMaps = await txn.query(
             'products',
@@ -3433,11 +3884,11 @@ class DatabaseService {
             whereArgs: [batch.productId],
             limit: 1,
           );
-          
-          final baseBarcode = productMaps.isNotEmpty 
-              ? (productMaps.first['base_barcode'] as String?)?.trim() 
+
+          final baseBarcode = productMaps.isNotEmpty
+              ? (productMaps.first['base_barcode'] as String?)?.trim()
               : null;
-          
+
           if (baseBarcode != null && baseBarcode == oldBarcode) {
             // Revert the old barcode lookup to point only to the product (batch_id = null)
             await txn.update(
@@ -3464,11 +3915,13 @@ class DatabaseService {
         where: 'id = ?',
         whereArgs: [batch.id],
       );
-      
+
       // 3. Update/insert the new barcode in lookup table
-      await _safeSetBarcodeLookup(txn, batch.barcode, batch.productId, batch.id);
-      
-      await _addToSyncQueue('product_batches', batch.id!, 'UPDATE', executor: txn);
+      await _safeSetBarcodeLookup(
+          txn, batch.barcode, batch.productId, batch.id);
+
+      await _addToSyncQueue('product_batches', batch.id!, 'UPDATE',
+          executor: txn);
     });
   }
 
@@ -3483,11 +3936,11 @@ class DatabaseService {
         whereArgs: [id],
         limit: 1,
       );
-      
+
       if (batchMaps.isNotEmpty) {
         final barcode = (batchMaps.first['barcode'] as String?)?.trim();
         final productId = batchMaps.first['product_id'] as int;
-        
+
         if (barcode != null && barcode.isNotEmpty) {
           // Check if it is the product's base barcode
           final productMaps = await txn.query(
@@ -3497,11 +3950,11 @@ class DatabaseService {
             whereArgs: [productId],
             limit: 1,
           );
-          
+
           final baseBarcode = productMaps.isNotEmpty
               ? (productMaps.first['base_barcode'] as String?)?.trim()
               : null;
-              
+
           if (baseBarcode != null && baseBarcode == barcode) {
             // Revert it to point to product (batch_id = null)
             await txn.update(
@@ -3538,9 +3991,10 @@ class DatabaseService {
       final currentBarcode = batchMaps.isNotEmpty
           ? (batchMaps.first['barcode'] as String?)?.trim() ?? ''
           : '';
-      final updatedBarcode = currentBarcode.isNotEmpty && !currentBarcode.startsWith('deleted_')
-          ? 'deleted_${id}_$currentBarcode'
-          : currentBarcode;
+      final updatedBarcode =
+          currentBarcode.isNotEmpty && !currentBarcode.startsWith('deleted_')
+              ? 'deleted_${id}_$currentBarcode'
+              : currentBarcode;
 
       await txn.update(
         'product_batches',
@@ -3552,7 +4006,7 @@ class DatabaseService {
         where: 'id = ?',
         whereArgs: [id],
       );
-      
+
       await _addToSyncQueue('product_batches', id, 'DELETE', executor: txn);
     });
   }
@@ -3575,7 +4029,8 @@ class DatabaseService {
       'product_batches',
       where: 'product_id = ? AND deleted = ?',
       whereArgs: [productId, 0],
-      orderBy: 'expiry_date ASC', // FEFO - First Expire First Out
+      orderBy:
+          'CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC', // FEFO - NULLs last
     );
     return List.generate(maps.length, (i) => ProductBatch.fromMap(maps[i]));
   }
@@ -3587,13 +4042,15 @@ class DatabaseService {
       'product_batches',
       where: 'product_id = ? AND deleted = ? AND stock > ?',
       whereArgs: [productId, 0, 0],
-      orderBy: 'expiry_date ASC',
+      orderBy:
+          'CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC',
     );
     return List.generate(maps.length, (i) => ProductBatch.fromMap(maps[i]));
   }
 
   /// Find batch by barcode directly from the product_batches table (including deleted ones)
-  Future<ProductBatch?> getBatchByBarcodeDirect(String barcode, {bool includeDeleted = true}) async {
+  Future<ProductBatch?> getBatchByBarcodeDirect(String barcode,
+      {bool includeDeleted = true}) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'product_batches',
@@ -3608,7 +4065,7 @@ class DatabaseService {
   /// Find batch by barcode
   Future<ProductBatch?> getBatchByBarcode(String barcode) async {
     final db = await database;
-    
+
     // First, lookup batch_id from barcode
     final lookup = await db.query(
       'barcode_lookup',
@@ -3616,11 +4073,11 @@ class DatabaseService {
       whereArgs: [barcode],
       limit: 1,
     );
-    
+
     if (lookup.isEmpty || lookup.first['batch_id'] == null) return null;
-    
+
     final batchId = lookup.first['batch_id'] as int;
-    
+
     // Get batch details
     final List<Map<String, dynamic>> maps = await db.query(
       'product_batches',
@@ -3628,7 +4085,7 @@ class DatabaseService {
       whereArgs: [batchId, 0],
       limit: 1,
     );
-    
+
     if (maps.isEmpty) return null;
     return ProductBatch.fromMap(maps.first);
   }
@@ -3638,7 +4095,7 @@ class DatabaseService {
     final db = await database;
     final cleanBarcode = barcode.trim();
     if (cleanBarcode.isEmpty) return null;
-    
+
     // 1. Lookup in barcode_lookup table
     final lookup = await db.query(
       'barcode_lookup',
@@ -3646,11 +4103,11 @@ class DatabaseService {
       whereArgs: [cleanBarcode],
       limit: 1,
     );
-    
+
     if (lookup.isNotEmpty) {
       final productId = lookup.first['product_id'] as int;
       final batchId = lookup.first['batch_id'] as int?;
-      
+
       // Get product
       final product = await getProductById(productId);
       if (product != null) {
@@ -3667,7 +4124,7 @@ class DatabaseService {
             batch = ProductBatch.fromMap(batchMaps.first);
           }
         }
-        
+
         return {
           'product': product,
           'batch': batch,
@@ -3707,14 +4164,14 @@ class DatabaseService {
         };
       }
     }
-    
+
     return null;
   }
 
   /// Rebuild the barcode lookup table from products and batches in small chunks to prevent locking the database.
   Future<void> rebuildBarcodeLookup() async {
     final db = await database;
-    
+
     // Fetch products and batches outside of transaction to keep locks short
     final products = await db.query('products', where: 'deleted = 0');
     final batches = await db.query('product_batches', where: 'deleted = 0');
@@ -3766,7 +4223,9 @@ class DatabaseService {
     // Insert in chunks of 50 to avoid locking the database for too long
     const int chunkSize = 50;
     for (var i = 0; i < rowsToInsert.length; i += chunkSize) {
-      final end = (i + chunkSize < rowsToInsert.length) ? i + chunkSize : rowsToInsert.length;
+      final end = (i + chunkSize < rowsToInsert.length)
+          ? i + chunkSize
+          : rowsToInsert.length;
       final chunk = rowsToInsert.sublist(i, end);
 
       await db.transaction((txn) async {
@@ -3783,9 +4242,14 @@ class DatabaseService {
   }
 
   /// Update batch stock
-  Future<void> updateBatchStock(int batchId, int newStock, String type, {int? referenceId, String? notes}) async {
+  Future<void> updateBatchStock(int batchId, double newStock, String type,
+      {int? referenceId, String? notes}) async {
+    if (newStock < 0) {
+      throw ArgumentError.value(
+          newStock, 'newStock', 'Batch stock cannot be negative');
+    }
     final db = await database;
-    
+
     await db.transaction((txn) async {
       // Get current stock
       final batch = await txn.query(
@@ -3794,13 +4258,13 @@ class DatabaseService {
         whereArgs: [batchId],
         limit: 1,
       );
-      
+
       if (batch.isEmpty) return;
-      
-      final oldStock = batch.first['stock'] as int;
+
+      final oldStock = (batch.first['stock'] as num?)?.toDouble() ?? 0.0;
       final productId = batch.first['product_id'] as int;
       final quantityChange = newStock - oldStock;
-      
+
       // Update stock
       await txn.update(
         'product_batches',
@@ -3812,8 +4276,9 @@ class DatabaseService {
         where: 'id = ?',
         whereArgs: [batchId],
       );
-      await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
-      
+      await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+          executor: txn);
+
       // Record history
       final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
         'batch_id': batchId,
@@ -3824,14 +4289,16 @@ class DatabaseService {
         'notes': notes,
         'created_at': DateTime.now().toIso8601String(),
       });
-      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
+      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+          executor: txn);
     });
   }
 
   /// Get all inventory items with expiry tracking (from both product_batches and direct products)
-  Future<List<StockExpiryItem>> getAllStockExpiryItems({int branchId = 1}) async {
+  Future<List<StockExpiryItem>> getAllStockExpiryItems(
+      {int branchId = 1}) async {
     final db = await database;
-    
+
     // 1. Query all batch-tracked items with expiry date and stock > 0
     final List<Map<String, dynamic>> batchMaps = await db.rawQuery('''
       SELECT 
@@ -3913,12 +4380,14 @@ class DatabaseService {
   }
 
   /// Get expiring batches (within specified days, excluding already expired)
-  Future<List<Map<String, dynamic>>> getExpiringBatches(int daysThreshold, int branchId) async {
+  Future<List<Map<String, dynamic>>> getExpiringBatches(
+      int daysThreshold, int branchId) async {
     final db = await database;
     final now = DateTime.now();
     final todayStr = DateTime(now.year, now.month, now.day).toIso8601String();
-    final String thresholdDate = now.add(Duration(days: daysThreshold)).toIso8601String();
-    
+    final String thresholdDate =
+        now.add(Duration(days: daysThreshold)).toIso8601String();
+
     return await db.rawQuery('''
       SELECT b.*, b.id AS batch_id, p.name as product_name, p.name_sinhala, p.category, p.unit
       FROM product_batches b
@@ -3937,7 +4406,7 @@ class DatabaseService {
     final db = await database;
     final now = DateTime.now();
     final todayStr = DateTime(now.year, now.month, now.day).toIso8601String();
-    
+
     return await db.rawQuery('''
       SELECT b.*, b.id AS batch_id, p.name as product_name, p.name_sinhala, p.category, p.unit
       FROM product_batches b
@@ -3954,15 +4423,15 @@ class DatabaseService {
   Future<Product?> getProductWithBatches(int productId) async {
     final product = await getProductById(productId);
     if (product == null) return null;
-    
+
     final batches = await getProductBatches(productId);
-    
+
     // Calculate total stock
     double totalStock = 0.0;
     if (batches.isNotEmpty) {
       totalStock = batches.fold(0.0, (sum, batch) => sum + batch.stock);
     }
-    
+
     return product.copyWith(
       batches: batches,
       totalStock: totalStock,
@@ -3981,38 +4450,39 @@ class DatabaseService {
   }
 
   /// Sell from batches (FEFO logic - First Expire First Out)
-  Future<List<Map<String, dynamic>>> sellFromBatches(int productId, double quantityToSell) async {
-    
+  Future<List<Map<String, dynamic>>> sellFromBatches(
+      int productId, double quantityToSell) async {
     // Get available batches sorted by expiry
     final batches = await getAvailableBatches(productId);
-    
+
     if (batches.isEmpty) {
       throw Exception('No stock available for this product');
     }
-    
+
     final totalAvailable = batches.fold(0.0, (sum, batch) => sum + batch.stock);
     if (totalAvailable < quantityToSell) {
-      throw Exception('Insufficient stock. Available: $totalAvailable, Required: $quantityToSell');
+      throw Exception(
+          'Insufficient stock. Available: $totalAvailable, Required: $quantityToSell');
     }
-    
+
     List<Map<String, dynamic>> soldBatches = [];
     double remaining = quantityToSell;
-    
+
     for (var batch in batches) {
       if (remaining <= 0) break;
-      
+
       final takeFromBatch = remaining > batch.stock ? batch.stock : remaining;
-      
+
       soldBatches.add({
         'batch_id': batch.id,
         'batch_number': batch.batchNumber,
         'quantity': takeFromBatch,
         'barcode': batch.barcode,
       });
-      
+
       remaining -= takeFromBatch;
     }
-    
+
     return soldBatches;
   }
 
@@ -4048,7 +4518,8 @@ class DatabaseService {
         whereArgs: [supplier.id],
       );
       if (supplier.id != null) {
-        await _addToSyncQueue('suppliers', supplier.id!, 'UPDATE', executor: txn);
+        await _addToSyncQueue('suppliers', supplier.id!, 'UPDATE',
+            executor: txn);
       }
       return count;
     });
@@ -4068,12 +4539,40 @@ class DatabaseService {
     });
   }
 
+  /// Batch-aware inventory cost valuation:
+  /// - Batch-tracked products: SUM(batch.stock * COALESCE(batch.purchase_price, product.cost_price, 0))
+  /// - Legacy non-batch products: SUM(product.stock * COALESCE(product.cost_price, 0))
+  Future<double> getBatchAwareInventoryValuation(int branchId) async {
+    final db = await database;
+    final batchRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)), 0.0) AS val
+      FROM product_batches b
+      INNER JOIN products p ON p.id = b.product_id
+      WHERE p.deleted = 0 AND p.type = 'product' AND p.track_batches = 1
+        AND b.deleted = 0 AND b.stock > 0
+        AND (? = 0 OR b.branch_id = ?)
+    ''', [branchId, branchId]);
+    final batchVal = (batchRes.first['val'] as num?)?.toDouble() ?? 0.0;
+
+    final legacyRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(p.stock * COALESCE(p.cost_price, 0.0)), 0.0) AS val
+      FROM products p
+      WHERE p.deleted = 0 AND p.type = 'product' AND p.track_batches = 0
+        AND p.stock > 0
+        AND (? = 0 OR p.branch_id = ?)
+    ''', [branchId, branchId]);
+    final legacyVal = (legacyRes.first['val'] as num?)?.toDouble() ?? 0.0;
+
+    return batchVal + legacyVal;
+  }
+
   // ==================== PURCHASE OPERATIONS ====================
 
   Future<int> insertPurchase(Purchase purchase) async {
     final db = await database;
     return await db.transaction((txn) async {
-      final purchaseId = await _insertWithId(txn, 'purchases', purchase.toMap());
+      final purchaseId =
+          await _insertWithId(txn, 'purchases', purchase.toMap());
 
       for (var item in purchase.items) {
         await _insertWithId(txn, 'purchase_items', {
@@ -4092,85 +4591,220 @@ class DatabaseService {
     });
   }
 
-  Future<void> _processPurchaseReceipt(Transaction txn, int purchaseId, Purchase purchase) async {
-    // We need to reload items if not provided, but usually they are
+  Future<void> _processPurchaseReceipt(
+      Transaction txn, int purchaseId, Purchase purchase,
+      {Map<int, double>? partialQuantities}) async {
     final items = purchase.items;
-    
+    final nowIso = DateTime.now().toIso8601String();
+
+    String? supplierName;
+    if (purchase.supplierId != null) {
+      final supRows = await txn.query('suppliers',
+          columns: ['name'],
+          where: 'id = ?',
+          whereArgs: [purchase.supplierId],
+          limit: 1);
+      if (supRows.isNotEmpty) {
+        supplierName = supRows.first['name'] as String?;
+      }
+    }
+
     for (var item in items) {
+      final double qtyToReceive = partialQuantities != null && item.id != null
+          ? (partialQuantities[item.id!] ?? 0.0)
+          : item.quantity;
+      if (qtyToReceive <= 0) continue;
+
+      final prodRows = await txn.query('products',
+          columns: ['base_barcode', 'price', 'track_batches'],
+          where: 'id = ?',
+          whereArgs: [item.productId],
+          limit: 1);
+      final String? prodBarcode =
+          prodRows.isNotEmpty ? prodRows.first['base_barcode'] as String? : null;
+      final double? prodPrice = prodRows.isNotEmpty
+          ? (prodRows.first['price'] as num?)?.toDouble()
+          : null;
+
       // 1. Update product stock
       await txn.rawUpdate(
-        'UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?',
-        [item.quantity, DateTime.now().toIso8601String(), item.productId]
-      );
-      await _addToSyncQueue('products', item.productId, 'UPDATE', executor: txn);
+          'UPDATE products SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
+          [qtyToReceive, nowIso, item.productId]);
+      await _addToSyncQueue('products', item.productId, 'UPDATE',
+          executor: txn);
 
       // 2. Create or update batch if batch info provided
-      if (item.batchNumber != null) {
+      if (item.batchNumber != null && item.batchNumber!.trim().isNotEmpty) {
+        final batchNum = item.batchNumber!.trim();
         final List<Map<String, dynamic>> existingBatch = await txn.query(
-          'product_batches',
-          where: 'product_id = ? AND batch_number = ? AND deleted = 0',
-          whereArgs: [item.productId, item.batchNumber],
-          limit: 1
-        );
+            'product_batches',
+            where:
+                'branch_id = ? AND product_id = ? AND batch_number = ? AND deleted = 0',
+            whereArgs: [purchase.branchId, item.productId, batchNum],
+            limit: 1);
 
+        int batchId;
         if (existingBatch.isNotEmpty) {
-          final int batchId = existingBatch.first['id'];
+          batchId = existingBatch.first['id'] as int;
           await txn.rawUpdate(
-            'UPDATE product_batches SET stock = stock + ?, updated_at = ? WHERE id = ?',
-            [item.quantity, DateTime.now().toIso8601String(), batchId]
-          );
-          await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
+              'UPDATE product_batches SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
+              [qtyToReceive, nowIso, batchId]);
+          await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+              executor: txn);
         } else {
-          final String barcode = item.batchNumber!;
-          final batchId = await _insertWithId(txn, 'product_batches', {
+          final String barcode =
+              (item.barcode != null && item.barcode!.trim().isNotEmpty)
+                  ? item.barcode!.trim()
+                  : ((prodBarcode != null && prodBarcode.trim().isNotEmpty)
+                      ? prodBarcode.trim()
+                      : batchNum);
+          batchId = await _insertWithId(txn, 'product_batches', {
             'branch_id': purchase.branchId,
             'product_id': item.productId,
-            'batch_number': item.batchNumber,
+            'batch_number': batchNum,
             'barcode': barcode,
-            'stock': item.quantity,
-            'initial_stock': item.quantity,
+            'supplier_name': supplierName,
+            'stock': qtyToReceive,
+            'initial_stock': qtyToReceive,
             'purchase_date': purchase.date.toIso8601String(),
             'purchase_price': item.costPrice,
+            'selling_price': item.sellingPrice ?? prodPrice,
+            'production_date': item.productionDate?.toIso8601String(),
             'expiry_date': item.expiryDate?.toIso8601String(),
-            'created_at': DateTime.now().toIso8601String(),
-            'updated_at': DateTime.now().toIso8601String(),
+            'created_at': nowIso,
+            'updated_at': nowIso,
+            'synced': 0,
+            'deleted': 0,
           });
-          await _addToSyncQueue('product_batches', batchId, 'INSERT', executor: txn);
+          await _addToSyncQueue('product_batches', batchId, 'INSERT',
+              executor: txn);
 
           await _safeSetBarcodeLookup(txn, barcode, item.productId, batchId);
         }
+
+        // Log Batch Stock History
+        final batchHistoryId =
+            await _insertWithId(txn, 'batch_stock_history', {
+          'branch_id': purchase.branchId,
+          'batch_id': batchId,
+          'product_id': item.productId,
+          'quantity_change': qtyToReceive,
+          'type': 'purchase',
+          'reference_id': purchaseId,
+          'employee_id': purchase.employeeId,
+          'notes': 'Purchase #$purchaseId',
+          'created_at': nowIso,
+        });
+        await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+            executor: txn);
       }
 
       // 3. Log Stock History
       final historyId = await _insertWithId(txn, 'stock_history', {
         'branch_id': purchase.branchId,
         'product_id': item.productId,
-        'quantity_change': item.quantity,
+        'quantity_change': qtyToReceive,
         'type': 'purchase',
         'reference_id': purchaseId,
         'employee_id': purchase.employeeId,
-        'notes': 'Purchase #${purchaseId}',
-        'created_at': DateTime.now().toIso8601String(),
+        'notes': 'Purchase #$purchaseId',
+        'created_at': nowIso,
       });
-      await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+      await _addToSyncQueue('stock_history', historyId, 'INSERT',
+          executor: txn);
+
+      // Update received_quantity on purchase_item if persisted
+      if (item.id != null) {
+        await txn.rawUpdate(
+          'UPDATE purchase_items SET received_quantity = COALESCE(received_quantity, 0.0) + ? WHERE id = ?',
+          [qtyToReceive, item.id],
+        );
+      }
     }
   }
 
   Future<void> receivePurchase(int purchaseId) async {
     final db = await database;
-    final purchaseMap = await db.query('purchases', where: 'id = ?', whereArgs: [purchaseId], limit: 1);
-    if (purchaseMap.isEmpty) return;
-
-    final itemMaps = await db.query('purchase_items', where: 'purchase_id = ?', whereArgs: [purchaseId]);
-    final List<PurchaseItem> items = itemMaps.map((m) => PurchaseItem.fromMap(m)).toList();
-    final purchase = Purchase.fromMap(purchaseMap.first, items: items);
-
     await db.transaction((txn) async {
-      await _processPurchaseReceipt(txn, purchaseId, purchase);
-      await txn.update('purchases', 
-        {'status': 'Received', 'updated_at': DateTime.now().toIso8601String()},
+      final purchaseMap = await txn.query('purchases',
+          where: 'id = ?', whereArgs: [purchaseId], limit: 1);
+      if (purchaseMap.isEmpty) return;
+
+      // Idempotency guard: never re-receive an already Received GRN
+      if (purchaseMap.first['status'] == 'Received') return;
+
+      final itemMaps = await txn.query('purchase_items',
+          where: 'purchase_id = ?', whereArgs: [purchaseId]);
+      final List<PurchaseItem> items =
+          itemMaps.map((m) => PurchaseItem.fromMap(m)).toList();
+      final purchase = Purchase.fromMap(purchaseMap.first, items: items);
+
+      // Receive only remaining unreceived quantities
+      final Map<int, double> remainingMap = {};
+      for (final item in items) {
+        if (item.id != null) {
+          final rem = item.quantity - (item.receivedQuantity ?? 0.0);
+          if (rem > 0) remainingMap[item.id!] = rem;
+        }
+      }
+
+      await _processPurchaseReceipt(txn, purchaseId, purchase,
+          partialQuantities: remainingMap.isEmpty ? null : remainingMap);
+      await txn.update(
+          'purchases',
+          {'status': 'Received', 'synced': 0},
+          where: 'id = ?',
+          whereArgs: [purchaseId]);
+      await _addToSyncQueue('purchases', purchaseId, 'UPDATE', executor: txn);
+    });
+  }
+
+  /// Partial goods receiving for a Pending/Partial purchase order.
+  Future<void> receivePurchasePartial(
+      int purchaseId, Map<int, double> receivedQuantities) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final purchaseMap = await txn.query('purchases',
+          where: 'id = ?', whereArgs: [purchaseId], limit: 1);
+      if (purchaseMap.isEmpty) return;
+      if (purchaseMap.first['status'] == 'Received') return;
+
+      final itemMaps = await txn.query('purchase_items',
+          where: 'purchase_id = ?', whereArgs: [purchaseId]);
+      final List<PurchaseItem> items =
+          itemMaps.map((m) => PurchaseItem.fromMap(m)).toList();
+      final purchase = Purchase.fromMap(purchaseMap.first, items: items);
+
+      // Clamp quantities to remaining unreceived amount
+      final Map<int, double> validQuantities = {};
+      for (final item in items) {
+        if (item.id == null) continue;
+        final requested = receivedQuantities[item.id!] ?? 0.0;
+        final remaining = item.quantity - (item.receivedQuantity ?? 0.0);
+        if (requested > 0 && remaining > 0) {
+          validQuantities[item.id!] =
+              requested > remaining ? remaining : requested;
+        }
+      }
+      if (validQuantities.isEmpty) return;
+
+      await _processPurchaseReceipt(txn, purchaseId, purchase,
+          partialQuantities: validQuantities);
+
+      // Check if all items are now fully received
+      final updatedItems = await txn.query('purchase_items',
+          where: 'purchase_id = ?', whereArgs: [purchaseId]);
+      final allReceived = updatedItems.every((m) {
+        final ordered = (m['quantity'] as num?)?.toDouble() ?? 0.0;
+        final rec = (m['received_quantity'] as num?)?.toDouble() ?? 0.0;
+        return rec + 0.0001 >= ordered;
+      });
+
+      await txn.update(
+        'purchases',
+        {'status': allReceived ? 'Received' : 'Partial', 'synced': 0},
         where: 'id = ?',
-        whereArgs: [purchaseId]
+        whereArgs: [purchaseId],
       );
       await _addToSyncQueue('purchases', purchaseId, 'UPDATE', executor: txn);
     });
@@ -4179,8 +4813,10 @@ class DatabaseService {
   Future<void> updatePurchase(Purchase purchase) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.update('purchases', purchase.toMap(), where: 'id = ?', whereArgs: [purchase.id]);
-      await txn.delete('purchase_items', where: 'purchase_id = ?', whereArgs: [purchase.id]);
+      await txn.update('purchases', purchase.toMap(),
+          where: 'id = ?', whereArgs: [purchase.id]);
+      await txn.delete('purchase_items',
+          where: 'purchase_id = ?', whereArgs: [purchase.id]);
       for (var item in purchase.items) {
         await _insertWithId(txn, 'purchase_items', {
           ...item.toMap(),
@@ -4194,7 +4830,8 @@ class DatabaseService {
   Future<void> deletePurchase(int id) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.update('purchases', {'deleted': 1}, where: 'id = ?', whereArgs: [id]);
+      await txn.update('purchases', {'deleted': 1},
+          where: 'id = ?', whereArgs: [id]);
       await _addToSyncQueue('purchases', id, 'UPDATE', executor: txn);
     });
   }
@@ -4207,11 +4844,13 @@ class DatabaseService {
       whereArgs: branchId != null ? [branchId] : null,
       orderBy: 'date DESC',
     );
-    
+
     final List<Purchase> purchases = [];
     for (var m in maps) {
-      final itemMaps = await db.query('purchase_items', where: 'purchase_id = ?', whereArgs: [m['id']]);
-      purchases.add(Purchase.fromMap(m, items: itemMaps.map((i) => PurchaseItem.fromMap(i)).toList()));
+      final itemMaps = await db.query('purchase_items',
+          where: 'purchase_id = ?', whereArgs: [m['id']]);
+      purchases.add(Purchase.fromMap(m,
+          items: itemMaps.map((i) => PurchaseItem.fromMap(i)).toList()));
     }
     return purchases;
   }
@@ -4230,7 +4869,8 @@ class DatabaseService {
   // ==================== REPORTING & ANALYTICS ====================
 
   /// Get daily sales for a specific period (for charts)
-  Future<List<Map<String, dynamic>>> getDailySalesForPeriod(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getDailySalesForPeriod(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final startDate = start.toIso8601String();
     final endDate = end.toIso8601String();
@@ -4255,7 +4895,8 @@ class DatabaseService {
   }
 
   /// Get Profit & Loss summary for a period
-  Future<Map<String, dynamic>> getProfitLossSummary(DateTime start, DateTime end, int branchId) async {
+  Future<Map<String, dynamic>> getProfitLossSummary(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final startDate = start.toIso8601String();
     final endDate = end.toIso8601String();
@@ -4266,7 +4907,8 @@ class DatabaseService {
       FROM sales 
       WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
-    final double revenue = (revResult.first['revenue'] as num?)?.toDouble() ?? 0.0;
+    final double revenue =
+        (revResult.first['revenue'] as num?)?.toDouble() ?? 0.0;
 
     // 2. Total Cost (COGS) for Sales
     final costResult = await db.rawQuery('''
@@ -4286,8 +4928,10 @@ class DatabaseService {
       WHERE (sr.branch_id = ? OR ? = 0) AND sr.return_date BETWEEN ? AND ?
         AND sri.condition = 'restockable'
     ''', [branchId, branchId, startDate, endDate]);
-    final double restockCogs = (restockableCostResult.first['restock_cogs'] as num?)?.toDouble() ?? 0.0;
-    
+    final double restockCogs =
+        (restockableCostResult.first['restock_cogs'] as num?)?.toDouble() ??
+            0.0;
+
     cogs = cogs - restockCogs;
 
     // 3. Refunds
@@ -4296,7 +4940,8 @@ class DatabaseService {
       FROM sales_returns
       WHERE (branch_id = ? OR ? = 0) AND return_date BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
-    final double refunds = (refundResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
+    final double refunds =
+        (refundResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
 
     // 4. Total Discounts
     final billDiscountResult = await db.rawQuery('''
@@ -4304,15 +4949,20 @@ class DatabaseService {
       FROM sales
       WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
-    final double billDiscounts = (billDiscountResult.first['total_bill_discount'] as num?)?.toDouble() ?? 0.0;
-    
+    final double billDiscounts =
+        (billDiscountResult.first['total_bill_discount'] as num?)?.toDouble() ??
+            0.0;
+
     final itemDiscountResultCorrect = await db.rawQuery('''
         SELECT SUM(si.discount) as total_item_discount
         FROM sale_items si
         JOIN sales s ON si.sale_id = s.id
         WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
-    final double itemDiscountsCorrect = (itemDiscountResultCorrect.first['total_item_discount'] as num?)?.toDouble() ?? 0.0;
+    final double itemDiscountsCorrect =
+        (itemDiscountResultCorrect.first['total_item_discount'] as num?)
+                ?.toDouble() ??
+            0.0;
 
     final double totalDiscounts = billDiscounts + itemDiscountsCorrect;
     final double netRevenue = revenue - refunds;
@@ -4328,9 +4978,10 @@ class DatabaseService {
   }
 
   /// Get summary profitability metrics (GP/NP/Margins)
-  Future<Map<String, dynamic>> getSummaryProfitability(DateTime start, DateTime end, int branchId) async {
+  Future<Map<String, dynamic>> getSummaryProfitability(
+      DateTime start, DateTime end, int branchId) async {
     final pl = await getProfitLossSummary(start, end, branchId);
-    
+
     final db = await database;
     final startDate = start.toIso8601String();
     final endDate = end.toIso8601String();
@@ -4341,7 +4992,8 @@ class DatabaseService {
       FROM expenses 
       WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
-    final double expenses = (expResult.first['total_expenses'] as num?)?.toDouble() ?? 0.0;
+    final double expenses =
+        (expResult.first['total_expenses'] as num?)?.toDouble() ?? 0.0;
 
     final double grossProfit = pl['profit'] ?? 0.0;
     final double netProfit = grossProfit - expenses;
@@ -4362,13 +5014,14 @@ class DatabaseService {
     };
   }
 
-/// Get profitability breakdown by category
-Future<List<Map<String, dynamic>>> getCategoryProfitability(DateTime start, DateTime end, int branchId) async {
-  final db = await database;
-  final startDate = start.toIso8601String();
-  final endDate = end.toIso8601String();
+  /// Get profitability breakdown by category
+  Future<List<Map<String, dynamic>>> getCategoryProfitability(
+      DateTime start, DateTime end, int branchId) async {
+    final db = await database;
+    final startDate = start.toIso8601String();
+    final endDate = end.toIso8601String();
 
-  return await db.rawQuery('''
+    return await db.rawQuery('''
     SELECT 
       p.category,
       SUM(si.total) as revenue,
@@ -4382,15 +5035,16 @@ Future<List<Map<String, dynamic>>> getCategoryProfitability(DateTime start, Date
     GROUP BY p.category
     ORDER BY profit DESC
   ''', [branchId, branchId, startDate, endDate]);
-}
+  }
 
-/// Get top profitable products (Contribution Margin)
-Future<List<Map<String, dynamic>>> getTopProfitableProducts(int limit, DateTime start, DateTime end, int branchId) async {
-  final db = await database;
-  final startDate = start.toIso8601String();
-  final endDate = end.toIso8601String();
+  /// Get top profitable products (Contribution Margin)
+  Future<List<Map<String, dynamic>>> getTopProfitableProducts(
+      int limit, DateTime start, DateTime end, int branchId) async {
+    final db = await database;
+    final startDate = start.toIso8601String();
+    final endDate = end.toIso8601String();
 
-  return await db.rawQuery('''
+    return await db.rawQuery('''
     SELECT 
       si.product_name,
       SUM(si.total) as revenue,
@@ -4404,15 +5058,16 @@ Future<List<Map<String, dynamic>>> getTopProfitableProducts(int limit, DateTime 
     ORDER BY profit DESC
     LIMIT ?
   ''', [branchId, branchId, startDate, endDate, limit]);
-}
+  }
 
-/// Get operational expenses summary for the period
-Future<List<Map<String, dynamic>>> getOperatingExpensesSummary(DateTime start, DateTime end, int branchId) async {
-  final db = await database;
-  final startDate = start.toIso8601String();
-  final endDate = end.toIso8601String();
+  /// Get operational expenses summary for the period
+  Future<List<Map<String, dynamic>>> getOperatingExpensesSummary(
+      DateTime start, DateTime end, int branchId) async {
+    final db = await database;
+    final startDate = start.toIso8601String();
+    final endDate = end.toIso8601String();
 
-  return await db.rawQuery('''
+    return await db.rawQuery('''
     SELECT 
       category,
       SUM(amount) as total_amount,
@@ -4422,18 +5077,19 @@ Future<List<Map<String, dynamic>>> getOperatingExpensesSummary(DateTime start, D
     GROUP BY category
     ORDER BY total_amount DESC
   ''', [branchId, branchId, startDate, endDate]);
-}
+  }
 
-/// Get daily profitability trends (Revenue vs COGS vs Expenses)
-Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTime end, int branchId) async {
-  final db = await database;
-  final startDate = start.toIso8601String();
-  final endDate = end.toIso8601String();
+  /// Get daily profitability trends (Revenue vs COGS vs Expenses)
+  Future<List<Map<String, dynamic>>> getProfitabilityTrends(
+      DateTime start, DateTime end, int branchId) async {
+    final db = await database;
+    final startDate = start.toIso8601String();
+    final endDate = end.toIso8601String();
 
-  // This is a complex join, better to do separate queries and merge in the service or use a UNION or temp table
-  // For simplicity and clarity, we'll fetch them separately and return a merged structure
-  
-  final salesTrend = await db.rawQuery('''
+    // This is a complex join, better to do separate queries and merge in the service or use a UNION or temp table
+    // For simplicity and clarity, we'll fetch them separately and return a merged structure
+
+    final salesTrend = await db.rawQuery('''
     SELECT 
       DATE(created_at) as date,
       SUM(total) as revenue,
@@ -4443,7 +5099,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     GROUP BY DATE(created_at)
   ''', [branchId, branchId, branchId, branchId, startDate, endDate]);
 
-  final expenseTrend = await db.rawQuery('''
+    final expenseTrend = await db.rawQuery('''
     SELECT 
       DATE(date) as date,
       SUM(amount) as total_expenses
@@ -4452,29 +5108,30 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     GROUP BY DATE(date)
   ''', [branchId, branchId, startDate, endDate]);
 
-  return salesTrend.map((sRow) {
-    final date = sRow['date'];
-    final eRow = expenseTrend.firstWhere((e) => e['date'] == date, orElse: () => {'total_expenses': 0.0});
-    
-    return {
-      'date': date,
-      'revenue': (sRow['revenue'] as num?)?.toDouble() ?? 0.0,
-      'cogs': (sRow['cogs'] as num?)?.toDouble() ?? 0.0,
-      'expenses': (eRow['total_expenses'] as num?)?.toDouble() ?? 0.0,
-    };
-  }).toList();
-}
+    return salesTrend.map((sRow) {
+      final date = sRow['date'];
+      final eRow = expenseTrend.firstWhere((e) => e['date'] == date,
+          orElse: () => {'total_expenses': 0.0});
+
+      return {
+        'date': date,
+        'revenue': (sRow['revenue'] as num?)?.toDouble() ?? 0.0,
+        'cogs': (sRow['cogs'] as num?)?.toDouble() ?? 0.0,
+        'expenses': (eRow['total_expenses'] as num?)?.toDouble() ?? 0.0,
+      };
+    }).toList();
+  }
 
   /// Get Inventory valuation (Retail vs Cost)
   Future<Map<String, dynamic>> getInventoryAudit(int branchId) async {
     final db = await database;
-    
+
     final result = await db.rawQuery('''
       SELECT 
-        SUM((CASE WHEN p.track_batches = 1 
-                  THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                  ELSE p.stock 
-             END) * p.price) as retail_value,
+        SUM(CASE WHEN p.track_batches = 1 
+                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 ELSE p.stock * p.price
+            END) as retail_value,
         SUM(CASE WHEN p.track_batches = 1 
                  THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
                  ELSE p.stock * COALESCE(p.cost_price, 0.0)
@@ -4487,20 +5144,21 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       FROM products p
       WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
     ''', [branchId, branchId]);
-    
+
     final data = Map<String, dynamic>.from(result.first);
-    
+
     // Handle NULLs from SUM() on empty tables
     data['retail_value'] = (data['retail_value'] as num?)?.toDouble() ?? 0.0;
     data['cost_value'] = (data['cost_value'] as num?)?.toDouble() ?? 0.0;
     data['total_units'] = (data['total_units'] as num?)?.toInt() ?? 0;
     data['product_count'] = (data['product_count'] as num?)?.toInt() ?? 0;
-    
+
     return data;
   }
 
   /// Get category-wise inventory breakdown (stock, valuation, margin)
-  Future<List<Map<String, dynamic>>> getInventoryCategoryBreakdown(int branchId) async {
+  Future<List<Map<String, dynamic>>> getInventoryCategoryBreakdown(
+      int branchId) async {
     final db = await database;
     final result = await db.rawQuery('''
       SELECT 
@@ -4510,10 +5168,10 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
                  THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
                  ELSE p.stock 
             END) as total_units,
-        SUM((CASE WHEN p.track_batches = 1 
-                  THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                  ELSE p.stock 
-             END) * p.price) as retail_value,
+        SUM(CASE WHEN p.track_batches = 1 
+                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 ELSE p.stock * p.price
+            END) as retail_value,
         SUM(CASE WHEN p.track_batches = 1 
                  THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
                  ELSE p.stock * COALESCE(p.cost_price, 0.0)
@@ -4552,8 +5210,11 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }) async {
     final db = await database;
     final now = DateTime.now();
-    final start = (startDate ?? DateTime(now.year, now.month, 1)).toIso8601String();
-    final end = (endDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59, 999)).toIso8601String();
+    final start =
+        (startDate ?? DateTime(now.year, now.month, 1)).toIso8601String();
+    final end =
+        (endDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59, 999))
+            .toIso8601String();
 
     // 1. Inventory & Health metrics per category
     final invRows = await db.rawQuery('''
@@ -4564,10 +5225,10 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
                  THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
                  ELSE p.stock 
             END) as total_units,
-        SUM((CASE WHEN p.track_batches = 1 
-                  THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                  ELSE p.stock 
-             END) * p.price) as retail_value,
+        SUM(CASE WHEN p.track_batches = 1 
+                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 ELSE p.stock * p.price
+            END) as retail_value,
         SUM(CASE WHEN p.track_batches = 1 
                  THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
                  ELSE p.stock * COALESCE(p.cost_price, 0.0)
@@ -4632,10 +5293,14 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       final marginPct = retail > 0 ? (margin / retail) * 100 : 0.0;
 
       final salesInfo = salesMap[cat];
-      final salesRevenue = salesInfo != null ? (salesInfo['sales_revenue'] as double) : 0.0;
-      final unitsSold = salesInfo != null ? (salesInfo['units_sold'] as double) : 0.0;
-      final salesProfit = salesInfo != null ? (salesInfo['sales_profit'] as double) : 0.0;
-      final realizedMarginPct = salesRevenue > 0 ? (salesProfit / salesRevenue) * 100 : 0.0;
+      final salesRevenue =
+          salesInfo != null ? (salesInfo['sales_revenue'] as double) : 0.0;
+      final unitsSold =
+          salesInfo != null ? (salesInfo['units_sold'] as double) : 0.0;
+      final salesProfit =
+          salesInfo != null ? (salesInfo['sales_profit'] as double) : 0.0;
+      final realizedMarginPct =
+          salesRevenue > 0 ? (salesProfit / salesRevenue) * 100 : 0.0;
 
       map['category'] = cat;
       map['retail_value'] = retail;
@@ -4664,8 +5329,11 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }) async {
     final db = await database;
     final now = DateTime.now();
-    final start = (startDate ?? DateTime(now.year, now.month, 1)).toIso8601String();
-    final end = (endDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59, 999)).toIso8601String();
+    final start =
+        (startDate ?? DateTime(now.year, now.month, 1)).toIso8601String();
+    final end =
+        (endDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59, 999))
+            .toIso8601String();
 
     final result = await db.rawQuery('''
       SELECT 
@@ -4698,7 +5366,20 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
                      THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
                      ELSE p.stock 
                 END * p.price) DESC
-    ''', [branchId, branchId, start, end, branchId, branchId, start, end, branchId, branchId, category, category]);
+    ''', [
+      branchId,
+      branchId,
+      start,
+      end,
+      branchId,
+      branchId,
+      start,
+      end,
+      branchId,
+      branchId,
+      category,
+      category
+    ]);
 
     return result.map((row) {
       final map = Map<String, dynamic>.from(row);
@@ -4707,7 +5388,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       final cost = (map['cost_price'] as num?)?.toDouble() ?? 0.0;
       final minStock = (map['min_stock'] as num?)?.toDouble() ?? 10.0;
       final salesQty = (map['period_sales_qty'] as num?)?.toDouble() ?? 0.0;
-      final salesRevenue = (map['period_sales_revenue'] as num?)?.toDouble() ?? 0.0;
+      final salesRevenue =
+          (map['period_sales_revenue'] as num?)?.toDouble() ?? 0.0;
 
       final retailVal = stock * price;
       final costVal = stock * cost;
@@ -4733,9 +5415,12 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get dead / slow-moving stock analysis (products with stock but no sales in [daysThreshold] days)
-  Future<List<Map<String, dynamic>>> getDeadStockAnalysis(int branchId, {int daysThreshold = 30}) async {
+  Future<List<Map<String, dynamic>>> getDeadStockAnalysis(int branchId,
+      {int daysThreshold = 30}) async {
     final db = await database;
-    final cutoffDate = DateTime.now().subtract(Duration(days: daysThreshold)).toIso8601String();
+    final cutoffDate = DateTime.now()
+        .subtract(Duration(days: daysThreshold))
+        .toIso8601String();
 
     final result = await db.rawQuery('''
       SELECT 
@@ -4777,9 +5462,11 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get expiring / near-expiry stock risk within [daysAhead] days
-  Future<List<Map<String, dynamic>>> getExpiringStockRisk(int branchId, {int daysAhead = 30}) async {
+  Future<List<Map<String, dynamic>>> getExpiringStockRisk(int branchId,
+      {int daysAhead = 30}) async {
     final db = await database;
-    final cutoffDate = DateTime.now().add(Duration(days: daysAhead)).toIso8601String();
+    final cutoffDate =
+        DateTime.now().add(Duration(days: daysAhead)).toIso8601String();
 
     final result = await db.rawQuery('''
       SELECT 
@@ -4817,21 +5504,36 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get top selling products
-  Future<List<Map<String, dynamic>>> getTopSellingProducts(int limit, DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getTopSellingProducts(
+      int limit, DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final result = await db.rawQuery('''
       SELECT 
         si.product_id,
         si.product_name,
         SUM(si.quantity) as total_qty,
-        SUM(si.total) as total_sales
+        SUM(si.total) as total_sales,
+        COALESCE(p.unit, 'pcs') as unit,
+        COALESCE(p.type, 'product') as product_type,
+        COALESCE(p.min_stock, 10.0) as min_stock,
+        CASE WHEN COALESCE(p.track_batches, 0) = 1
+          THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+          ELSE COALESCE(p.stock, 0.0)
+        END as current_stock
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
+      LEFT JOIN products p ON si.product_id = p.id
       WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?
       GROUP BY si.product_id
       ORDER BY total_qty DESC
       LIMIT ?
-    ''', [branchId, branchId, start.toIso8601String(), end.toIso8601String(), limit]);
+    ''', [
+      branchId,
+      branchId,
+      start.toIso8601String(),
+      end.toIso8601String(),
+      limit
+    ]);
 
     return result.map((row) {
       final map = Map<String, dynamic>.from(row);
@@ -4840,12 +5542,15 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       map['total_quantity'] = qty;
       map['total_sales'] = (map['total_sales'] as num?)?.toDouble() ?? 0.0;
       map['totalSales'] = map['total_sales'];
+      map['current_stock'] = (map['current_stock'] as num?)?.toDouble() ?? 0.0;
+      map['min_stock'] = (map['min_stock'] as num?)?.toDouble() ?? 10.0;
       return map;
     }).toList();
   }
 
   /// Get high-value customers
-  Future<List<Map<String, dynamic>>> getTopCustomers(int limit, DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getTopCustomers(
+      int limit, DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final result = await db.rawQuery('''
       SELECT 
@@ -4858,7 +5563,13 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       GROUP BY customer_id
       ORDER BY total_spent DESC
       LIMIT ?
-    ''', [branchId, branchId, start.toIso8601String(), end.toIso8601String(), limit]);
+    ''', [
+      branchId,
+      branchId,
+      start.toIso8601String(),
+      end.toIso8601String(),
+      limit
+    ]);
 
     return result.map((row) {
       final map = Map<String, dynamic>.from(row);
@@ -4869,7 +5580,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get sales breakdown by category
-  Future<List<Map<String, dynamic>>> getSalesByCategory(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getSalesByCategory(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final result = await db.rawQuery('''
       SELECT 
@@ -4893,10 +5605,12 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get average sales velocity (units per day) for a product
-  Future<double> getProductSalesVelocity(int productId, int branchId, {int days = 30}) async {
+  Future<double> getProductSalesVelocity(int productId, int branchId,
+      {int days = 30}) async {
     final db = await database;
-    final startDate = DateTime.now().subtract(Duration(days: days)).toIso8601String();
-    
+    final startDate =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
+
     final result = await db.rawQuery('''
       SELECT SUM(si.quantity) as total_qty
       FROM sale_items si
@@ -4905,15 +5619,18 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       AND s.deleted = 0 AND s.created_at >= ?
     ''', [productId, branchId, branchId, startDate]);
 
-    final double totalQty = (result.first['total_qty'] as num?)?.toDouble() ?? 0.0;
+    final double totalQty =
+        (result.first['total_qty'] as num?)?.toDouble() ?? 0.0;
     return totalQty / days;
   }
 
   /// Get average sales velocity (units per day) for all products in a branch in a single query
-  Future<Map<int, double>> getAllProductsSalesVelocity(int branchId, {int days = 30}) async {
+  Future<Map<int, double>> getAllProductsSalesVelocity(int branchId,
+      {int days = 30}) async {
     final db = await database;
-    final startDate = DateTime.now().subtract(Duration(days: days)).toIso8601String();
-    
+    final startDate =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
+
     final results = await db.rawQuery('''
       SELECT si.product_id, SUM(si.quantity) as total_qty
       FROM sale_items si
@@ -4921,7 +5638,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at >= ?
       GROUP BY si.product_id
     ''', [branchId, branchId, startDate]);
-    
+
     final Map<int, double> velocities = {};
     for (final row in results) {
       final productId = row['product_id'] as int?;
@@ -4934,7 +5651,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// Get comprehensive analytics for a single product (sales, profit, trends)
-  Future<Map<String, dynamic>> getProductAnalytics(int productId, int branchId) async {
+  Future<Map<String, dynamic>> getProductAnalytics(
+      int productId, int branchId) async {
     final db = await database;
 
     // Overall stats (all time)
@@ -4950,7 +5668,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     ''', [productId, branchId, branchId]);
 
     // Monthly sales (Last 6 months)
-    final sixMonthsAgo = DateTime.now().subtract(const Duration(days: 180)).toIso8601String();
+    final sixMonthsAgo =
+        DateTime.now().subtract(const Duration(days: 180)).toIso8601String();
     final monthlySales = await db.rawQuery('''
       SELECT 
         strftime('%Y-%m', s.created_at) as month,
@@ -5008,7 +5727,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   Future<int> insertExpense(Expense expense) async {
     final db = await database;
     return await db.transaction((txn) async {
-      final id = await _insertWithId(txn, 'expenses', expense.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+      final id = await _insertWithId(txn, 'expenses', expense.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace);
       await _addToSyncQueue('expenses', id, 'INSERT', executor: txn);
       return id;
     });
@@ -5051,12 +5771,19 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     return List.generate(maps.length, (i) => Expense.fromMap(maps[i]));
   }
 
-  Future<List<Expense>> getExpensesByDateRange(DateTime start, DateTime end, int branchId) async {
+  Future<List<Expense>> getExpensesByDateRange(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'expenses',
-      where: '(branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?',
-      whereArgs: [branchId, branchId, start.toIso8601String(), end.toIso8601String()],
+      where:
+          '(branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?',
+      whereArgs: [
+        branchId,
+        branchId,
+        start.toIso8601String(),
+        end.toIso8601String()
+      ],
       orderBy: 'date DESC',
     );
     return List.generate(maps.length, (i) => Expense.fromMap(maps[i]));
@@ -5064,65 +5791,63 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
   Future<List<Employee>> getAllEmployees(int branchId) async {
     final db = await database;
-    final List<Map<String, dynamic>> maps = await db.query(
-      'employees', 
-      where: '(branch_id = ? OR role = ?) AND deleted = 0',
-      whereArgs: [branchId, 'owner'],
-      orderBy: 'name ASC'
-    );
+    final List<Map<String, dynamic>> maps = await db.query('employees',
+        where: '(branch_id = ? OR role = ?) AND deleted = 0',
+        whereArgs: [branchId, 'owner'],
+        orderBy: 'name ASC');
     return List.generate(maps.length, (i) => Employee.fromMap(maps[i]));
   }
 
   Future<void> ensureOwnerExists(int branchId) async {
     final db = await database;
     final String timestamp = DateTime.now().toIso8601String();
-    
+
     // 1. Check if employee with ID 1 already exists
-    final List<Map<String, dynamic>> idExists = await db.query(
-      'employees',
-      where: 'id = ?',
-      whereArgs: [1]
-    );
+    final List<Map<String, dynamic>> idExists =
+        await db.query('employees', where: 'id = ?', whereArgs: [1]);
 
     if (idExists.isNotEmpty) {
       final currentOwner = idExists.first;
       // If the owner is marked as deleted or inactive, restore them.
       if (currentOwner['deleted'] == 1 || currentOwner['status'] != 'active') {
-        debugPrint('🛡️ Safety Check: Owner exists with ID 1 but is deleted or inactive. Updating...');
+        debugPrint(
+            '🛡️ Safety Check: Owner exists with ID 1 but is deleted or inactive. Updating...');
         await db.update(
-          'employees',
-          {
-            'deleted': 0,
-            'status': 'active',
-            'role': 'owner',
-          },
-          where: 'id = ?',
-          whereArgs: [1]
-        );
+            'employees',
+            {
+              'deleted': 0,
+              'status': 'active',
+              'role': 'owner',
+            },
+            where: 'id = ?',
+            whereArgs: [1]);
       }
     } else {
-      final List<Map<String, dynamic>> maps = await db.query(
-        'employees', 
-        where: 'role = ? AND branch_id = ?', 
-        whereArgs: ['owner', branchId]
-      );
+      final List<Map<String, dynamic>> maps = await db.query('employees',
+          where: 'role = ? AND branch_id = ?', whereArgs: ['owner', branchId]);
 
       if (maps.isEmpty) {
-        debugPrint('🛡️ Safety Check: No owner found for branch $branchId. Seeding default...');
+        debugPrint(
+            '🛡️ Safety Check: No owner found for branch $branchId. Seeding default...');
         await db.transaction((txn) async {
           // Prevent Foreign Key constraints from failing if the branch was wiped
-          final branchCheck = await txn.query('branches', columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
+          final branchCheck = await txn.query('branches',
+              columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
           if (branchCheck.isEmpty) {
-            debugPrint('Branch $branchId missing. Creating dummy branch to satisfy foreign key constraints.');
-            await txn.insert('branches', {
-              'id': branchId,
-              'name': 'Main Branch',
-              'is_active': 1,
-              'created_at': timestamp,
-              'updated_at': timestamp,
-              'synced': 0,
-              'deleted': 0,
-            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            debugPrint(
+                'Branch $branchId missing. Creating dummy branch to satisfy foreign key constraints.');
+            await txn.insert(
+                'branches',
+                {
+                  'id': branchId,
+                  'name': 'Main Branch',
+                  'is_active': 1,
+                  'created_at': timestamp,
+                  'updated_at': timestamp,
+                  'synced': 0,
+                  'deleted': 0,
+                },
+                conflictAlgorithm: ConflictAlgorithm.ignore);
           }
 
           await _insertWithId(txn, 'employees', {
@@ -5137,7 +5862,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
             'synced': 0,
             'deleted': 0,
           });
-          
+
           // Register with sync queue so it pushes to cloud if missing there too
           await _addToSyncQueue('employees', 1, 'INSERT', executor: txn);
         });
@@ -5153,33 +5878,42 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     );
 
     if (staffExists.isEmpty) {
-      debugPrint('🛡️ Safety Check: No staff/cashier found for branch $branchId. Seeding default Cashier 1...');
+      debugPrint(
+          '🛡️ Safety Check: No staff/cashier found for branch $branchId. Seeding default Cashier 1...');
       await db.transaction((txn) async {
-        final branchCheck = await txn.query('branches', columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
+        final branchCheck = await txn.query('branches',
+            columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
         if (branchCheck.isEmpty) {
-          await txn.insert('branches', {
-            'id': branchId,
-            'name': 'Main Branch',
-            'is_active': 1,
-            'created_at': timestamp,
-            'updated_at': timestamp,
-            'synced': 0,
-            'deleted': 0,
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          await txn.insert(
+              'branches',
+              {
+                'id': branchId,
+                'name': 'Main Branch',
+                'is_active': 1,
+                'created_at': timestamp,
+                'updated_at': timestamp,
+                'synced': 0,
+                'deleted': 0,
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore);
         }
 
-        await _insertWithId(txn, 'employees', {
-          'id': 2,
-          'branch_id': branchId,
-          'name': 'Cashier 1',
-          'pin': '1234',
-          'role': 'staff',
-          'status': 'active',
-          'created_at': timestamp,
-          'updated_at': timestamp,
-          'synced': 0,
-          'deleted': 0,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await _insertWithId(
+            txn,
+            'employees',
+            {
+              'id': 2,
+              'branch_id': branchId,
+              'name': 'Cashier 1',
+              'pin': '1234',
+              'role': 'staff',
+              'status': 'active',
+              'created_at': timestamp,
+              'updated_at': timestamp,
+              'synced': 0,
+              'deleted': 0,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore);
 
         await _addToSyncQueue('employees', 2, 'INSERT', executor: txn);
       });
@@ -5226,7 +5960,11 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     await db.transaction((txn) async {
       await txn.update(
         'employees',
-        {'deleted': 1, 'status': 'inactive', 'updated_at': DateTime.now().toIso8601String()},
+        {
+          'deleted': 1,
+          'status': 'inactive',
+          'updated_at': DateTime.now().toIso8601String()
+        },
         where: 'id = ?',
         whereArgs: [id],
       );
@@ -5237,16 +5975,16 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   // ==================== SHIFT OPERATIONS ====================
 
   Future<void> clockInEmployee(int employeeId) async {
-     final db = await database;
-     await db.transaction((txn) async {
-       final id = await _insertWithId(txn, 'employee_shifts', {
-         'employee_id': employeeId,
-         'clock_in': DateTime.now().toIso8601String(),
-         'created_at': DateTime.now().toIso8601String(),
-         'synced': 0,
-       });
-       await _addToSyncQueue('employee_shifts', id, 'INSERT', executor: txn);
-     });
+    final db = await database;
+    await db.transaction((txn) async {
+      final id = await _insertWithId(txn, 'employee_shifts', {
+        'employee_id': employeeId,
+        'clock_in': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toIso8601String(),
+        'synced': 0,
+      });
+      await _addToSyncQueue('employee_shifts', id, 'INSERT', executor: txn);
+    });
   }
 
   Future<void> clockOutEmployee(int employeeId) async {
@@ -5260,7 +5998,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         orderBy: 'clock_in DESC',
         limit: 1,
       );
-      
+
       if (shifts.isNotEmpty) {
         final shiftId = shifts.first['id'] as int;
         await txn.update(
@@ -5271,12 +6009,14 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
           where: 'id = ?',
           whereArgs: [shiftId],
         );
-        await _addToSyncQueue('employee_shifts', shiftId, 'UPDATE', executor: txn);
+        await _addToSyncQueue('employee_shifts', shiftId, 'UPDATE',
+            executor: txn);
       }
     });
   }
 
-  Future<List<Map<String, dynamic>>> getEmployeePerformance(DateTime start, DateTime end, int branchId) async {
+  Future<List<Map<String, dynamic>>> getEmployeePerformance(
+      DateTime start, DateTime end, int branchId) async {
     final db = await database;
     final startDate = start.toIso8601String();
     final endDate = end.toIso8601String();
@@ -5301,7 +6041,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       GROUP BY e.id
     ''', [startDate, endDate, startDate, endDate, branchId, branchId]);
   }
-  
+
   /// Returns sales grouped by hour-of-day and day-of-week for a heatmap.
   /// day_of_week: 0=Sunday, 1=Monday … 6=Saturday
   /// hour: 0–23
@@ -5327,7 +6067,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
   // ==================== SYNC OPERATIONS ====================
 
-  Future<void> _addToSyncQueue(String tableName, int recordId, String operation, {DatabaseExecutor? executor}) async {
+  Future<void> _addToSyncQueue(String tableName, int recordId, String operation,
+      {DatabaseExecutor? executor}) async {
     final exec = executor ?? await database;
     try {
       await exec.insert('sync_queue', {
@@ -5365,7 +6106,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   Future<void> purgeSyncedOperations({int keepDays = 7}) async {
     final db = await database;
     try {
-      final cutoff = DateTime.now().subtract(Duration(days: keepDays)).toIso8601String();
+      final cutoff =
+          DateTime.now().subtract(Duration(days: keepDays)).toIso8601String();
       final count = await db.delete(
         'sync_queue',
         where: 'synced = 1 AND created_at < ?',
@@ -5383,17 +6125,23 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
   Future<bool> isDatabaseEmpty() async {
     final db = await database;
-    final productCount = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM products WHERE deleted = 0')) ?? 0;
-    final salesCount = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM sales WHERE deleted = 0')) ?? 0;
+    final productCount = Sqflite.firstIntValue(await db
+            .rawQuery('SELECT COUNT(*) FROM products WHERE deleted = 0')) ??
+        0;
+    final salesCount = Sqflite.firstIntValue(await db
+            .rawQuery('SELECT COUNT(*) FROM sales WHERE deleted = 0')) ??
+        0;
     return productCount == 0 && salesCount == 0;
   }
 
-  Future<List<String>> getTableColumns(String tableName, DatabaseExecutor db) async {
+  Future<List<String>> getTableColumns(
+      String tableName, DatabaseExecutor db) async {
     if (_tableColumnsCache.containsKey(tableName)) {
       return _tableColumnsCache[tableName]!;
     }
     try {
-      final List<Map<String, dynamic>> results = await db.rawQuery('PRAGMA table_info($tableName)');
+      final List<Map<String, dynamic>> results =
+          await db.rawQuery('PRAGMA table_info($tableName)');
       final columns = results.map((row) => row['name'] as String).toList();
       _tableColumnsCache[tableName] = columns;
       return columns;
@@ -5495,6 +6243,16 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       },
       'branches': {
         'operating_hours': 'TEXT',
+      },
+      'product_batches': {
+        'branch_id': 'INTEGER NOT NULL DEFAULT 1',
+        'selling_price': 'REAL',
+      },
+      'purchase_items': {
+        'received_quantity': 'REAL',
+        'selling_price': 'REAL',
+        'barcode': 'TEXT',
+        'production_date': 'TEXT',
       },
     };
 
@@ -5642,7 +6400,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
           [tableEntry.key],
         );
         if (tableCheck.isEmpty) {
-          debugPrint('🔧 Self-healing schema: Creating missing table \${tableEntry.key}');
+          debugPrint(
+              '🔧 Self-healing schema: Creating missing table \${tableEntry.key}');
           await db.execute(tableEntry.value);
         }
       } catch (e) {
@@ -5661,16 +6420,20 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         );
         if (tableCheck.isEmpty) continue;
 
-        final List<Map<String, dynamic>> results = await db.rawQuery('PRAGMA table_info($table)');
-        final existingCols = results.map((row) => row['name'] as String).toSet();
+        final List<Map<String, dynamic>> results =
+            await db.rawQuery('PRAGMA table_info($table)');
+        final existingCols =
+            results.map((row) => row['name'] as String).toSet();
 
         for (final colEntry in columns.entries) {
           final colName = colEntry.key;
           final colDef = colEntry.value;
           if (!existingCols.contains(colName)) {
-            debugPrint('🔧 Self-healing schema: Adding missing column $table.$colName ($colDef)');
+            debugPrint(
+                '🔧 Self-healing schema: Adding missing column $table.$colName ($colDef)');
             try {
-              await db.execute('ALTER TABLE $table ADD COLUMN $colName $colDef');
+              await db
+                  .execute('ALTER TABLE $table ADD COLUMN $colName $colDef');
             } catch (e) {
               debugPrint('⚠️ Error adding column $table.$colName: $e');
             }
@@ -5684,30 +6447,36 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }
 
   /// RESTORE: Insert a record from cloud without triggering sync queue
-  Future<void> restoreRecord(String table, Map<String, dynamic> data, {DatabaseExecutor? executor}) async {
+  Future<void> restoreRecord(String table, Map<String, dynamic> data,
+      {DatabaseExecutor? executor}) async {
     final db = executor ?? await database;
-    
+
     // Special handling for tables with child data if needed
     // In Firestore, Sales and Purchases are uploaded WITH items.
     // We need to extract them and save to separate local tables.
-    
+
     if (table == 'sales' && data.containsKey('items')) {
       final List<dynamic> items = data['items'];
-      final Map<String, dynamic> saleMap = Map<String, dynamic>.from(data)..remove('items');
-      
+      final Map<String, dynamic> saleMap = Map<String, dynamic>.from(data)
+        ..remove('items');
+
       Future<void> executeBlock(DatabaseExecutor exec) async {
-        await _insertWithId(exec, table, saleMap, conflictAlgorithm: ConflictAlgorithm.replace);
-        
+        await _insertWithId(exec, table, saleMap,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+
         // Clean existing local items to prevent duplicates on multiple pulls
-        await exec.delete('sale_items', where: 'sale_id = ?', whereArgs: [saleMap['id']]);
-        
+        await exec.delete('sale_items',
+            where: 'sale_id = ?', whereArgs: [saleMap['id']]);
+
         if (items.isNotEmpty) {
-          final batch = exec is Transaction ? exec.batch() : (exec as Database).batch();
+          final batch =
+              exec is Transaction ? exec.batch() : (exec as Database).batch();
           for (var item in items) {
             final itemMap = Map<String, dynamic>.from(item);
             itemMap.remove('id');
             var mutableData = _sanitizeData(itemMap);
-            batch.insert('sale_items', mutableData, conflictAlgorithm: ConflictAlgorithm.replace);
+            batch.insert('sale_items', mutableData,
+                conflictAlgorithm: ConflictAlgorithm.replace);
           }
           await batch.commit(noResult: true);
         }
@@ -5725,20 +6494,25 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
     if (table == 'purchases' && data.containsKey('items')) {
       final List<dynamic> items = data['items'];
-      final Map<String, dynamic> purchaseMap = Map<String, dynamic>.from(data)..remove('items');
-      
+      final Map<String, dynamic> purchaseMap = Map<String, dynamic>.from(data)
+        ..remove('items');
+
       Future<void> executeBlock(DatabaseExecutor exec) async {
-        await _insertWithId(exec, table, purchaseMap, conflictAlgorithm: ConflictAlgorithm.replace);
-        
-        await exec.delete('purchase_items', where: 'purchase_id = ?', whereArgs: [purchaseMap['id']]);
-        
+        await _insertWithId(exec, table, purchaseMap,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+
+        await exec.delete('purchase_items',
+            where: 'purchase_id = ?', whereArgs: [purchaseMap['id']]);
+
         if (items.isNotEmpty) {
-          final batch = exec is Transaction ? exec.batch() : (exec as Database).batch();
+          final batch =
+              exec is Transaction ? exec.batch() : (exec as Database).batch();
           for (var item in items) {
             final itemMap = Map<String, dynamic>.from(item);
             itemMap.remove('id');
             var mutableData = _sanitizeData(itemMap);
-            batch.insert('purchase_items', mutableData, conflictAlgorithm: ConflictAlgorithm.replace);
+            batch.insert('purchase_items', mutableData,
+                conflictAlgorithm: ConflictAlgorithm.replace);
           }
           await batch.commit(noResult: true);
         }
@@ -5756,20 +6530,25 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
     if (table == 'sales_returns' && data.containsKey('items')) {
       final List<dynamic> items = data['items'];
-      final Map<String, dynamic> returnMap = Map<String, dynamic>.from(data)..remove('items');
-      
+      final Map<String, dynamic> returnMap = Map<String, dynamic>.from(data)
+        ..remove('items');
+
       Future<void> executeBlock(DatabaseExecutor exec) async {
-        await _insertWithId(exec, table, returnMap, conflictAlgorithm: ConflictAlgorithm.replace);
-        
-        await exec.delete('sales_return_items', where: 'return_id = ?', whereArgs: [returnMap['id']]);
-        
+        await _insertWithId(exec, table, returnMap,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+
+        await exec.delete('sales_return_items',
+            where: 'return_id = ?', whereArgs: [returnMap['id']]);
+
         if (items.isNotEmpty) {
-          final batch = exec is Transaction ? exec.batch() : (exec as Database).batch();
+          final batch =
+              exec is Transaction ? exec.batch() : (exec as Database).batch();
           for (var item in items) {
             final itemMap = Map<String, dynamic>.from(item);
             itemMap.remove('id');
             var mutableData = _sanitizeData(itemMap);
-            batch.insert('sales_return_items', mutableData, conflictAlgorithm: ConflictAlgorithm.replace);
+            batch.insert('sales_return_items', mutableData,
+                conflictAlgorithm: ConflictAlgorithm.replace);
           }
           await batch.commit(noResult: true);
         }
@@ -5795,23 +6574,27 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       );
       if (existing.isNotEmpty) {
         if (existing.first['deleted'] == 1) {
-          debugPrint('Skipping restore for $table:${data['id']} because it is already deleted locally.');
+          debugPrint(
+              'Skipping restore for $table:${data['id']} because it is already deleted locally.');
           return;
         }
-        
+
         // LAST-WRITE-WINS: If local is unsynced, check if its updated_at is newer
         if (existing.first['synced'] == 0) {
           final localUpdatedAtStr = existing.first['updated_at'] as String?;
           final incomingUpdatedAtStr = data['updated_at'] as String?;
-          
+
           if (localUpdatedAtStr != null && incomingUpdatedAtStr != null) {
-             final localDate = DateTime.tryParse(localUpdatedAtStr);
-             final incomingDate = DateTime.tryParse(incomingUpdatedAtStr);
-             
-             if (localDate != null && incomingDate != null && localDate.isAfter(incomingDate)) {
-                 debugPrint('LAST-WRITE-WINS: Skipping restore for $table:${data['id']} because local edit ($localDate) is newer than incoming ($incomingDate).');
-                 return;
-             }
+            final localDate = DateTime.tryParse(localUpdatedAtStr);
+            final incomingDate = DateTime.tryParse(incomingUpdatedAtStr);
+
+            if (localDate != null &&
+                incomingDate != null &&
+                localDate.isAfter(incomingDate)) {
+              debugPrint(
+                  'LAST-WRITE-WINS: Skipping restore for $table:${data['id']} because local edit ($localDate) is newer than incoming ($incomingDate).');
+              return;
+            }
           }
         }
       }
@@ -5819,7 +6602,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
     // Standard insert/update with sanitization
     Map<String, dynamic> sanitizedData = Map<String, dynamic>.from(data);
-    
+
     // Convert all Firestore Timestamps to ISO8601 Strings for local SQLite storage and model compatibility
     sanitizedData.keys.toList().forEach((key) {
       final value = sanitizedData[key];
@@ -5887,25 +6670,31 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     if (sanitizedData.containsKey('branch_id')) {
       final branchId = sanitizedData['branch_id'];
       if (branchId != null) {
-        final res = await db.query('branches', columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
+        final res = await db.query('branches',
+            columns: ['id'], where: 'id = ?', whereArgs: [branchId]);
         if (res.isEmpty) {
-          debugPrint('Branch $branchId missing. Creating dummy branch to satisfy foreign key constraints.');
+          debugPrint(
+              'Branch $branchId missing. Creating dummy branch to satisfy foreign key constraints.');
           final String timestamp = DateTime.now().toIso8601String();
-          await db.insert('branches', {
-            'id': branchId,
-            'name': 'Branch $branchId',
-            'is_active': 1,
-            'created_at': timestamp,
-            'updated_at': timestamp,
-            'synced': 0,
-            'deleted': 0,
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          await db.insert(
+              'branches',
+              {
+                'id': branchId,
+                'name': 'Branch $branchId',
+                'is_active': 1,
+                'created_at': timestamp,
+                'updated_at': timestamp,
+                'synced': 0,
+                'deleted': 0,
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       }
     }
 
     try {
-      await _insertWithId(db, table, sanitizedData, conflictAlgorithm: ConflictAlgorithm.replace);
+      await _insertWithId(db, table, sanitizedData,
+          conflictAlgorithm: ConflictAlgorithm.replace);
     } catch (e) {
       debugPrint('Error restoring record to $table: $e');
       // If it's a constraint failure (like a missing foreign key branch_id), we safely drop this orphaned record
@@ -5917,13 +6706,15 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     if (table == 'products') {
       final String? barcode = sanitizedData['base_barcode'] as String?;
       if (barcode != null && barcode.isNotEmpty) {
-        await _safeSetBarcodeLookup(db, barcode, sanitizedData['id'] as int, null);
+        await _safeSetBarcodeLookup(
+            db, barcode, sanitizedData['id'] as int, null);
       }
     } else if (table == 'product_batches') {
       final String? barcode = sanitizedData['barcode'] as String?;
       final int? productId = sanitizedData['product_id'] as int?;
       if (barcode != null && barcode.isNotEmpty && productId != null) {
-        await _safeSetBarcodeLookup(db, barcode, productId, sanitizedData['id'] as int);
+        await _safeSetBarcodeLookup(
+            db, barcode, productId, sanitizedData['id'] as int);
       }
     }
   }
@@ -5931,7 +6722,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   Future<int> getTableRecordCount(String table) async {
     final db = await database;
     try {
-      final count = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM $table WHERE deleted = 0'));
+      final count = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM $table WHERE deleted = 0'));
       return count ?? 0;
     } catch (e) {
       debugPrint("Error getting count for $table: $e");
@@ -5967,7 +6759,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         'employee_id': employeeId,
         'created_at': DateTime.now().toIso8601String(),
       });
-      await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+      await _addToSyncQueue('stock_history', historyId, 'INSERT',
+          executor: txn);
     });
   }
 
@@ -5992,7 +6785,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         final productId = adj['productId'] as int;
         final physicalStock = (adj['physicalStock'] as num).toDouble();
         final variance = (adj['variance'] as num).toDouble();
-        final notes = adj['notes'] as String? ?? 'Physical Stock Audit Reconciliation';
+        final notes =
+            adj['notes'] as String? ?? 'Physical Stock Audit Reconciliation';
 
         // 1. Set the product stock directly to physical stock
         await txn.rawUpdate(
@@ -6011,7 +6805,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
           'employee_id': employeeId,
           'created_at': now,
         });
-        await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+        await _addToSyncQueue('stock_history', historyId, 'INSERT',
+            executor: txn);
       }
     });
   }
@@ -6027,25 +6822,32 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
   }) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
-    
+
     await db.transaction((txn) async {
-       // 1. Deduct from product scope
-      await txn.rawUpdate(
-        'UPDATE products SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?',
-        [quantity, now, productId],
+      // 1. Deduct from batch scope (guarded against negative stock)
+      final updatedBatchRows = await txn.rawUpdate(
+        'UPDATE product_batches SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ? AND stock >= ?',
+        [quantity, now, batchId, quantity - 0.0001],
       );
+      if (updatedBatchRows == 0) {
+        throw StateError('Insufficient batch stock for wastage ($quantity)');
+      }
+      await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+          executor: txn);
+
+      // 2. Recalculate product scope from batches (fallback guarded deduction if non-batch)
+      final updatedProdRows = await txn.rawUpdate(
+        'UPDATE products SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ? AND stock >= ?',
+        [quantity, now, productId, quantity - 0.0001],
+      );
+      if (updatedProdRows == 0) {
+        throw StateError('Insufficient product stock for wastage ($quantity)');
+      }
       await _addToSyncQueue('products', productId, 'UPDATE', executor: txn);
-      
-       // 2. Deduct from batch scope
-      await txn.rawUpdate(
-        'UPDATE product_batches SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?',
-        [quantity, now, batchId],
-      );
-      await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
-      
+
       final typeDesc = 'wastage_$reason'; // e.g., wastage_expired
-      
-       // 3. Log to stock_history
+
+      // 3. Log to stock_history
       final historyId = await _insertWithId(txn, 'stock_history', {
         'branch_id': branchId,
         'product_id': productId,
@@ -6055,22 +6857,170 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         'employee_id': employeeId,
         'created_at': now,
       });
-      await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
-      
-       // 4. Log to batch_stock_history
+      await _addToSyncQueue('stock_history', historyId, 'INSERT',
+          executor: txn);
+
+      // 4. Log to batch_stock_history
       final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
-         'branch_id': branchId,
-         'batch_id': batchId,
-         'product_id': productId,
-         'quantity_change': -quantity,
-         'type': typeDesc,
-         'notes': notes,
-         'employee_id': employeeId,
-         'created_at': now,
+        'branch_id': branchId,
+        'batch_id': batchId,
+        'product_id': productId,
+        'quantity_change': -quantity,
+        'type': typeDesc,
+        'notes': notes,
+        'employee_id': employeeId,
+        'created_at': now,
       });
       // batch_stock_history runs via separate sync pulls or ignores queue depending on setup.
       // Ensuring it's queued if it's supposed to sync:
-      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT', executor: txn);
+      await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+          executor: txn);
+    });
+  }
+
+  /// Records a Distributor/Supplier Return or Internal Expired/Damaged Write-Off atomically.
+  ///
+  /// - Validates positive quantity and sufficient stock (on the batch if [batchId]
+  ///   is supplied, otherwise on the product).
+  /// - Deducts batch and product stock (or recalculates product stock from batches).
+  /// - When [isSupplierReturn] is true and [settlementType] == `'credit_note'` with
+  ///   a valid [supplierId], decrements `suppliers.total_pending` atomically.
+  /// - Logs both `stock_history` and `batch_stock_history` (when batch-scoped)
+  ///   and queues all mutated rows for `sync_queue`.
+  Future<void> recordSupplierReturnOrWastage({
+    required int productId,
+    int? batchId,
+    required int branchId,
+    required double quantity,
+    required String reason, // 'expired', 'damaged', 'spoiled', 'unsold'
+    required bool isSupplierReturn,
+    int? supplierId,
+    String settlementType = 'credit_note', // 'credit_note' | 'cash_refund' | 'replacement'
+    double? unitCost,
+    String? notes,
+    int? employeeId,
+  }) async {
+    if (quantity <= 0) {
+      throw ArgumentError('Quantity must be greater than zero');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      final prodRows = await txn.query(
+        'products',
+        where: 'id = ?',
+        whereArgs: [productId],
+        limit: 1,
+      );
+      if (prodRows.isEmpty) {
+        throw StateError('Product $productId not found');
+      }
+      final product = prodRows.first;
+      final resolvedUnitCost =
+          unitCost ?? (product['cost_price'] as num?)?.toDouble() ?? 0.0;
+
+      if (batchId != null) {
+        final batchRows = await txn.query(
+          'product_batches',
+          where: 'id = ? AND product_id = ?',
+          whereArgs: [batchId, productId],
+          limit: 1,
+        );
+        if (batchRows.isEmpty) {
+          throw StateError('Batch $batchId not found for product $productId');
+        }
+        final batchStock = (batchRows.first['stock'] as num?)?.toDouble() ?? 0.0;
+        if (quantity > batchStock + 0.0001) {
+          throw StateError(
+            'Cannot process $quantity units: batch only has $batchStock in stock',
+          );
+        }
+
+        await txn.rawUpdate(
+          'UPDATE product_batches SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?',
+          [quantity, now, batchId],
+        );
+        await _addToSyncQueue('product_batches', batchId, 'UPDATE', executor: txn);
+
+        // Recalculate product total stock from active batches
+        await txn.rawUpdate('''
+          UPDATE products
+          SET stock = COALESCE((
+            SELECT SUM(stock) FROM product_batches WHERE product_id = ? AND deleted = 0
+          ), 0.0),
+          updated_at = ?,
+          synced = 0
+          WHERE id = ?
+        ''', [productId, now, productId]);
+      } else {
+        final currentStock = (product['stock'] as num?)?.toDouble() ?? 0.0;
+        if (quantity > currentStock + 0.0001) {
+          throw StateError(
+            'Cannot process $quantity units: product only has $currentStock in stock',
+          );
+        }
+        await txn.rawUpdate(
+          'UPDATE products SET stock = stock - ?, updated_at = ?, synced = 0 WHERE id = ?',
+          [quantity, now, productId],
+        );
+      }
+      await _addToSyncQueue('products', productId, 'UPDATE', executor: txn);
+
+      String? supplierName;
+      if (isSupplierReturn && supplierId != null) {
+        final supRows = await txn.query(
+          'suppliers',
+          where: 'id = ?',
+          whereArgs: [supplierId],
+          limit: 1,
+        );
+        if (supRows.isNotEmpty) {
+          supplierName = supRows.first['name'] as String?;
+          if (settlementType == 'credit_note') {
+            final returnCostValue = resolvedUnitCost * quantity;
+            await txn.rawUpdate(
+              'UPDATE suppliers SET total_pending = MAX(0.0, COALESCE(total_pending, 0.0) - ?), updated_at = ?, synced = 0 WHERE id = ?',
+              [returnCostValue, now, supplierId],
+            );
+            await _addToSyncQueue('suppliers', supplierId, 'UPDATE', executor: txn);
+          }
+        }
+      }
+
+      final typeDesc = isSupplierReturn ? 'supplier_return' : 'wastage_$reason';
+      final noteSummary = isSupplierReturn
+          ? 'Write-off: Returned to Supplier ($reason, $settlementType${supplierName != null ? " — $supplierName" : ""})${notes != null && notes.trim().isNotEmpty ? ": ${notes.trim()}" : ""}'
+          : 'Wastage ($reason)${notes != null && notes.trim().isNotEmpty ? ": ${notes.trim()}" : ""}';
+
+      final historyId = await _insertWithId(txn, 'stock_history', {
+        'branch_id': branchId,
+        'product_id': productId,
+        'quantity_change': -quantity,
+        'type': typeDesc,
+        'reference_id': isSupplierReturn ? supplierId : batchId,
+        'notes': noteSummary,
+        'employee_id': employeeId,
+        'created_at': now,
+      });
+      await _addToSyncQueue('stock_history', historyId, 'INSERT', executor: txn);
+
+      if (batchId != null) {
+        final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
+          'branch_id': branchId,
+          'batch_id': batchId,
+          'product_id': productId,
+          'quantity_change': -quantity,
+          'type': typeDesc,
+          'reference_id': isSupplierReturn ? supplierId : null,
+          'notes': noteSummary,
+          'employee_id': employeeId,
+          'created_at': now,
+        });
+        await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+            executor: txn);
+      }
     });
   }
 
@@ -6116,20 +7066,23 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     return List.generate(maps.length, (i) => Discount.fromMap(maps[i]));
   }
 
-  Future<Discount?> getActiveDiscountForProduct(int productId, int branchId) async {
+  Future<Discount?> getActiveDiscountForProduct(
+      int productId, int branchId) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
-    
+
     // Check for product-specific active discounts or clearance
     final List<Map<String, dynamic>> maps = await db.query(
       'discounts',
-      where: 'branch_id = ? AND product_id = ? AND is_active = 1 AND deleted = 0 AND '
-             '(is_clearance = 1 OR (start_date <= ? AND end_date >= ?))',
+      where:
+          'branch_id = ? AND product_id = ? AND is_active = 1 AND deleted = 0 AND '
+          '(is_clearance = 1 OR (start_date <= ? AND end_date >= ?))',
       whereArgs: [branchId, productId, now, now],
-      orderBy: 'discount_value DESC', // Apply the highest discount if multiples exist
+      orderBy:
+          'discount_value DESC', // Apply the highest discount if multiples exist
       limit: 1,
     );
-    
+
     if (maps.isEmpty) return null;
     return Discount.fromMap(maps.first);
   }
@@ -6144,7 +7097,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
         whereArgs: [discount.id],
       );
       if (discount.id != null) {
-        await _addToSyncQueue('discounts', discount.id!, 'UPDATE', executor: txn);
+        await _addToSyncQueue('discounts', discount.id!, 'UPDATE',
+            executor: txn);
       }
       return count;
     });
@@ -6194,14 +7148,19 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     final db = await database;
     await db.update(
       'appointments',
-      {'deleted': 1, 'synced': 0, 'updated_at': DateTime.now().toIso8601String()},
+      {
+        'deleted': 1,
+        'synced': 0,
+        'updated_at': DateTime.now().toIso8601String()
+      },
       where: 'id = ?',
       whereArgs: [id],
     );
     await _addToSyncQueue('appointments', id, 'UPDATE');
   }
 
-  Future<List<Appointment>> getAppointments({int? branchId, DateTime? startDate, DateTime? endDate}) async {
+  Future<List<Appointment>> getAppointments(
+      {int? branchId, DateTime? startDate, DateTime? endDate}) async {
     final db = await database;
     String where = 'deleted = 0';
     List<dynamic> whereArgs = [];
@@ -6210,12 +7169,12 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       where += ' AND branch_id = ?';
       whereArgs.add(branchId);
     }
-    
+
     if (startDate != null) {
       where += ' AND scheduled_start >= ?';
       whereArgs.add(startDate.toIso8601String());
     }
-    
+
     if (endDate != null) {
       where += ' AND scheduled_start <= ?';
       whereArgs.add(endDate.toIso8601String());
@@ -6229,7 +7188,7 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     );
     return List.generate(maps.length, (i) => Appointment.fromMap(maps[i]));
   }
-  
+
   Future<List<Appointment>> getAppointmentsByEmployee(int employeeId) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
@@ -6247,7 +7206,8 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
 
   Future<int> insertStaffAvailability(StaffAvailability availability) async {
     final db = await database;
-    final id = await _insertWithId(db, 'staff_availability', availability.toMap());
+    final id =
+        await _insertWithId(db, 'staff_availability', availability.toMap());
     await _addToSyncQueue('staff_availability', id, 'INSERT');
     return id;
   }
@@ -6270,13 +7230,14 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
       where: 'deleted = 0 AND employee_id = ?',
       whereArgs: [employeeId],
     );
-    return List.generate(maps.length, (i) => StaffAvailability.fromMap(maps[i]));
+    return List.generate(
+        maps.length, (i) => StaffAvailability.fromMap(maps[i]));
   }
-
 
   // --- CUSTOM ORDERS ---
 
-  Future<int> insertCustomOrder(CustomOrder order, List<CustomOrderItem> items) async {
+  Future<int> insertCustomOrder(
+      CustomOrder order, List<CustomOrderItem> items) async {
     final db = await database;
     int orderId = 0;
     await db.transaction((txn) async {
@@ -6314,17 +7275,26 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     final db = await database;
     await db.update(
       'custom_orders',
-      {'status': status, 'updated_at': DateTime.now().toIso8601String(), 'synced': 0},
+      {
+        'status': status,
+        'updated_at': DateTime.now().toIso8601String(),
+        'synced': 0
+      },
       where: 'id = ?',
       whereArgs: [orderId],
     );
   }
-  
-  Future<void> updateCustomOrderDepositPaid(int orderId, int depositPaid) async {
+
+  Future<void> updateCustomOrderDepositPaid(
+      int orderId, int depositPaid) async {
     final db = await database;
     await db.update(
       'custom_orders',
-      {'deposit_paid': depositPaid, 'updated_at': DateTime.now().toIso8601String(), 'synced': 0},
+      {
+        'deposit_paid': depositPaid,
+        'updated_at': DateTime.now().toIso8601String(),
+        'synced': 0
+      },
       where: 'id = ?',
       whereArgs: [orderId],
     );
@@ -6334,9 +7304,727 @@ Future<List<Map<String, dynamic>>> getProfitabilityTrends(DateTime start, DateTi
     final db = await database;
     await db.update(
       'custom_orders',
-      {'deleted': 1, 'updated_at': DateTime.now().toIso8601String(), 'synced': 0},
+      {
+        'deleted': 1,
+        'updated_at': DateTime.now().toIso8601String(),
+        'synced': 0
+      },
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  /// Unified chronological activity timeline across sales, purchases/GRNs,
+  /// stock & batch movements, distributor returns, wastage, customer returns,
+  /// expenses, and customer credit payments with SQL-level pagination, filtering,
+  /// and search.
+  Future<List<Map<String, dynamic>>> getActivityTimeline({
+    int branchId = 1,
+    int limit = 30,
+    int offset = 0,
+    bool ascending = false,
+    String filter = 'all',
+    String searchQuery = '',
+  }) async {
+    final db = await database;
+    final orderDir = ascending ? 'ASC' : 'DESC';
+
+    final whereClauses = <String>[];
+    final args = <dynamic>[
+      branchId, branchId,
+      branchId, branchId,
+      branchId, branchId,
+      branchId, branchId,
+      branchId, branchId,
+      branchId, branchId,
+    ];
+
+    switch (filter) {
+      case 'sale':
+      case 'purchase':
+      case 'expense':
+      case 'customer_payment':
+        whereClauses.add('event_type = ?');
+        args.add(filter);
+        break;
+      case 'stock_all':
+        whereClauses.add("event_type IN ('stock', 'supplier_return', 'wastage')");
+        break;
+      case 'returns':
+        whereClauses.add("event_type IN ('supplier_return', 'wastage', 'customer_return')");
+        break;
+      default:
+        break;
+    }
+
+    final trimmedQuery = searchQuery.trim().toLowerCase();
+    if (trimmedQuery.isNotEmpty) {
+      whereClauses.add('(LOWER(title) LIKE ? OR LOWER(subtitle) LIKE ?)');
+      final pattern = '%$trimmedQuery%';
+      args.add(pattern);
+      args.add(pattern);
+    }
+
+    final whereSql =
+        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+
+    args.add(limit);
+    args.add(offset);
+
+    return await db.rawQuery('''
+      SELECT * FROM (
+        SELECT
+          'sale' AS event_type,
+          s.created_at AS event_time,
+          ('Sale ' || s.bill_number) AS title,
+          (UPPER(COALESCE(s.payment_method, 'cash')) ||
+            CASE WHEN s.customer_name IS NOT NULL AND s.customer_name != ''
+              THEN ' • ' || s.customer_name ELSE '' END ||
+            CASE WHEN s.cashier_name IS NOT NULL AND s.cashier_name != ''
+              THEN ' • By ' || s.cashier_name ELSE '' END
+          ) AS subtitle,
+          s.total AS amount
+        FROM sales s
+        WHERE s.deleted = 0 AND (s.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'purchase' AS event_type,
+          pu.date AS event_time,
+          ('Purchase / GRN #' || pu.id || ' (' || UPPER(pu.status) || ')') AS title,
+          COALESCE(sup.name, COALESCE(pu.notes, 'Supplier Purchase')) AS subtitle,
+          pu.total_amount AS amount
+        FROM purchases pu
+        LEFT JOIN suppliers sup ON pu.supplier_id = sup.id
+        WHERE pu.deleted = 0 AND (pu.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          CASE
+            WHEN sh.type = 'supplier_return' OR sh.type = 'wastage_returned to supplier'
+              THEN 'supplier_return'
+            WHEN sh.type LIKE 'wastage_%' THEN 'wastage'
+            ELSE 'stock'
+          END AS event_type,
+          sh.created_at AS event_time,
+          (p.name || ' (' || CASE WHEN sh.quantity_change > 0 THEN '+' ELSE '' END || sh.quantity_change || ')') AS title,
+          COALESCE(sh.notes, sh.type) AS subtitle,
+          0.0 AS amount
+        FROM stock_history sh
+        JOIN products p ON sh.product_id = p.id
+        WHERE (sh.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'customer_return' AS event_type,
+          sr.return_date AS event_time,
+          ('Customer Return #' || sr.id) AS title,
+          COALESCE(sr.reason, sr.refund_type) AS subtitle,
+          sr.refund_amount AS amount
+        FROM sales_returns sr
+        WHERE (sr.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'expense' AS event_type,
+          e.created_at AS event_time,
+          ('Expense: ' || e.category) AS title,
+          COALESCE(e.note, '') AS subtitle,
+          e.amount AS amount
+        FROM expenses e
+        WHERE e.deleted = 0 AND (e.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'customer_payment' AS event_type,
+          cp.payment_date AS event_time,
+          ('Credit Payment: ' || c.name) AS title,
+          COALESCE(cp.note, 'Customer payment received') AS subtitle,
+          cp.amount AS amount
+        FROM customer_payments cp
+        JOIN customers c ON cp.customer_id = c.id
+        WHERE (c.branch_id = ? OR ? = 0)
+      ) timeline_events
+      $whereSql
+      ORDER BY event_time $orderDir, title $orderDir
+      LIMIT ? OFFSET ?
+    ''', args);
+  }
+
+  /// Updates `min_stock` for all active products in the given branch (or all
+  /// branches if [branchId] == 0) inside a single transaction and enqueues sync.
+  Future<int> applyMinStockToAllProducts(
+    double minStock, {
+    int branchId = 1,
+  }) async {
+    if (minStock < 0) {
+      throw ArgumentError('Minimum stock cannot be negative');
+    }
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    return await db.transaction((txn) async {
+      final whereClause = branchId == 0
+          ? "deleted = 0 AND type = 'product'"
+          : "deleted = 0 AND type = 'product' AND branch_id = ?";
+      final whereArgs = branchId == 0 ? <dynamic>[] : <dynamic>[branchId];
+
+      final rows = await txn.query(
+        'products',
+        columns: ['id'],
+        where: whereClause,
+        whereArgs: whereArgs,
+      );
+      if (rows.isEmpty) return 0;
+
+      await txn.update(
+        'products',
+        {
+          'min_stock': minStock,
+          'updated_at': now,
+          'synced': 0,
+        },
+        where: whereClause,
+        whereArgs: whereArgs,
+      );
+
+      for (final row in rows) {
+        final id = row['id'] as int;
+        await _addToSyncQueue('products', id, 'UPDATE', executor: txn);
+      }
+      return rows.length;
+    });
+  }
+
+  /// Payment method mix + credit collections for any reporting period.
+  Future<Map<String, dynamic>> getPaymentBreakdown(
+      DateTime start, DateTime end, int branchId) async {
+    final db = await database;
+    final startDate = start.toIso8601String();
+    final endDate = end.toIso8601String();
+
+    final rows = await db.rawQuery('''
+      SELECT
+        LOWER(COALESCE(payment_method, 'cash')) as method,
+        COALESCE(SUM(total), 0.0) as total_amount,
+        COUNT(*) as bill_count
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
+      GROUP BY LOWER(COALESCE(payment_method, 'cash'))
+    ''', [branchId, branchId, startDate, endDate]);
+
+    double cash = 0, card = 0, credit = 0, other = 0;
+    int billCount = 0;
+    for (final r in rows) {
+      final m = (r['method'] as String?) ?? 'cash';
+      final amt = (r['total_amount'] as num?)?.toDouble() ?? 0.0;
+      final cnt = (r['bill_count'] as num?)?.toInt() ?? 0;
+      billCount += cnt;
+      if (m == 'cash') {
+        cash += amt;
+      } else if (m == 'card') {
+        card += amt;
+      } else if (m == 'credit') {
+        credit += amt;
+      } else {
+        other += amt;
+      }
+    }
+
+    final colRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(cp.amount), 0.0) as collected
+      FROM customer_payments cp
+      JOIN customers c ON cp.customer_id = c.id
+      WHERE c.deleted = 0 AND (c.branch_id = ? OR ? = 0) AND cp.payment_date BETWEEN ? AND ?
+    ''', [branchId, branchId, startDate, endDate]);
+    final double collections =
+        (colRes.first['collected'] as num?)?.toDouble() ?? 0.0;
+
+    return {
+      'cash': cash,
+      'card': card,
+      'credit': credit,
+      'other': other,
+      'total': cash + card + credit + other,
+      'bill_count': billCount,
+      'collections': collections,
+    };
+  }
+
+  /// Actionable shopkeeper snapshot for Desktop Dashboard:
+  /// today's drawer cash estimate, expenses, customer receivables, supplier payables,
+  /// low/out-of-stock counts, and complete 7-day daily sales bars.
+  Future<Map<String, dynamic>> getShopDashboardPulse(int branchId) async {
+    final db = await database;
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+    final todayStartIso = todayStart.toIso8601String();
+    final todayEndIso = todayEnd.toIso8601String();
+
+    final payMix = await getPaymentBreakdown(todayStart, todayEnd, branchId);
+
+    final expRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(amount), 0.0) as total_expenses
+      FROM expenses
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?
+    ''', [branchId, branchId, todayStartIso, todayEndIso]);
+    final double todayExpenses =
+        (expRes.first['total_expenses'] as num?)?.toDouble() ?? 0.0;
+
+    final refRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(refund_amount), 0.0) as total_refunds
+      FROM sales_returns
+      WHERE (branch_id = ? OR ? = 0) AND return_date BETWEEN ? AND ?
+    ''', [branchId, branchId, todayStartIso, todayEndIso]);
+    final double todayRefunds =
+        (refRes.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
+
+    final custRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(total_debt), 0.0) as total_due, COUNT(*) as cnt
+      FROM customers
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND total_debt > 0
+    ''', [branchId, branchId]);
+    final double customerCreditDue =
+        (custRes.first['total_due'] as num?)?.toDouble() ?? 0.0;
+    final int customerCreditCount = (custRes.first['cnt'] as num?)?.toInt() ?? 0;
+
+    final supRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(total_pending), 0.0) as total_due, COUNT(*) as cnt
+      FROM suppliers
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND total_pending > 0
+    ''', [branchId, branchId]);
+    final double supplierPendingDue =
+        (supRes.first['total_due'] as num?)?.toDouble() ?? 0.0;
+    final int supplierPendingCount = (supRes.first['cnt'] as num?)?.toInt() ?? 0;
+
+    final stockAlertRes = await db.rawQuery('''
+      SELECT
+        SUM(CASE WHEN eff_stock <= 0 THEN 1 ELSE 0 END) as out_count,
+        SUM(CASE WHEN eff_stock > 0 AND eff_stock < min_stock THEN 1 ELSE 0 END) as low_count
+      FROM (
+        SELECT
+          p.min_stock,
+          CASE WHEN COALESCE(p.track_batches, 0) = 1
+            THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+            ELSE COALESCE(p.stock, 0.0)
+          END as eff_stock
+        FROM products p
+        WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0 AND p.type = 'product'
+      )
+    ''', [branchId, branchId]);
+    final int outOfStockCount =
+        (stockAlertRes.first['out_count'] as num?)?.toInt() ?? 0;
+    final int lowStockCount =
+        (stockAlertRes.first['low_count'] as num?)?.toInt() ?? 0;
+
+    // Last 7 days daily sales (filled across all 7 days)
+    final sevenDaysStart = todayStart.subtract(const Duration(days: 6));
+    final dailyRows = await getDailySalesForPeriod(sevenDaysStart, todayEnd, branchId);
+    final byDate = <String, Map<String, dynamic>>{};
+    for (final r in dailyRows) {
+      final d = r['date'] as String?;
+      if (d != null) byDate[d] = r;
+    }
+    final last7Days = <Map<String, dynamic>>[];
+    for (int i = 0; i < 7; i++) {
+      final d = sevenDaysStart.add(Duration(days: i));
+      final key =
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final match = byDate[key];
+      last7Days.add({
+        'date': key,
+        'revenue': (match?['revenue'] as num?)?.toDouble() ?? 0.0,
+        'count': (match?['count'] as num?)?.toInt() ?? 0,
+      });
+    }
+
+    final double cashSales = (payMix['cash'] as num?)?.toDouble() ?? 0.0;
+    final double collections = (payMix['collections'] as num?)?.toDouble() ?? 0.0;
+    final double estimatedDrawerCash =
+        cashSales + collections - todayExpenses - todayRefunds;
+
+    return {
+      'today_cash_sales': cashSales,
+      'today_card_sales': (payMix['card'] as num?)?.toDouble() ?? 0.0,
+      'today_credit_sales': (payMix['credit'] as num?)?.toDouble() ?? 0.0,
+      'today_credit_collected': collections,
+      'today_expenses': todayExpenses,
+      'today_refunds': todayRefunds,
+      'estimated_drawer_cash': estimatedDrawerCash,
+      'customer_credit_due': customerCreditDue,
+      'customer_credit_count': customerCreditCount,
+      'supplier_pending_due': supplierPendingDue,
+      'supplier_pending_count': supplierPendingCount,
+      'low_stock_count': lowStockCount,
+      'out_of_stock_count': outOfStockCount,
+      'last_7_days': last7Days,
+    };
+  }
+
+  /// Imports a batch of historical or external sales invoices from CSV rows.
+  ///
+  /// Each entry in [bills] expects:
+  /// - `'sale'`: [Sale]
+  /// - `'items'`: `List<Map<String, dynamic>>` where each item map contains
+  ///   `'item'` ([SaleItem]), plus optional `'barcode'` and `'skuName'` for
+  ///   fallback product matching.
+  ///
+  /// When [deductStock] is false (default for historical migrations), inventory
+  /// quantities are preserved untouched. When true, stock is atomically deducted
+  /// with `stock >= qty` guards (or FEFO batches for batch-tracked items).
+  Future<Map<String, dynamic>> importSalesCsvBatch({
+    required List<Map<String, dynamic>> bills,
+    int branchId = 1,
+    bool skipDuplicateBillNumbers = true,
+    bool deductStock = false,
+    bool updateCustomerDebt = false,
+  }) async {
+    final db = await database;
+    int importedBills = 0;
+    int importedItems = 0;
+    int skippedBills = 0;
+    int unmatchedProducts = 0;
+    int failedBills = 0;
+    final List<String> errors = [];
+
+    for (final entry in bills) {
+      final Sale rawSale = entry['sale'] as Sale;
+      final List<Map<String, dynamic>> itemEntries =
+          (entry['items'] as List<dynamic>).cast<Map<String, dynamic>>();
+
+      try {
+        await db.transaction((txn) async {
+          final nowIso = DateTime.now().toIso8601String();
+          String effectiveBillNumber = rawSale.billNumber.trim();
+          if (effectiveBillNumber.isEmpty) {
+            effectiveBillNumber =
+                'CSV-${DateTime.now().millisecondsSinceEpoch}';
+          }
+
+          // Check duplicate bill_number globally because bill_number is UNIQUE.
+          final existingBill = await txn.query(
+            'sales',
+            columns: ['id'],
+            where: 'bill_number = ?',
+            whereArgs: [effectiveBillNumber],
+            limit: 1,
+          );
+
+          if (existingBill.isNotEmpty) {
+            if (skipDuplicateBillNumbers) {
+              skippedBills++;
+              return;
+            }
+            int suffix = 2;
+            String candidate = '$effectiveBillNumber-DUP$suffix';
+            while ((await txn.query(
+              'sales',
+              columns: ['id'],
+              where: 'bill_number = ?',
+              whereArgs: [candidate],
+              limit: 1,
+            ))
+                .isNotEmpty) {
+              suffix++;
+              candidate = '$effectiveBillNumber-DUP$suffix';
+            }
+            effectiveBillNumber = candidate;
+          }
+
+          // Optional customer match by phone when customerId is absent.
+          int? resolvedCustomerId = rawSale.customerId;
+          if (resolvedCustomerId == null &&
+              rawSale.customerPhone != null &&
+              rawSale.customerPhone!.trim().isNotEmpty) {
+            final cleanPhone = rawSale.customerPhone!.trim();
+            final custMatch = await txn.query(
+              'customers',
+              columns: ['id'],
+              where: 'branch_id = ? AND deleted = 0 AND phone = ?',
+              whereArgs: [branchId, cleanPhone],
+              limit: 1,
+            );
+            if (custMatch.isNotEmpty) {
+              resolvedCustomerId = custMatch.first['id'] as int?;
+            }
+          }
+
+          final saleToInsert = Sale(
+            branchId: branchId,
+            billNumber: effectiveBillNumber,
+            total: rawSale.total,
+            discount: rawSale.discount,
+            tax: rawSale.tax,
+            serviceCharge: rawSale.serviceCharge,
+            taxableAmount: rawSale.taxableAmount,
+            taxExemptAmount: rawSale.taxExemptAmount,
+            taxZeroRatedAmount: rawSale.taxZeroRatedAmount,
+            isVatEnabled: rawSale.isVatEnabled,
+            vatRate: rawSale.vatRate,
+            pricingType: rawSale.pricingType,
+            invoiceType: rawSale.invoiceType,
+            customerTin: rawSale.customerTin,
+            customerVatNumber: rawSale.customerVatNumber,
+            itemsCount: itemEntries.length,
+            paymentMethod: rawSale.paymentMethod,
+            customerId: resolvedCustomerId,
+            customerName: rawSale.customerName,
+            customerPhone: rawSale.customerPhone,
+            notes: rawSale.notes,
+            cashierName: rawSale.cashierName ?? 'CSV Import',
+            employeeId: rawSale.employeeId,
+            createdAt: rawSale.createdAt,
+            synced: false,
+            deleted: false,
+          );
+
+          final saleId = await _insertWithId(txn, 'sales', saleToInsert.toMap());
+          await _addToSyncQueue('sales', saleId, 'INSERT', executor: txn);
+
+          if (updateCustomerDebt &&
+              saleToInsert.paymentMethod == 'credit' &&
+              resolvedCustomerId != null) {
+            await txn.rawUpdate('''
+              UPDATE customers
+              SET total_debt = total_debt + ?, updated_at = ?, synced = 0
+              WHERE id = ?
+            ''', [saleToInsert.total, nowIso, resolvedCustomerId]);
+            await _addToSyncQueue('customers', resolvedCustomerId, 'UPDATE',
+                executor: txn);
+          }
+
+          Future<void> ensurePlaceholderProduct() async {
+            await txn.execute('''
+              INSERT OR IGNORE INTO products
+              (id, branch_id, name, price, created_at, updated_at, deleted, synced)
+              VALUES
+              (999999999, 1, 'System Service Placeholder', 0, ?, ?, 1, 1)
+            ''', [nowIso, nowIso]);
+          }
+
+          int billItemCount = 0;
+          for (final itemEntry in itemEntries) {
+            final SaleItem rawItem = itemEntry['item'] as SaleItem;
+            final String? barcode =
+                (itemEntry['barcode'] as String?)?.trim();
+
+            Map<String, Object?>? matchedProd;
+
+            // 1. Direct productId match if supplied
+            if (rawItem.productId > 0 && rawItem.productId != 999999999) {
+              final rows = await txn.query(
+                'products',
+                columns: [
+                  'id',
+                  'name',
+                  'cost_price',
+                  'track_batches',
+                  'stock',
+                  'type'
+                ],
+                where: 'id = ? AND deleted = 0',
+                whereArgs: [rawItem.productId],
+                limit: 1,
+              );
+              if (rows.isNotEmpty) matchedProd = rows.first;
+            }
+
+            // 2. Barcode lookup
+            if (matchedProd == null && barcode != null && barcode.isNotEmpty) {
+              final rows = await txn.query(
+                'products',
+                columns: [
+                  'id',
+                  'name',
+                  'cost_price',
+                  'track_batches',
+                  'stock',
+                  'type'
+                ],
+                where: 'branch_id = ? AND deleted = 0 AND barcode = ?',
+                whereArgs: [branchId, barcode],
+                limit: 1,
+              );
+              if (rows.isNotEmpty) matchedProd = rows.first;
+            }
+
+            // 3. Exact case-insensitive name lookup
+            if (matchedProd == null && rawItem.productName.trim().isNotEmpty) {
+              final nameTrim = rawItem.productName.trim();
+              final rows = await txn.query(
+                'products',
+                columns: [
+                  'id',
+                  'name',
+                  'cost_price',
+                  'track_batches',
+                  'stock',
+                  'type'
+                ],
+                where:
+                    'branch_id = ? AND deleted = 0 AND (LOWER(TRIM(name)) = LOWER(?) OR LOWER(TRIM(COALESCE(name_sinhala, \'\'))) = LOWER(?))',
+                whereArgs: [branchId, nameTrim, nameTrim],
+                limit: 1,
+              );
+              if (rows.isNotEmpty) matchedProd = rows.first;
+            }
+
+            final int resolvedProductId;
+            if (matchedProd == null) {
+              await ensurePlaceholderProduct();
+              resolvedProductId = 999999999;
+              unmatchedProducts++;
+            } else {
+              resolvedProductId = matchedProd['id'] as int;
+            }
+
+            final double productCost =
+                (matchedProd?['cost_price'] as num?)?.toDouble() ?? 0.0;
+            final double effectiveCost =
+                rawItem.costPrice > 0 ? rawItem.costPrice : productCost;
+
+            if (deductStock &&
+                matchedProd != null &&
+                resolvedProductId != 999999999 &&
+                ((matchedProd['type'] as String?) ?? 'product') == 'product') {
+              final bool trackBatches =
+                  (matchedProd['track_batches'] as int?) == 1;
+              final double qtyToDeduct = rawItem.quantity;
+
+              if (qtyToDeduct > 0) {
+                if (trackBatches) {
+                  final batches = await txn.query(
+                    'product_batches',
+                    where: 'product_id = ? AND deleted = 0 AND stock > 0',
+                    whereArgs: [resolvedProductId],
+                    orderBy: 'expiry_date ASC, created_at ASC',
+                  );
+                  double remaining = qtyToDeduct;
+                  for (final batch in batches) {
+                    if (remaining <= 0.0001) break;
+                    final double bStock =
+                        (batch['stock'] as num?)?.toDouble() ?? 0.0;
+                    final int bId = batch['id'] as int;
+                    final double take =
+                        remaining > bStock ? bStock : remaining;
+
+                    final int updated = await txn.rawUpdate('''
+                      UPDATE product_batches
+                      SET stock = stock - ?, updated_at = ?, synced = 0
+                      WHERE id = ? AND deleted = 0 AND stock >= ?
+                    ''', [take, nowIso, bId, take - 0.0001]);
+                    if (updated == 0) {
+                      throw Exception(
+                          'Insufficient batch stock for "${rawItem.productName}"');
+                    }
+                    await _addToSyncQueue('product_batches', bId, 'UPDATE',
+                        executor: txn);
+
+                    final bHistId =
+                        await _insertWithId(txn, 'batch_stock_history', {
+                      'branch_id': branchId,
+                      'batch_id': bId,
+                      'product_id': resolvedProductId,
+                      'quantity_change': -take,
+                      'type': 'sale',
+                      'reference_id': saleId,
+                      'created_at': nowIso,
+                    });
+                    await _addToSyncQueue(
+                        'batch_stock_history', bHistId, 'INSERT',
+                        executor: txn);
+                    remaining -= take;
+                  }
+                  if (remaining > 0.0001) {
+                    throw Exception(
+                        'Insufficient batch stock for "${rawItem.productName}"');
+                  }
+                  await txn.rawUpdate('''
+                    UPDATE products
+                    SET stock = COALESCE((
+                      SELECT SUM(stock) FROM product_batches WHERE product_id = ? AND deleted = 0
+                    ), 0.0),
+                    updated_at = ?,
+                    synced = 0
+                    WHERE id = ?
+                  ''', [resolvedProductId, nowIso, resolvedProductId]);
+                } else {
+                  final int updated = await txn.rawUpdate('''
+                    UPDATE products
+                    SET stock = stock - ?, updated_at = ?, synced = 0
+                    WHERE id = ? AND stock >= ?
+                  ''', [
+                    qtyToDeduct,
+                    nowIso,
+                    resolvedProductId,
+                    qtyToDeduct - 0.0001
+                  ]);
+                  if (updated == 0) {
+                    throw Exception(
+                        'Insufficient stock for "${rawItem.productName}". Enable historical mode to import without deducting current stock.');
+                  }
+                }
+                await _addToSyncQueue('products', resolvedProductId, 'UPDATE',
+                    executor: txn);
+
+                final histId = await _insertWithId(txn, 'stock_history', {
+                  'branch_id': branchId,
+                  'product_id': resolvedProductId,
+                  'quantity_change': -qtyToDeduct,
+                  'type': 'sale',
+                  'reference_id': saleId,
+                  'notes': 'CSV Sales Import ($effectiveBillNumber)',
+                  'created_at': nowIso,
+                });
+                await _addToSyncQueue('stock_history', histId, 'INSERT',
+                    executor: txn);
+              }
+            }
+
+            final saleItem = SaleItem(
+              saleId: saleId,
+              productId: resolvedProductId,
+              itemType: matchedProd?['type'] as String? ?? rawItem.itemType,
+              productName: rawItem.productName,
+              quantity: rawItem.quantity,
+              unitPrice: rawItem.unitPrice,
+              total: rawItem.total,
+              costPrice: effectiveCost,
+              discount: rawItem.discount,
+              soldUnit: rawItem.soldUnit,
+              soldQuantity: rawItem.soldQuantity ?? rawItem.quantity,
+              sellingMode: rawItem.sellingMode,
+              packSize: rawItem.packSize,
+              taxStatus: rawItem.taxStatus,
+              taxRate: rawItem.taxRate,
+              taxAmount: rawItem.taxAmount,
+              taxableAmount: rawItem.taxableAmount,
+            );
+            await _insertWithId(txn, 'sale_items', saleItem.toMap());
+            billItemCount++;
+          }
+
+          importedBills++;
+          importedItems += billItemCount;
+        });
+      } catch (e) {
+        failedBills++;
+        errors.add('Bill ${rawSale.billNumber}: $e');
+      }
+    }
+
+    return {
+      'importedBills': importedBills,
+      'importedItems': importedItems,
+      'skippedBills': skippedBills,
+      'unmatchedProducts': unmatchedProducts,
+      'failedBills': failedBills,
+      'errors': errors,
+    };
   }
 }

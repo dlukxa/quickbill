@@ -16,8 +16,32 @@ class ReturnService {
     final db = await _dbService.database;
     
     await db.transaction((txn) async {
-      // 1. Insert Return Record
-      final returnId = await txn.insert('sales_returns', returnData.toMap());
+      // 0. Prevent duplicate / over-return beyond original sold quantity
+      for (final item in items) {
+        final soldRows = await txn.rawQuery('''
+          SELECT COALESCE(SUM(quantity), 0.0) AS sold_qty
+          FROM sale_items
+          WHERE sale_id = ? AND product_id = ? AND (batch_id IS ? OR batch_id = ?)
+        ''', [returnData.saleId, item.productId, item.batchId, item.batchId]);
+        final soldQty = (soldRows.first['sold_qty'] as num?)?.toDouble() ?? 0.0;
+
+        final prevReturnedRows = await txn.rawQuery('''
+          SELECT COALESCE(SUM(sri.quantity), 0.0) AS returned_qty
+          FROM sales_return_items sri
+          INNER JOIN sales_returns sr ON sr.id = sri.return_id
+          WHERE sr.sale_id = ? AND sri.product_id = ? AND (sri.batch_id IS ? OR sri.batch_id = ?)
+        ''', [returnData.saleId, item.productId, item.batchId, item.batchId]);
+        final prevReturned = (prevReturnedRows.first['returned_qty'] as num?)?.toDouble() ?? 0.0;
+
+        if (prevReturned + item.quantity > soldQty + 0.0001) {
+          throw Exception('Return quantity (${item.quantity}) exceeds remaining returnable quantity (${soldQty - prevReturned}).');
+        }
+      }
+
+      // 1. Insert Return Record with globally unique ID
+      final returnMap = returnData.toMap();
+      returnMap['id'] ??= DatabaseService.generateUniqueId();
+      final returnId = await txn.insert('sales_returns', returnMap);
       
       // 2. Insert Items & Update Stock
       for (var item in items) {
@@ -55,7 +79,9 @@ class ReturnService {
             await _addToSyncQueue(txn, 'product_batches', item.batchId!, 'UPDATE');
             
             // Log Batch History
+            final batchHistoryId = DatabaseService.generateUniqueId();
             await txn.insert('batch_stock_history', {
+              'id': batchHistoryId,
               'branch_id': returnData.branchId,
               'batch_id': item.batchId,
               'product_id': item.productId,
@@ -66,7 +92,7 @@ class ReturnService {
               'notes': 'Return #${returnData.saleId}',
               'created_at': DateTime.now().toIso8601String(),
             });
-            await _addToSyncQueue(txn, 'batch_stock_history', item.batchId!, 'INSERT');
+            await _addToSyncQueue(txn, 'batch_stock_history', batchHistoryId, 'INSERT');
           }
 
           // Log General Stock History

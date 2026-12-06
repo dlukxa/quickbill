@@ -5,8 +5,10 @@ import 'package:intl/intl.dart';
 import '../../config/theme.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
+import '../../models/sales_csv_import_model.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/sale_provider.dart';
+import '../stock/csv_import_wizard_sheet.dart';
 import '../../services/database_service.dart';
 import '../../services/pdf_service.dart';
 import '../../services/printing_service.dart';
@@ -153,6 +155,39 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                         ),
                       ],
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final imported = await CsvImportWizardSheet.show(
+                          context,
+                          initialTarget: CsvImportTarget.sales,
+                        );
+                        if (imported == true && mounted) {
+                          ref.invalidate(salesProvider);
+                        }
+                      },
+                      icon: const Icon(Icons.upload_file_rounded, size: 17),
+                      label: Text(
+                        posL10n.importSalesCsv,
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryGreen,
+                        side: BorderSide(
+                          color: AppTheme.primaryGreen.withValues(alpha: 0.45),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       decoration: BoxDecoration(
@@ -569,7 +604,10 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                                             Navigator.push(
                                               context,
                                               MaterialPageRoute(
-                                                builder: (_) => ProcessReturnScreen(sale: _selectedSale!),
+                                                builder: (_) => ProcessReturnScreen(
+                                                  sale: _selectedSale!,
+                                                  popTwiceOnSuccess: false,
+                                                ),
                                               ),
                                             );
                                           },

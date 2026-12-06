@@ -10,6 +10,7 @@ class ProductBatch {
   final DateTime? expiryDate;
   final DateTime? purchaseDate;
   final double? purchasePrice;
+  final double? sellingPrice;
   final double stock;
   final double? initialStock;
   final String? notes;
@@ -30,6 +31,7 @@ class ProductBatch {
     this.expiryDate,
     this.purchaseDate,
     this.purchasePrice,
+    this.sellingPrice,
     this.stock = 0,
     this.initialStock,
     this.notes,
@@ -85,6 +87,7 @@ class ProductBatch {
       'expiry_date': expiryDate?.toIso8601String(),
       'purchase_date': purchaseDate?.toIso8601String(),
       'purchase_price': purchasePrice,
+      'selling_price': sellingPrice,
       'stock': stock,
       'initial_stock': initialStock,
       'notes': notes,
@@ -105,16 +108,19 @@ class ProductBatch {
       factoryLocation: map['factory_location'] as String?,
       supplierName: map['supplier_name'] as String?,
       productionDate: map['production_date'] != null
-          ? DateTime.parse(map['production_date'] as String)
+          ? DateTime.tryParse(map['production_date'] as String)
           : null,
       expiryDate: map['expiry_date'] != null
-          ? DateTime.parse(map['expiry_date'] as String)
+          ? DateTime.tryParse(map['expiry_date'] as String)
           : null,
       purchaseDate: map['purchase_date'] != null
-          ? DateTime.parse(map['purchase_date'] as String)
+          ? DateTime.tryParse(map['purchase_date'] as String)
           : null,
       purchasePrice: map['purchase_price'] != null
           ? (map['purchase_price'] as num?)?.toDouble()
+          : null,
+      sellingPrice: map['selling_price'] != null
+          ? (map['selling_price'] as num?)?.toDouble()
           : null,
       stock: (map['stock'] as num?)?.toDouble() ?? 0.0,
       initialStock: (map['initial_stock'] as num?)?.toDouble(),
@@ -136,6 +142,7 @@ class ProductBatch {
     DateTime? productionDate,
     DateTime? purchaseDate,
     double? purchasePrice,
+    double? sellingPrice,
     double? stock,
     double? initialStock,
     String? notes,
@@ -156,6 +163,7 @@ class ProductBatch {
       productionDate: productionDate ?? this.productionDate,
       purchaseDate: purchaseDate ?? this.purchaseDate,
       purchasePrice: purchasePrice ?? this.purchasePrice,
+      sellingPrice: sellingPrice ?? this.sellingPrice,
       stock: stock ?? this.stock,
       initialStock: initialStock ?? this.initialStock,
       notes: notes ?? this.notes,

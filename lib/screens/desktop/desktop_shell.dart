@@ -17,6 +17,7 @@ import '../../services/windows_update_service.dart';
 import '../../widgets/update_dialog.dart';
 import '../../utils/pos_l10n.dart';
 import 'desktop_customers_view.dart';
+import 'desktop_batch_management_view.dart';
 import 'desktop_dashboard_view.dart';
 import 'desktop_expenses_view.dart';
 import 'desktop_inventory_view.dart';
@@ -24,6 +25,7 @@ import 'desktop_pos_screen.dart';
 import 'desktop_sales_view.dart';
 import 'desktop_settings_view.dart';
 import 'desktop_suppliers_view.dart';
+import 'desktop_timeline_view.dart';
 import '../../widgets/store_logo_widget.dart';
 
 import '../../providers/desktop_nav_provider.dart';
@@ -179,6 +181,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     } else if (key == LogicalKeyboardKey.f10) {
       _navigateTo(7); // Settings
       return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.f12) {
+      _navigateTo(9); // Timeline
+      return KeyEventResult.handled;
     }
 
     return KeyEventResult.ignored;
@@ -216,8 +221,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final selectedIndex = ref.watch(desktopNavIndexProvider);
 
     final effectiveWidth = isCollapsed ? _kCollapsedWidth : sidebarWidth;
-    final sidebarBg = isDark ? const Color(0xFF0F172A) : const Color(0xFF1E293B);
-    final sidebarBorder = isDark ? const Color(0xFF1E293B) : const Color(0xFF334155);
+    final sidebarBg = isDark ? const Color(0xFF161B26) : const Color(0xFFF8FAFC);
+    final sidebarBorder = isDark ? const Color(0xFF242B3D) : const Color(0xFFE2E8F0);
 
     return Focus(
       focusNode: _keyboardFocusNode,
@@ -264,6 +269,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             _buildNavItem(4, posL10n.customersNav, Icons.people_alt_rounded, 'F5', showCollapsed, selectedIndex),
                             _buildNavItem(5, posL10n.suppliersGrnNav, Icons.local_shipping_rounded, 'F6', showCollapsed, selectedIndex),
                             _buildNavItem(6, posL10n.expensesNav, Icons.payments_rounded, 'F7', showCollapsed, selectedIndex),
+                            _buildNavItem(8, 'Batches', Icons.layers_rounded, 'F8', showCollapsed, selectedIndex),
+                            _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
                             const SizedBox(height: 8),
                             const Divider(height: 1, color: Color(0xFF334155)),
                             const SizedBox(height: 8),
@@ -344,6 +351,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   const DesktopSuppliersView(),
                   const DesktopExpensesView(),
                   const DesktopSettingsView(),
+                  const DesktopBatchManagementView(),
+                  const DesktopTimelineView(),
                 ],
               ),
             ),
@@ -417,7 +426,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white
+                        : const Color(0xFF0F172A),
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -539,7 +550,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     label,
                     style: GoogleFonts.plusJakartaSans(
                       fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                      color: isSelected ? Colors.white : const Color(0xFFCBD5E1),
+                      color: isSelected
+                          ? Colors.white
+                          : (Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFFCBD5E1)
+                              : const Color(0xFF334155)),
                       fontSize: 13,
                     ),
                     maxLines: 1,
@@ -549,7 +564,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: isSelected ? Colors.white.withValues(alpha: 0.25) : const Color(0xFF0F172A),
+                    color: isSelected
+                        ? Colors.white.withValues(alpha: 0.25)
+                        : (Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFFE2E8F0)),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -557,7 +576,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
-                      color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                      color: isSelected
+                          ? Colors.white
+                          : (Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF475569)),
                     ),
                   ),
                 ),
@@ -670,7 +693,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF1E293B)
+                    : const Color(0xFFE2E8F0),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Row(
@@ -691,7 +716,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                         Text(
                           currentEmp.name,
                           style: GoogleFonts.plusJakartaSans(
-                            color: Colors.white,
+                            color: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white
+                        : const Color(0xFF0F172A),
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),

@@ -4,14 +4,19 @@ import '../models/product.dart';
 import '../models/product_batch.dart';
 import '../providers/cart_provider.dart';
 import '../providers/product_provider.dart';
+import '../services/batch_allocation_service.dart';
 import '../services/database_service.dart';
+import '../services/gs1_barcode_parser.dart';
+import '../services/unit_conversion_service.dart';
 import '../utils/formatters.dart';
 
 /// Result outcome of a barcode scan operation
 class BarcodeScanResult {
   final bool isSuccess;
+  final bool requiresBatchSelection;
   final Product? product;
   final ProductBatch? batch;
+  final List<ProductBatch>? availableBatches;
   final String barcode;
   final String message;
   final double quantityAdded;
@@ -20,8 +25,10 @@ class BarcodeScanResult {
 
   const BarcodeScanResult({
     required this.isSuccess,
+    this.requiresBatchSelection = false,
     this.product,
     this.batch,
+    this.availableBatches,
     required this.barcode,
     required this.message,
     this.quantityAdded = 0.0,
@@ -49,11 +56,38 @@ class BarcodeScanResult {
     );
   }
 
+  factory BarcodeScanResult.batchSelectionRequired({
+    required Product product,
+    required List<ProductBatch> batches,
+    required String barcode,
+  }) {
+    return BarcodeScanResult(
+      isSuccess: false,
+      requiresBatchSelection: true,
+      product: product,
+      availableBatches: batches,
+      barcode: barcode,
+      message: 'Select batch for ${product.sinhalaOrName}',
+    );
+  }
+
   factory BarcodeScanResult.notFound(String barcode) {
     return BarcodeScanResult(
       isSuccess: false,
       barcode: barcode,
       message: 'Product not found: $barcode',
+    );
+  }
+
+  factory BarcodeScanResult.outOfStock({
+    required Product product,
+    required String barcode,
+  }) {
+    return BarcodeScanResult(
+      isSuccess: false,
+      product: product,
+      barcode: barcode,
+      message: '⚠️ Out of stock: ${product.sinhalaOrName}',
     );
   }
 
@@ -78,8 +112,6 @@ class PosBarcodeService {
   PosBarcodeService._();
   static final PosBarcodeService instance = PosBarcodeService._();
 
-  /// Looks up a product by exact barcode, and if found, automatically adds 1 unit to cart
-  /// (or increments the existing cart item quantity if already in the cart).
   Future<BarcodeScanResult> processBarcodeScan({
     required String barcode,
     required WidgetRef ref,
@@ -91,19 +123,21 @@ class PosBarcodeService {
       return BarcodeScanResult.notFound(clean);
     }
 
+    // 0. Check for GS1-128 / GS1 DataMatrix
+    final gs1 = Gs1BarcodeParser.parse(clean);
+    final lookupBarcode = gs1?.gtin ?? clean;
+
     Product? foundProduct;
     ProductBatch? foundBatch;
 
-    // 1. Try SQLite database findByBarcode (covers barcode_lookup, base_barcode, and batch barcodes)
+    // 1. Try SQLite database findByBarcode
     try {
-      final lookup = await DatabaseService.instance.findByBarcode(clean);
+      final lookup = await DatabaseService.instance.findByBarcode(lookupBarcode);
       if (lookup != null && lookup['product'] != null) {
         foundProduct = lookup['product'] as Product;
         foundBatch = lookup['batch'] as ProductBatch?;
       }
-    } catch (_) {
-      // Database service might not be initialized in mock or unit test environments
-    }
+    } catch (_) {}
 
     // 2. Fallback to in-memory productsProvider
     if (foundProduct == null) {
@@ -114,25 +148,13 @@ class PosBarcodeService {
         } catch (_) {}
       }
       for (final p in products) {
-        if (p.baseBarcode?.trim() == clean || p.barcode?.trim() == clean) {
+        if (p.baseBarcode?.trim() == lookupBarcode || p.barcode?.trim() == lookupBarcode) {
           foundProduct = p;
           break;
         }
-        if (p.batches != null) {
-          for (final b in p.batches!) {
-            if (b.barcode.trim() == clean) {
-              foundProduct = p;
-              foundBatch = b;
-              break;
-            }
-          }
-          if (foundProduct != null) break;
-        }
       }
-
-      // Search by ID if clean barcode is purely numeric
       if (foundProduct == null) {
-        final id = int.tryParse(clean);
+        final id = int.tryParse(lookupBarcode);
         if (id != null) {
           for (final p in products) {
             if (p.id == id) {
@@ -146,42 +168,132 @@ class PosBarcodeService {
 
     // 3. Product Not Found
     if (foundProduct == null) {
-      if (playSound) {
-        try {
-          SystemSound.play(SystemSoundType.alert);
-          HapticFeedback.heavyImpact();
-        } catch (_) {}
-      }
+      _playAlert(playSound);
       return BarcodeScanResult.notFound(clean);
     }
 
-    // 4. Product Found: Determine selling mode, unit, custom price
     final p = foundProduct;
-    final sellingMode = (p.allowPack && !p.allowLoose) || (p.allowPack && p.packPrice != null && p.packPrice! > 0)
+
+    // 4. GS1-encoded batch lookup: must match exact batch, never silently substitute
+    if (gs1 != null && gs1.batchNumber != null && p.id != null) {
+      final allBatches = await DatabaseService.instance.getProductBatches(p.id!);
+      final matched = allBatches.where((b) => b.batchNumber == gs1.batchNumber).toList();
+      if (matched.isEmpty) {
+        _playAlert(playSound);
+        return BarcodeScanResult(
+          isSuccess: false,
+          product: p,
+          barcode: clean,
+          message: '⚠️ Batch ${gs1.batchNumber} not found for ${p.sinhalaOrName}',
+        );
+      }
+      final b = matched.first;
+      if (BatchAllocationService.isBatchExpired(b)) {
+        _playAlert(playSound);
+        return BarcodeScanResult.expired(product: p, batch: b, barcode: clean);
+      }
+      if (b.stock <= 0) {
+        _playAlert(playSound);
+        return BarcodeScanResult.outOfStock(product: p, barcode: clean);
+      }
+      return _addBatchToCart(p, b, quantity, clean, ref, playSound);
+    }
+
+    // 5. Batch-tracked product: fetch all eligible batches
+    if (p.trackBatches && p.id != null) {
+      final allBatches = await DatabaseService.instance.getProductBatches(p.id!);
+      final eligible = BatchAllocationService.getEligibleBatches(allBatches);
+
+      if (eligible.isEmpty) {
+        _playAlert(playSound);
+        final hasExpired = allBatches.any((b) => !b.deleted && b.stock > 0 && BatchAllocationService.isBatchExpired(b));
+        return hasExpired
+            ? BarcodeScanResult.expired(product: p, barcode: clean)
+            : BarcodeScanResult.outOfStock(product: p, barcode: clean);
+      }
+
+      if (eligible.length == 1) {
+        return _addBatchToCart(p, eligible.first, quantity, clean, ref, playSound);
+      }
+
+      // Multiple eligible batches: if selling prices differ, require explicit selection
+      if (BatchAllocationService.hasDistinctSellingPrices(p, eligible)) {
+        return BarcodeScanResult.batchSelectionRequired(
+          product: p,
+          batches: eligible,
+          barcode: clean,
+        );
+      }
+
+      // Same selling price across batches: auto-allocate via FEFO
+      final isPackOnly =
+          p.allowPack && !p.allowLoose && p.packPrice != null && p.packPrice! > 0;
+      final packBaseSize = isPackOnly
+          ? UnitConversionService.convertToBaseQuantity(
+              p.packSize ?? 1.0,
+              p.packSizeUnit,
+              p.baseUnit,
+            )
+          : 1.0;
+      final allocation = BatchAllocationService.allocate(
+        product: p,
+        batches: eligible,
+        requestedBaseQuantity: isPackOnly ? (quantity * packBaseSize) : quantity,
+      );
+      if (!allocation.isSufficient) {
+        _playAlert(playSound);
+        return BarcodeScanResult.outOfStock(product: p, barcode: clean);
+      }
+
+      if (isPackOnly) {
+        final effectivePackUnit =
+            p.packUnit.isNotEmpty ? p.packUnit : 'pack';
+        ref.read(cartProvider.notifier).addProduct(
+          p,
+          quantity: quantity,
+          unit: effectivePackUnit,
+          sellingMode: 'pack',
+          packSize: p.packSize,
+          packSizeUnit: p.packSizeUnit,
+          customPrice: p.packPrice,
+          batch: allocation.allocations.length == 1
+              ? allocation.allocations.first.batch
+              : null,
+        );
+      } else {
+        for (final line in allocation.allocations) {
+          ref.read(cartProvider.notifier).addProduct(
+            p,
+            quantity: line.quantity,
+            customPrice: line.unitPrice,
+            batch: line.batch,
+          );
+        }
+      }
+      _playSuccess(playSound);
+      final firstLine = allocation.allocations.first;
+      return BarcodeScanResult.success(
+        product: p,
+        batch: firstLine.batch,
+        barcode: clean,
+        quantityAdded: quantity,
+        totalQuantityInCart: quantity,
+        priceDisplay: Formatters.currency(isPackOnly ? p.packPrice! : firstLine.unitPrice),
+      );
+    }
+
+    // 6. Legacy non-batch product
+    if (p.expiryDate != null && DateTime.now().isAfter(p.expiryDate!)) {
+      _playAlert(playSound);
+      return BarcodeScanResult.expired(product: p, batch: foundBatch, barcode: clean);
+    }
+
+    final sellingMode = (p.allowPack && !p.allowLoose)
         ? 'pack'
         : (p.isVariableQuantity ? 'weight' : 'piece');
     final effectiveUnit = sellingMode == 'pack' ? (p.packUnit.isNotEmpty ? p.packUnit : 'pack') : p.baseUnit;
     final customPrice = sellingMode == 'pack' ? p.packPrice : null;
 
-    // Check for expired batch or product
-    final isBatchExpired = foundBatch != null && foundBatch.isExpired;
-    DateTime? exp = foundBatch?.expiryDate ?? p.expiryDate;
-    final isProductExpired = exp != null && DateTime.now().isAfter(exp);
-    if (isBatchExpired || isProductExpired) {
-      if (playSound) {
-        try {
-          SystemSound.play(SystemSoundType.alert);
-          HapticFeedback.heavyImpact();
-        } catch (_) {}
-      }
-      return BarcodeScanResult.expired(
-        product: p,
-        batch: foundBatch,
-        barcode: clean,
-      );
-    }
-
-    // 5. Add to cart (automatically increments quantity if already present)
     ref.read(cartProvider.notifier).addProduct(
       p,
       quantity: quantity,
@@ -193,30 +305,73 @@ class PosBarcodeService {
       batch: foundBatch,
     );
 
-    // 6. Calculate new total quantity in cart
     final cart = ref.read(cartProvider);
     final cartItem = cart.firstWhere(
       (item) => item.product?.id == p.id && (foundBatch == null || item.batchId == foundBatch.id),
       orElse: () => cart.last,
     );
-    final totalQty = cartItem.quantity;
-    final priceDisplay = Formatters.currency(customPrice ?? p.price);
-
-    // 7. Positive feedback
-    if (playSound) {
-      try {
-        SystemSound.play(SystemSoundType.click);
-        HapticFeedback.mediumImpact();
-      } catch (_) {}
-    }
+    _playSuccess(playSound);
 
     return BarcodeScanResult.success(
       product: p,
       batch: foundBatch,
       barcode: clean,
       quantityAdded: quantity,
-      totalQuantityInCart: totalQty,
-      priceDisplay: priceDisplay,
+      totalQuantityInCart: cartItem.quantity,
+      priceDisplay: Formatters.currency(customPrice ?? p.price),
     );
+  }
+
+  BarcodeScanResult _addBatchToCart(
+    Product p,
+    ProductBatch b,
+    double quantity,
+    String clean,
+    WidgetRef ref,
+    bool playSound,
+  ) {
+    final isPackOnly =
+        p.allowPack && !p.allowLoose && p.packPrice != null && p.packPrice! > 0;
+    final unitPrice = isPackOnly ? p.packPrice! : (b.sellingPrice ?? p.price);
+    ref.read(cartProvider.notifier).addProduct(
+      p,
+      quantity: quantity,
+      unit: isPackOnly ? (p.packUnit.isNotEmpty ? p.packUnit : 'pack') : null,
+      sellingMode: isPackOnly ? 'pack' : null,
+      packSize: isPackOnly ? p.packSize : null,
+      packSizeUnit: isPackOnly ? p.packSizeUnit : null,
+      customPrice: unitPrice,
+      batch: b,
+    );
+    final cart = ref.read(cartProvider);
+    final cartItem = cart.firstWhere(
+      (item) => item.product?.id == p.id && item.batchId == b.id,
+      orElse: () => cart.last,
+    );
+    _playSuccess(playSound);
+    return BarcodeScanResult.success(
+      product: p,
+      batch: b,
+      barcode: clean,
+      quantityAdded: quantity,
+      totalQuantityInCart: cartItem.quantity,
+      priceDisplay: Formatters.currency(unitPrice),
+    );
+  }
+
+  void _playAlert(bool playSound) {
+    if (!playSound) return;
+    try {
+      SystemSound.play(SystemSoundType.alert);
+      HapticFeedback.heavyImpact();
+    } catch (_) {}
+  }
+
+  void _playSuccess(bool playSound) {
+    if (!playSound) return;
+    try {
+      SystemSound.play(SystemSoundType.click);
+      HapticFeedback.mediumImpact();
+    } catch (_) {}
   }
 }

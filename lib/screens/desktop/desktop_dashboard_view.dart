@@ -8,28 +8,49 @@ import '../../providers/report_provider.dart';
 import '../../providers/sale_provider.dart';
 import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
+import '../../widgets/sales_chart.dart';
 import '../reports/analytics_dashboard_screen.dart';
 import '../reports/profit_loss_screen.dart';
 import '../reports/peak_hours_screen.dart';
 import '../reports/reports_screen.dart';
 import '../reports/employee_reports_screen.dart';
 import '../reports/vat_report_screen.dart';
+import '../reports/inventory_report_screen.dart';
+import '../reports/category_dashboard_screen.dart';
 import '../../providers/expiry_provider.dart';
 import '../inventory/expiry_management_screen.dart';
 
-class DesktopDashboardView extends ConsumerWidget {
+class DesktopDashboardView extends ConsumerStatefulWidget {
   final Function(int viewIndex)? onNavigateTo;
 
   const DesktopDashboardView({super.key, this.onNavigateTo});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DesktopDashboardView> createState() =>
+      _DesktopDashboardViewState();
+}
+
+class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
+  bool _showSevenDayChart = false;
+
+  void _refreshAll() {
+    ref.invalidate(todayStatsProvider);
+    ref.invalidate(topProductsProvider);
+    ref.invalidate(profitLossProvider);
+    ref.invalidate(todaySalesProvider);
+    ref.invalidate(stockExpiryItemsProvider);
+    ref.invalidate(shopDashboardPulseProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final posL10n = PosL10n.of(settings.languageCode);
     final isDark = settings.isDarkMode;
     final todayStatsAsync = ref.watch(todayStatsProvider);
     final topProductsAsync = ref.watch(topProductsProvider);
     final todaySalesAsync = ref.watch(todaySalesProvider);
+    final pulseAsync = ref.watch(shopDashboardPulseProvider);
     final expirySummary = ref.watch(expirySummaryProvider);
 
     final bg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
@@ -38,17 +59,16 @@ class DesktopDashboardView extends ConsumerWidget {
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final textSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
 
+    final pulse = pulseAsync.valueOrNull ?? const <String, dynamic>{};
+    final lowStockCount = (pulse['low_stock_count'] as num?)?.toInt() ?? 0;
+    final outOfStockCount = (pulse['out_of_stock_count'] as num?)?.toInt() ?? 0;
+
     return Scaffold(
       backgroundColor: bg,
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(todayStatsProvider);
-          ref.invalidate(topProductsProvider);
-          ref.invalidate(profitLossProvider);
-          ref.invalidate(todaySalesProvider);
-          ref.invalidate(stockExpiryItemsProvider);
-        },
+        onRefresh: () async => _refreshAll(),
         child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -82,6 +102,12 @@ class DesktopDashboardView extends ConsumerWidget {
                   const SizedBox(width: 16),
                   Row(
                     children: [
+                      IconButton(
+                        tooltip: 'Refresh',
+                        onPressed: _refreshAll,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                      const SizedBox(width: 4),
                       OutlinedButton.icon(
                         icon: const Icon(Icons.bar_chart_rounded, size: 16),
                         label: Text(posL10n.allReports),
@@ -104,7 +130,7 @@ class DesktopDashboardView extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        onPressed: () => onNavigateTo?.call(0),
+                        onPressed: () => widget.onNavigateTo?.call(0),
                       ),
                     ],
                   ),
@@ -112,13 +138,38 @@ class DesktopDashboardView extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
 
-              // ── 1. KPI Top Cards ──
+              // ── 1. Shopkeeper KPI Row ──
               todayStatsAsync.when(
                 data: (stats) {
-                  final totalRevenue = (stats['totalSales'] as num?)?.toDouble() ?? (stats['total_sales'] as num?)?.toDouble() ?? 0.0;
-                  final totalInvoices = (stats['totalOrders'] as num?)?.toInt() ?? (stats['bill_count'] as num?)?.toInt() ?? 0;
-                  final totalProfit = (stats['totalProfit'] as num?)?.toDouble() ?? (stats['total_profit'] as num?)?.toDouble() ?? 0.0;
-                  final avgOrder = (stats['averageTicket'] as num?)?.toDouble() ?? (totalInvoices > 0 ? totalRevenue / totalInvoices : 0.0);
+                  final totalRevenue =
+                      (stats['totalSales'] as num?)?.toDouble() ??
+                          (stats['total_sales'] as num?)?.toDouble() ??
+                          0.0;
+                  final totalInvoices =
+                      (stats['totalOrders'] as num?)?.toInt() ??
+                          (stats['bill_count'] as num?)?.toInt() ??
+                          0;
+                  final totalProfit =
+                      (stats['totalProfit'] as num?)?.toDouble() ??
+                          (stats['total_profit'] as num?)?.toDouble() ??
+                          0.0;
+                  final avgOrder =
+                      (stats['averageTicket'] as num?)?.toDouble() ??
+                          (totalInvoices > 0 ? totalRevenue / totalInvoices : 0.0);
+                  final grossMarginPct =
+                      totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0.0;
+
+                  final drawerCash =
+                      (pulse['estimated_drawer_cash'] as num?)?.toDouble() ??
+                          totalRevenue;
+                  final todayExp =
+                      (pulse['today_expenses'] as num?)?.toDouble() ?? 0.0;
+                  final custDue =
+                      (pulse['customer_credit_due'] as num?)?.toDouble() ?? 0.0;
+                  final custCnt =
+                      (pulse['customer_credit_count'] as num?)?.toInt() ?? 0;
+                  final supDue =
+                      (pulse['supplier_pending_due'] as num?)?.toDouble() ?? 0.0;
 
                   return Row(
                     children: [
@@ -126,6 +177,8 @@ class DesktopDashboardView extends ConsumerWidget {
                         child: _buildKpiCard(
                           title: posL10n.todaysRevenue,
                           value: Formatters.currency(totalRevenue),
+                          subtitle:
+                              '${posL10n.billsInvoices}: $totalInvoices • Avg ${Formatters.currency(avgOrder)}',
                           icon: Icons.payments_rounded,
                           color: AppTheme.primaryGreen,
                           cardBg: cardBg,
@@ -134,39 +187,48 @@ class DesktopDashboardView extends ConsumerWidget {
                           textSecondary: textSecondary,
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: _buildKpiCard(
                           title: posL10n.grossProfit,
                           value: Formatters.currency(totalProfit),
-                          icon: Icons.trending_up_rounded,
-                          color: AppTheme.primaryBlue,
+                          subtitle:
+                              '${grossMarginPct.toStringAsFixed(1)}% • ${posL10n.todayExpensesShort}: ${Formatters.currency(todayExp)}',
+                          icon: totalProfit < 0
+                              ? Icons.trending_down_rounded
+                              : Icons.trending_up_rounded,
+                          color: totalProfit < 0
+                              ? AppTheme.errorRed
+                              : AppTheme.primaryBlue,
+                          valueColor:
+                              totalProfit < 0 ? AppTheme.errorRed : null,
                           cardBg: cardBg,
                           border: border,
                           textPrimary: textPrimary,
                           textSecondary: textSecondary,
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: _buildKpiCard(
-                          title: posL10n.billsInvoices,
-                          value: totalInvoices.toString(),
-                          icon: Icons.receipt_rounded,
-                          color: Colors.amber.shade700,
+                          title: posL10n.estDrawerCashLabel,
+                          value: Formatters.currency(drawerCash),
+                          subtitle: posL10n.drawerCashSub,
+                          icon: Icons.point_of_sale_rounded,
+                          color: Colors.teal,
                           cardBg: cardBg,
                           border: border,
                           textPrimary: textPrimary,
                           textSecondary: textSecondary,
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       Expanded(
-                        child: _buildKpiCard(
-                          title: posL10n.averageTicket,
-                          value: Formatters.currency(avgOrder),
-                          icon: Icons.shopping_basket_rounded,
-                          color: AppTheme.primaryPurple,
+                        child: _buildCreditPayablesCard(
+                          posL10n: posL10n,
+                          custDue: custDue,
+                          custCnt: custCnt,
+                          supDue: supDue,
                           cardBg: cardBg,
                           border: border,
                           textPrimary: textPrimary,
@@ -176,22 +238,43 @@ class DesktopDashboardView extends ConsumerWidget {
                     ],
                   );
                 },
-                loading: () => const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+                loading: () => const Center(
+                    child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator())),
                 error: (e, _) => Center(child: Text('Error loading stats: $e')),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
-              // ── Expiry Alert Banner (if expired or expiring items exist) ──
-              if (expirySummary.totalExpiredProducts > 0 || expirySummary.expiringSoonProducts > 0) ...[
-                _buildExpiryAlertBanner(context, expirySummary, cardBg, border, textPrimary, textSecondary),
-                const SizedBox(height: 20),
+              // ── Actionable Stock & Expiry Alert Banners ──
+              if (lowStockCount > 0 || outOfStockCount > 0) ...[
+                _buildStockAlertBanner(
+                  posL10n: posL10n,
+                  lowCount: lowStockCount,
+                  outCount: outOfStockCount,
+                  textSecondary: textSecondary,
+                ),
+                const SizedBox(height: 12),
               ],
+              if (expirySummary.totalExpiredProducts > 0 ||
+                  expirySummary.expiringSoonProducts > 0) ...[
+                _buildExpiryAlertBanner(
+                  context,
+                  expirySummary,
+                  cardBg,
+                  border,
+                  textPrimary,
+                  textSecondary,
+                ),
+                const SizedBox(height: 16),
+              ] else
+                const SizedBox(height: 4),
 
-              // ── 2. Middle Row: Sales Activity & Payment Distribution ──
+              // ── 2. Middle Row: Sales Velocity / 7-Day Chart + Payment & Cash Mix ──
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Left: Hourly Sales Volume / Activity
+                  // Left: Hourly Today OR Last 7 Days Bar Chart
                   Expanded(
                     flex: 6,
                     child: Container(
@@ -209,9 +292,11 @@ class DesktopDashboardView extends ConsumerWidget {
                             children: [
                               Expanded(
                                 child: Text(
-                                  posL10n.hourlySalesVelocity,
+                                  _showSevenDayChart
+                                      ? posL10n.dailySalesChartTitle
+                                      : posL10n.hourlySalesVelocity,
                                   style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 16,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.bold,
                                     color: textPrimary,
                                   ),
@@ -219,110 +304,203 @@ class DesktopDashboardView extends ConsumerWidget {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              TextButton.icon(
-                                icon: const Icon(Icons.analytics_rounded, size: 14),
-                                label: const Text('Profitability Analytics'),
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(builder: (_) => const AnalyticsDashboardScreen()),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.05)
+                                      : const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildChartTab(
+                                      label: posL10n.todayHourlyTab,
+                                      selected: !_showSevenDayChart,
+                                      onTap: () => setState(
+                                          () => _showSevenDayChart = false),
+                                      textPrimary: textPrimary,
+                                      textSecondary: textSecondary,
+                                    ),
+                                    _buildChartTab(
+                                      label: posL10n.last7DaysTab,
+                                      selected: _showSevenDayChart,
+                                      onTap: () => setState(
+                                          () => _showSevenDayChart = true),
+                                      textPrimary: textPrimary,
+                                      textSecondary: textSecondary,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 16),
-                          todaySalesAsync.when(
-                            data: (sales) {
-                              if (sales.isEmpty) {
-                                return SizedBox(
-                                  height: 200,
-                                  child: Center(
-                                    child: Text('No sales recorded yet today.', style: TextStyle(color: textSecondary)),
-                                  ),
+                          if (_showSevenDayChart)
+                            pulseAsync.when(
+                              data: (p) {
+                                final rows = (p['last_7_days'] as List?)
+                                        ?.cast<Map<String, dynamic>>() ??
+                                    const [];
+                                return SalesChart(
+                                  data: rows,
+                                  height: 220,
+                                  emptyText: posL10n.noSalesTodayText,
                                 );
-                              }
-
-                              // Group sales by 2-hour slots: <10, 10-12, 12-14, 14-16, 16-18, 18-20, 20+
-                              final slots = List.generate(7, (_) => 0.0);
-                              for (final s in sales) {
-                                final hour = s.createdAt.hour;
-                                if (hour < 10) slots[0] += s.total;
-                                else if (hour < 12) slots[1] += s.total;
-                                else if (hour < 14) slots[2] += s.total;
-                                else if (hour < 16) slots[3] += s.total;
-                                else if (hour < 18) slots[4] += s.total;
-                                else if (hour < 20) slots[5] += s.total;
-                                else slots[6] += s.total;
-                              }
-
-                              final maxVal = slots.fold(100.0, (m, v) => v > m ? v : m);
-
-                              return SizedBox(
-                                height: 220,
-                                child: BarChart(
-                                  BarChartData(
-                                    alignment: BarChartAlignment.spaceAround,
-                                    maxY: maxVal * 1.15,
-                                    barTouchData: BarTouchData(
-                                      touchTooltipData: BarTouchTooltipData(
-                                        getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                                          return BarTooltipItem(
-                                            Formatters.currency(rod.toY),
-                                            const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                                          );
-                                        },
-                                      ),
+                              },
+                              loading: () => const SizedBox(
+                                  height: 220,
+                                  child: Center(
+                                      child: CircularProgressIndicator())),
+                              error: (_, __) => const SizedBox(
+                                  height: 220,
+                                  child: Center(
+                                      child: Text('Chart unavailable'))),
+                            )
+                          else
+                            todaySalesAsync.when(
+                              data: (sales) {
+                                if (sales.isEmpty) {
+                                  return SizedBox(
+                                    height: 220,
+                                    child: Center(
+                                      child: Text(posL10n.noSalesTodayText,
+                                          style: TextStyle(color: textSecondary)),
                                     ),
-                                    titlesData: FlTitlesData(
-                                      show: true,
-                                      bottomTitles: AxisTitles(
-                                        sideTitles: SideTitles(
-                                          showTitles: true,
-                                          getTitlesWidget: (val, meta) {
-                                            const labels = ['<10am', '10am', '12pm', '2pm', '4pm', '6pm', '8pm+'];
-                                            final idx = val.toInt();
-                                            if (idx >= 0 && idx < labels.length) {
-                                              return Padding(
-                                                padding: const EdgeInsets.only(top: 6),
-                                                child: Text(labels[idx], style: TextStyle(fontSize: 11, color: textSecondary)),
-                                              );
-                                            }
-                                            return const SizedBox.shrink();
+                                  );
+                                }
+
+                                final slots = List.generate(7, (_) => 0.0);
+                                for (final s in sales) {
+                                  final hour = s.createdAt.hour;
+                                  if (hour < 10) {
+                                    slots[0] += s.total;
+                                  } else if (hour < 12) {
+                                    slots[1] += s.total;
+                                  } else if (hour < 14) {
+                                    slots[2] += s.total;
+                                  } else if (hour < 16) {
+                                    slots[3] += s.total;
+                                  } else if (hour < 18) {
+                                    slots[4] += s.total;
+                                  } else if (hour < 20) {
+                                    slots[5] += s.total;
+                                  } else {
+                                    slots[6] += s.total;
+                                  }
+                                }
+
+                                final maxVal =
+                                    slots.fold(100.0, (m, v) => v > m ? v : m);
+
+                                return SizedBox(
+                                  height: 220,
+                                  child: BarChart(
+                                    BarChartData(
+                                      alignment: BarChartAlignment.spaceAround,
+                                      maxY: maxVal * 1.15,
+                                      barTouchData: BarTouchData(
+                                        touchTooltipData: BarTouchTooltipData(
+                                          getTooltipItem: (group, groupIndex,
+                                              rod, rodIndex) {
+                                            return BarTooltipItem(
+                                              Formatters.currency(rod.toY),
+                                              const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.bold),
+                                            );
                                           },
                                         ),
                                       ),
-                                      leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                    ),
-                                    gridData: const FlGridData(show: false),
-                                    borderData: FlBorderData(show: false),
-                                    barGroups: List.generate(slots.length, (i) {
-                                      return BarChartGroupData(
-                                        x: i,
-                                        barRods: [
-                                          BarChartRodData(
-                                            toY: slots[i],
-                                            color: AppTheme.primaryGreen,
-                                            width: 28,
-                                            borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                                      titlesData: FlTitlesData(
+                                        show: true,
+                                        bottomTitles: AxisTitles(
+                                          sideTitles: SideTitles(
+                                            showTitles: true,
+                                            getTitlesWidget: (val, meta) {
+                                              const labels = [
+                                                '<10am',
+                                                '10am',
+                                                '12pm',
+                                                '2pm',
+                                                '4pm',
+                                                '6pm',
+                                                '8pm+'
+                                              ];
+                                              final idx = val.toInt();
+                                              if (idx >= 0 &&
+                                                  idx < labels.length) {
+                                                return Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          top: 6),
+                                                  child: Text(labels[idx],
+                                                      style: TextStyle(
+                                                          fontSize: 11,
+                                                          color:
+                                                              textSecondary)),
+                                                );
+                                              }
+                                              return const SizedBox.shrink();
+                                            },
                                           ),
-                                        ],
-                                      );
-                                    }),
+                                        ),
+                                        leftTitles: const AxisTitles(
+                                            sideTitles:
+                                                SideTitles(showTitles: false)),
+                                        topTitles: const AxisTitles(
+                                            sideTitles:
+                                                SideTitles(showTitles: false)),
+                                        rightTitles: const AxisTitles(
+                                            sideTitles:
+                                                SideTitles(showTitles: false)),
+                                      ),
+                                      gridData: FlGridData(
+                                        show: true,
+                                        drawVerticalLine: false,
+                                        getDrawingHorizontalLine: (_) => FlLine(
+                                          color: Colors.grey
+                                              .withValues(alpha: 0.14),
+                                          strokeWidth: 1,
+                                        ),
+                                      ),
+                                      borderData: FlBorderData(show: false),
+                                      barGroups:
+                                          List.generate(slots.length, (i) {
+                                        return BarChartGroupData(
+                                          x: i,
+                                          barRods: [
+                                            BarChartRodData(
+                                              toY: slots[i],
+                                              color: AppTheme.primaryGreen,
+                                              width: 28,
+                                              borderRadius:
+                                                  const BorderRadius.vertical(
+                                                      top: Radius.circular(6)),
+                                            ),
+                                          ],
+                                        );
+                                      }),
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
-                            loading: () => const SizedBox(height: 200, child: Center(child: CircularProgressIndicator())),
-                            error: (_, __) => const SizedBox(height: 200, child: Center(child: Text('Chart unavailable'))),
-                          ),
+                                );
+                              },
+                              loading: () => const SizedBox(
+                                  height: 220,
+                                  child: Center(
+                                      child: CircularProgressIndicator())),
+                              error: (_, __) => const SizedBox(
+                                  height: 220,
+                                  child: Center(
+                                      child: Text('Chart unavailable'))),
+                            ),
                         ],
                       ),
                     ),
                   ),
                   const SizedBox(width: 20),
 
-                  // Right: Payment Methods Breakdown & Quick Launchers
+                  // Right: Payment Breakdown, Collections/Expenses & Quick Analysis
                   Expanded(
                     flex: 4,
                     child: Container(
@@ -368,47 +546,167 @@ class DesktopDashboardView extends ConsumerWidget {
                                 }
                               }
 
-                              final grandTotal = cashTotal + cardTotal + creditTotal + otherTotal;
+                              final grandTotal = cashTotal +
+                                  cardTotal +
+                                  creditTotal +
+                                  otherTotal;
+                              final collectedToday =
+                                  (pulse['today_credit_collected'] as num?)
+                                          ?.toDouble() ??
+                                      0.0;
+                              final expensesToday =
+                                  (pulse['today_expenses'] as num?)
+                                          ?.toDouble() ??
+                                      0.0;
 
                               return Column(
                                 children: [
-                                  _buildPaymentRow(posL10n.cash, cashTotal, grandTotal, AppTheme.primaryGreen, textPrimary, textSecondary),
+                                  _buildPaymentRow(
+                                      posL10n.cash,
+                                      cashTotal,
+                                      grandTotal,
+                                      AppTheme.primaryGreen,
+                                      textPrimary),
                                   const SizedBox(height: 8),
-                                  _buildPaymentRow(posL10n.card, cardTotal, grandTotal, AppTheme.primaryBlue, textPrimary, textSecondary),
+                                  _buildPaymentRow(
+                                      posL10n.card,
+                                      cardTotal,
+                                      grandTotal,
+                                      AppTheme.primaryBlue,
+                                      textPrimary),
                                   const SizedBox(height: 8),
-                                  _buildPaymentRow(posL10n.credit, creditTotal, grandTotal, Colors.orange.shade700, textPrimary, textSecondary),
+                                  _buildPaymentRow(
+                                      posL10n.credit,
+                                      creditTotal,
+                                      grandTotal,
+                                      Colors.orange.shade700,
+                                      textPrimary),
                                   if (otherTotal > 0) ...[
                                     const SizedBox(height: 8),
-                                    _buildPaymentRow('Other / QR', otherTotal, grandTotal, AppTheme.primaryPurple, textPrimary, textSecondary),
+                                    _buildPaymentRow(
+                                        'Other / QR',
+                                        otherTotal,
+                                        grandTotal,
+                                        AppTheme.primaryPurple,
+                                        textPrimary),
+                                  ],
+                                  if (collectedToday > 0 ||
+                                      expensesToday > 0) ...[
+                                    const SizedBox(height: 10),
+                                    const Divider(height: 12),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(posL10n.collectionsTodayLabel,
+                                            style: GoogleFonts.inter(
+                                                fontSize: 12,
+                                                color: textSecondary)),
+                                        Text(
+                                            '+ ${Formatters.currency(collectedToday)}',
+                                            style: GoogleFonts.inter(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: AppTheme.primaryGreen)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(posL10n.todayExpensesShort,
+                                            style: GoogleFonts.inter(
+                                                fontSize: 12,
+                                                color: textSecondary)),
+                                        Text(
+                                            '- ${Formatters.currency(expensesToday)}',
+                                            style: GoogleFonts.inter(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: AppTheme.errorRed)),
+                                      ],
+                                    ),
                                   ],
                                 ],
                               );
                             },
-                            loading: () => const Center(child: CircularProgressIndicator()),
-                            error: (_, __) => const Text('Unable to load payment breakdown'),
+                            loading: () => const Center(
+                                child: CircularProgressIndicator()),
+                            error: (_, __) => const Text(
+                                'Unable to load payment breakdown'),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                           const Divider(),
                           const SizedBox(height: 8),
 
                           // Quick Navigation to Specialized Reports
-                          Text('Quick Analysis', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: textSecondary)),
+                          Text(posL10n.quickAnalysisLabel,
+                              style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: textSecondary)),
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              _buildQuickChip(context, 'P&L Statement', Icons.account_balance_wallet_rounded, () {
-                                Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfitLossScreen()));
+                              _buildQuickChip(context, 'P&L Statement',
+                                  Icons.account_balance_wallet_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const ProfitLossScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Peak Hours', Icons.access_time_rounded, () {
-                                Navigator.push(context, MaterialPageRoute(builder: (_) => const PeakHoursScreen()));
+                              _buildQuickChip(context, 'Inventory Audit',
+                                  Icons.inventory_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const InventoryReportScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Staff Sales', Icons.badge_rounded, () {
-                                Navigator.push(context, MaterialPageRoute(builder: (_) => const EmployeeReportsScreen()));
+                              _buildQuickChip(context, 'Categories',
+                                  Icons.pie_chart_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const CategoryDashboardScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'VAT / Tax Audit', Icons.receipt_long_rounded, () {
-                                Navigator.push(context, MaterialPageRoute(builder: (_) => const VatReportScreen()));
+                              _buildQuickChip(context, 'Profitability',
+                                  Icons.analytics_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const AnalyticsDashboardScreen()));
+                              }, isDark),
+                              _buildQuickChip(context, 'Peak Hours',
+                                  Icons.access_time_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const PeakHoursScreen()));
+                              }, isDark),
+                              _buildQuickChip(
+                                  context, 'Staff Sales', Icons.badge_rounded,
+                                  () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const EmployeeReportsScreen()));
+                              }, isDark),
+                              _buildQuickChip(context, 'VAT / Tax Audit',
+                                  Icons.receipt_long_rounded, () {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const VatReportScreen()));
                               }, isDark),
                             ],
                           ),
@@ -420,7 +718,7 @@ class DesktopDashboardView extends ConsumerWidget {
               ),
               const SizedBox(height: 24),
 
-              // ── 3. Bottom Row: Top Selling Products Leaderboard ──
+              // ── 3. Bottom Row: Top Selling Products Leaderboard with Remaining Stock ──
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
@@ -450,7 +748,7 @@ class DesktopDashboardView extends ConsumerWidget {
                         TextButton.icon(
                           icon: const Icon(Icons.inventory_2_rounded, size: 14),
                           label: Text(posL10n.manageStock),
-                          onPressed: () => onNavigateTo?.call(2),
+                          onPressed: () => widget.onNavigateTo?.call(2),
                         ),
                       ],
                     ),
@@ -461,64 +759,182 @@ class DesktopDashboardView extends ConsumerWidget {
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             child: Center(
-                              child: Text('No product sales data available for this period.', style: TextStyle(color: textSecondary)),
+                              child: Text(
+                                  'No product sales data available for this period.',
+                                  style: TextStyle(color: textSecondary)),
                             ),
                           );
                         }
 
                         return Table(
                           columnWidths: const {
-                            0: FixedColumnWidth(60),
+                            0: FixedColumnWidth(48),
                             1: FlexColumnWidth(4),
                             2: FlexColumnWidth(2),
                             3: FlexColumnWidth(2),
+                            4: FlexColumnWidth(2),
                           },
                           children: [
                             TableRow(
                               decoration: BoxDecoration(
-                                border: Border(bottom: BorderSide(color: border, width: 1.5)),
+                                border: Border(
+                                    bottom:
+                                        BorderSide(color: border, width: 1.5)),
                               ),
                               children: [
-                                Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('#', style: TextStyle(fontWeight: FontWeight.bold, color: textSecondary, fontSize: 12))),
-                                Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(posL10n.productCol, style: TextStyle(fontWeight: FontWeight.bold, color: textSecondary, fontSize: 12))),
-                                Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(posL10n.qtySoldCol, textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, color: textSecondary, fontSize: 12))),
-                                Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(posL10n.totalRevenueCol, textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, color: textSecondary, fontSize: 12))),
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text('#',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: textSecondary,
+                                            fontSize: 12))),
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(posL10n.productCol,
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: textSecondary,
+                                            fontSize: 12))),
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(posL10n.stockRemainingCol,
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: textSecondary,
+                                            fontSize: 12))),
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(posL10n.qtySoldCol,
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: textSecondary,
+                                            fontSize: 12))),
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(posL10n.totalRevenueCol,
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: textSecondary,
+                                            fontSize: 12))),
                               ],
                             ),
                             ...items.asMap().entries.map((entry) {
                               final idx = entry.key + 1;
                               final item = entry.value;
-                              final name = item['product_name'] ?? item['name'] ?? 'Unknown Item';
-                              final qty = ((item['total_quantity'] ?? item['total_qty']) as num?)?.toDouble() ?? 0.0;
-                              final rev = ((item['total_sales'] ?? item['totalSales']) as num?)?.toDouble() ?? 0.0;
+                              final name = item['product_name'] ??
+                                  item['name'] ??
+                                  'Unknown Item';
+                              final qty = ((item['total_quantity'] ??
+                                          item['total_qty']) as num?)
+                                      ?.toDouble() ??
+                                  0.0;
+                              final rev = ((item['total_sales'] ??
+                                          item['totalSales']) as num?)
+                                      ?.toDouble() ??
+                                  0.0;
+                              final curStock =
+                                  (item['current_stock'] as num?)?.toDouble() ??
+                                      0.0;
+                              final minStock =
+                                  (item['min_stock'] as num?)?.toDouble() ??
+                                      10.0;
+                              final unit = (item['unit'] as String?) ?? 'pcs';
+                              final prodType =
+                                  (item['product_type'] as String?) ??
+                                      'product';
+
+                              final isOut =
+                                  prodType == 'product' && curStock <= 0;
+                              final isLow = prodType == 'product' &&
+                                  curStock > 0 &&
+                                  curStock < minStock;
+                              final stockColor = isOut
+                                  ? AppTheme.errorRed
+                                  : isLow
+                                      ? const Color(0xFFF59E0B)
+                                      : AppTheme.primaryGreen;
 
                               return TableRow(
                                 decoration: BoxDecoration(
-                                  border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.8)),
+                                  border: Border(
+                                      bottom: BorderSide(
+                                          color: border.withValues(alpha: 0.5),
+                                          width: 0.8)),
                                 ),
                                 children: [
                                   Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
-                                    child: Text(idx.toString(), style: TextStyle(fontWeight: FontWeight.w600, color: textSecondary)),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                    child: Text(idx.toString(),
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: textSecondary)),
                                   ),
                                   Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
-                                    child: Text(name.toString(), style: TextStyle(fontWeight: FontWeight.w600, color: textPrimary)),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                    child: Text(name.toString(),
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: textPrimary)),
                                   ),
                                   Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
-                                    child: Text(
-                                      qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(1),
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(fontWeight: FontWeight.w600, color: textPrimary),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: prodType == 'service'
+                                          ? Text('—',
+                                              style: TextStyle(
+                                                  color: textSecondary))
+                                          : Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: stockColor.withValues(
+                                                    alpha: 0.12),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                '${curStock == curStock.roundToDouble() ? curStock.toInt() : curStock.toStringAsFixed(1)} $unit',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: stockColor,
+                                                ),
+                                              ),
+                                            ),
                                     ),
                                   ),
                                   Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                    child: Text(
+                                      qty == qty.roundToDouble()
+                                          ? qty.toInt().toString()
+                                          : qty.toStringAsFixed(1),
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: textPrimary),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
                                     child: Text(
                                       Formatters.currency(rev),
                                       textAlign: TextAlign.right,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primaryGreen),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: AppTheme.primaryGreen),
                                     ),
                                   ),
                                 ],
@@ -527,8 +943,12 @@ class DesktopDashboardView extends ConsumerWidget {
                           ],
                         );
                       },
-                      loading: () => const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
-                      error: (e, _) => Padding(padding: const EdgeInsets.all(16), child: Text('Error loading top products: $e')),
+                      loading: () => const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(child: CircularProgressIndicator())),
+                      error: (e, _) => Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text('Error loading top products: $e')),
                     ),
                   ],
                 ),
@@ -540,18 +960,48 @@ class DesktopDashboardView extends ConsumerWidget {
     );
   }
 
+  Widget _buildChartTab({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    required Color textPrimary,
+    required Color textSecondary,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.primaryGreen : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildKpiCard({
     required String title,
     required String value,
+    String? subtitle,
     required IconData icon,
     required Color color,
+    Color? valueColor,
     required Color cardBg,
     required Color border,
     required Color textPrimary,
     required Color textSecondary,
   }) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(16),
@@ -577,29 +1027,129 @@ class DesktopDashboardView extends ConsumerWidget {
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: textSecondary,
-                    letterSpacing: 0.8,
+                    letterSpacing: 0.6,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: color, size: 18),
+                child: Icon(icon, color: color, size: 17),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             value,
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 22,
+              fontSize: 21,
               fontWeight: FontWeight.w800,
-              color: textPrimary,
+              color: valueColor ?? textPrimary,
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: GoogleFonts.inter(fontSize: 11, color: textSecondary),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCreditPayablesCard({
+    required PosL10n posL10n,
+    required double custDue,
+    required int custCnt,
+    required double supDue,
+    required Color cardBg,
+    required Color border,
+    required Color textPrimary,
+    required Color textSecondary,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  posL10n.receivablesPayablesTitle,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: textSecondary,
+                    letterSpacing: 0.6,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.account_balance_wallet_rounded,
+                    color: Colors.amber.shade700, size: 17),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: () => widget.onNavigateTo?.call(4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${posL10n.customerDueLabel} ($custCnt)',
+                    style: GoogleFonts.inter(
+                        fontSize: 11.5, color: textSecondary)),
+                Text(
+                  Formatters.currency(custDue),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: custDue > 0 ? Colors.amber.shade700 : textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: () => widget.onNavigateTo?.call(5),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(posL10n.supplierDueLabel,
+                    style: GoogleFonts.inter(
+                        fontSize: 11.5, color: textSecondary)),
+                Text(
+                  Formatters.currency(supDue),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: supDue > 0 ? AppTheme.errorRed : textPrimary,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -607,7 +1157,47 @@ class DesktopDashboardView extends ConsumerWidget {
     );
   }
 
-  Widget _buildPaymentRow(String method, double amount, double total, Color color, Color textPrimary, Color textSecondary) {
+  Widget _buildStockAlertBanner({
+    required PosL10n posL10n,
+    required int lowCount,
+    required int outCount,
+    required Color textSecondary,
+  }) {
+    final alertColor =
+        outCount > 0 ? const Color(0xFFF59E0B) : Colors.amber.shade700;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      decoration: BoxDecoration(
+        color: alertColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: alertColor.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.inventory_2_outlined, color: alertColor, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              posL10n.stockAlertSummary(lowCount, outCount),
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => widget.onNavigateTo?.call(2),
+            icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+            label: Text(posL10n.reviewInventoryBtn),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentRow(String method, double amount, double total,
+      Color color, Color textPrimary) {
     final pct = total > 0 ? (amount / total) : 0.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -615,8 +1205,16 @@ class DesktopDashboardView extends ConsumerWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(method, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: textPrimary)),
-            Text(Formatters.currency(amount), style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: textPrimary)),
+            Text(method,
+                style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary)),
+            Text(Formatters.currency(amount),
+                style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: textPrimary)),
           ],
         ),
         const SizedBox(height: 4),
@@ -633,23 +1231,29 @@ class DesktopDashboardView extends ConsumerWidget {
     );
   }
 
-  Widget _buildQuickChip(BuildContext context, String label, IconData icon, VoidCallback onTap, bool isDark) {
+  Widget _buildQuickChip(BuildContext context, String label, IconData icon,
+      VoidCallback onTap, bool isDark) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.05)
+              : const Color(0xFFF1F5F9),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+          border: Border.all(
+              color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 14, color: AppTheme.primaryGreen),
             const SizedBox(width: 6),
-            Text(label, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600)),
+            Text(label,
+                style: GoogleFonts.inter(
+                    fontSize: 11.5, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -665,7 +1269,8 @@ class DesktopDashboardView extends ConsumerWidget {
     Color textSecondary,
   ) {
     final hasExpired = summary.totalExpiredProducts > 0;
-    final primaryAlertColor = hasExpired ? AppTheme.errorRed : const Color(0xFFF59E0B);
+    final primaryAlertColor =
+        hasExpired ? AppTheme.errorRed : const Color(0xFFF59E0B);
     final bannerBg = hasExpired
         ? AppTheme.errorRed.withValues(alpha: 0.08)
         : const Color(0xFFF59E0B).withValues(alpha: 0.08);
@@ -703,7 +1308,9 @@ class DesktopDashboardView extends ConsumerWidget {
                 Row(
                   children: [
                     Text(
-                      hasExpired ? 'Expired Stock Alert' : 'Upcoming Expiry Warning',
+                      hasExpired
+                          ? 'Expired Stock Alert'
+                          : 'Upcoming Expiry Warning',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -713,7 +1320,8 @@ class DesktopDashboardView extends ConsumerWidget {
                     const SizedBox(width: 10),
                     if (hasExpired)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
                           color: AppTheme.errorRed,
                           borderRadius: BorderRadius.circular(6),
@@ -730,7 +1338,8 @@ class DesktopDashboardView extends ConsumerWidget {
                     if (summary.expiringSoonProducts > 0) ...[
                       const SizedBox(width: 6),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF59E0B),
                           borderRadius: BorderRadius.circular(6),
@@ -750,8 +1359,8 @@ class DesktopDashboardView extends ConsumerWidget {
                 const SizedBox(height: 4),
                 Text(
                   hasExpired
-                      ? '${summary.totalExpiredProducts} product(s) (${summary.totalExpiredStockQty.toStringAsFixed(0)} units) have passed their expiry date and are automatically blocked from checkout. Write off expired stock to maintain clean inventory.'
-                      : '${summary.expiringSoonProducts} product(s) (${summary.expiringSoonStockQty.toStringAsFixed(0)} units) are approaching expiration. Review batches to plan promotions or reordering.',
+                      ? '${summary.totalExpiredProducts} product(s) (${summary.totalExpiredStockQty.toStringAsFixed(0)} units) have passed their expiry date and are automatically blocked from checkout.'
+                      : '${summary.expiringSoonProducts} product(s) (${summary.expiringSoonStockQty.toStringAsFixed(0)} units) are approaching expiration.',
                   style: GoogleFonts.inter(
                     fontSize: 13,
                     color: textSecondary,
@@ -768,7 +1377,8 @@ class DesktopDashboardView extends ConsumerWidget {
               backgroundColor: primaryAlertColor,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
               elevation: 0,
             ),
             onPressed: () {
@@ -776,7 +1386,9 @@ class DesktopDashboardView extends ConsumerWidget {
                 context,
                 MaterialPageRoute(
                   builder: (_) => ExpiryManagementScreen(
-                    initialTab: hasExpired ? ExpiryTab.expired : ExpiryTab.expiringSoon,
+                    initialTab: hasExpired
+                        ? ExpiryTab.expired
+                        : ExpiryTab.expiringSoon,
                   ),
                 ),
               );

@@ -62,7 +62,7 @@ class BatchActions {
     return await db.getBatchByBarcode(barcode);
   }
   
-  Future<void> updateBatchStock(int batchId, int newStock, String type, {int? referenceId, String? notes, required int productId}) async {
+  Future<void> updateBatchStock(int batchId, double newStock, String type, {int? referenceId, String? notes, required int productId}) async {
     final db = _ref.read(databaseServiceProvider);
     await db.updateBatchStock(batchId, newStock, type, referenceId: referenceId, notes: notes);
     

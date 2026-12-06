@@ -245,6 +245,393 @@ class PosL10n {
   String get receiptLanguageDesc => isSi ? 'පාරිභෝගික බිල්පත් මුද්‍රණය සඳහා භාෂාව' : isTa ? 'வாடிக்கையாளர் ரசீதுகளுக்கான அச்சு மொழி' : 'Select primary receipt language. Unicode rendering automatically handles Sinhala & Tamil.';
   String get paperSizeTitle => isSi ? 'කඩදාසි ප්‍රමාණය' : isTa ? 'தாள் அளவு' : 'Paper Size';
   String get saveChanges => isSi ? 'වෙනස්කම් සුරකින්න' : isTa ? 'மாற்றங்களைச் சேமிக்க' : isHi ? 'परिवर्तन सहेजें' : 'Save Changes';
+
+  // ─── Shopkeeper-Friendly Unit Pricing & Pack Helpers ───
+  String unitPricingHelper(String unit) => isSi
+      ? 'විකුණන ගණන සහ ගත්ත ගණන දෙකම 1 $unit කට දාන්න. පෙට්ටි/පැකට් පිටින් ගත්තා නම් →'
+      : isTa
+          ? 'விற்பனை மற்றும் வாங்கிய விலை இரண்டும் 1 $unit-க்கு இடவும். பேக்/பெட்டியாக வாங்கினால் →'
+          : 'Enter both prices for 1 $unit. Bought by box/pack?';
+
+  String get packToUnitCostBtn => isSi
+      ? 'පැකට් → 1ක මිල'
+      : isTa
+          ? 'பேக் → 1 விலை'
+          : 'Pack → Unit Cost';
+
+  String estimatedProfitPerUnit(String amountStr, String unit) => isSi
+      ? 'ලාභය (1 $unit කින්): $amountStr'
+      : isTa
+          ? 'லாபம் (1 $unit): $amountStr'
+          : 'Estimated Profit: $amountStr / $unit';
+
+  String get marginLabel => isSi
+      ? 'ලාභ %'
+      : isTa
+          ? 'லாபம் %'
+          : 'Margin';
+
+  String get packCostWarningTitle => isSi
+      ? 'පැකට් / පෙට්ටියේ මුළු ගණන දැම්මාද?'
+      : isTa
+          ? 'முழு பேக் / பெட்டியின் விலையை இட்டீர்களா?'
+          : 'Did You Enter the Whole Pack / Box Price?';
+
+  String packCostWarningBody(String costStr, String sellStr, String unit) => isSi
+      ? 'ගත්ත ගණන ($costStr) එක $unit ක් විකුණන ගණනට ($sellStr) වඩා වැඩියි! මෙහෙම තිබුණොත් සිස්ටම් එකේ ලාභය මයිනස් වෙලා පෙනෙනවා.\n'
+          '• ඔයා දැම්මේ මුළු පෙට්ටියේ/පැකට් එකේ ගණන නම් පහත "පැකට් එක බෙදන්න" ඔබලා 1 ක ගණන හදාගන්න (උදා: පෙට්ටිය 1700 ÷ ටොපි 200 = Rs. 8.50).\n'
+          '• පැකට් පිටින්මත් විකුණනවා නම් පහත "පැකට් විකිණීමත් දාන්න" ඔබන්න.'
+      : isTa
+          ? 'வாங்கிய விலை ($costStr) 1 $unit விற்பனை விலையை ($sellStr) விட அதிகம் — இதனால் லாபம் குறைவாகக் காட்டும்.\n'
+              '• முழு பேக்/பெட்டி விலையை இட்டிருந்தால் "பேக் அளவால் பிரி" அழுத்தவும்.\n'
+              '• அல்லது கீழே பேக் விற்பனை முறையை இயக்கவும்.'
+          : 'Your cost ($costStr) is higher than the selling price ($sellStr) per $unit, which shows a loss in reports.\n'
+              '• If $costStr is the full box/pack price, tap "Divide by Pack Qty" (e.g. 1700 ÷ 200 = 8.50 per $unit).\n'
+              '• Or enable Pack Selling below if you also sell whole packs/boxes.';
+
+  String get divideByPackBtn => isSi
+      ? 'පැකට් එක බෙදන්න'
+      : isTa
+          ? 'பேக் அளவால் பிரி'
+          : 'Divide by Pack Qty';
+
+  String get enablePackSellingBtn => isSi
+      ? 'පැකට් විකිණීමත් දාන්න'
+      : isTa
+          ? 'பேக் விற்பனை இயக்கு'
+          : 'Enable Pack Selling Below';
+
+  String get packSellingEnabledToast => isSi
+      ? 'පැකට් විකිණීම දැම්මා! පහත පැකට් එකේ ගණන සහ පැකට් විකුණන මිල දාලා, උඩ 1 ක ගත්ත මිලත් හදන්න.'
+      : isTa
+          ? 'பேக் விற்பனை இயக்கப்பட்டது — கீழே பேக் அளவு & விலையை அமைக்கவும்.'
+          : 'Pre-Packaged selling enabled below — set Pack Size & Pack Selling Price, and update per-unit Cost Price.';
+
+  String get packCalcTitle => isSi
+      ? 'පැකට් / පෙට්ටි මිලෙන් 1 ක ගත්ත මිල හදන්න'
+      : isTa
+          ? 'பேக் விலையிலிருந்து 1 அளவு விலை கணக்கிடுக'
+          : 'Calculate Cost for 1 Unit from Pack';
+
+  String packCalcDesc(String unit, String cur) => isSi
+      ? 'පෙට්ටියේ හෝ පැකට් එකේ මුළු ගණන සහ ඇතුළේ තියෙන $unit ගණන දාන්න.\nඋදා: පෙට්ටිය $cur 1,700, ටොපි 200 $unit → 1 ක මිල $cur 8.50 යි.'
+      : isTa
+          ? 'மொத்த பேக் விலையையும் உள்ளே உள்ள $unit எண்ணிக்கையையும் இடவும்.\nஉதா: $cur 1,700 ÷ 200 $unit = $cur 8.50'
+          : 'Enter the total pack/box cost and how many $unit are inside.\nExample: $cur 1,700 ÷ 200 $unit = $cur 8.50 per $unit.';
+
+  String get packCalcTotalCostLabel => isSi
+      ? 'පැකට් / පෙට්ටියේ මුළු ගණන'
+      : isTa
+          ? 'மொத்த பேக் / பெட்டி விலை'
+          : 'Total Pack / Box Cost';
+
+  String packCalcUnitsLabel(String unit) => isSi
+      ? 'පැකට් එක ඇතුළේ ඇති $unit ගණන (උදා: 200)'
+      : isTa
+          ? '1 பேக்கில் உள்ள $unit எண்ணிக்கை (உதா: 200)'
+          : 'Units inside 1 Pack (e.g. 200)';
+
+  String packCalcResultText(String unit, String cur, String value) => isSi
+      ? '1 $unit ක ගත්ත මිල: $cur $value'
+      : isTa
+          ? '1 $unit வாங்கிய விலை: $cur $value'
+          : 'Cost for 1 $unit: $cur $value';
+
+  String get packCalcApplyBtn => isSi
+      ? '1 ක මිල යොදන්න'
+      : isTa
+          ? '1 விலை பயன்படுத்து'
+          : 'Apply Unit Cost';
+
+  // ─── Selling Methods Labels ───
+  String get sellingMethodsTitle => isSi
+      ? 'විකුණන ක්‍රම (බිල් දාන විදිය)'
+      : isTa
+          ? 'விற்பனை முறைகள்'
+          : 'Selling Methods (How You Bill)';
+
+  String get sellingMethodsSubtitle => isSi
+      ? 'එකින් එක/කිරලා විකුණන්නද, පැකට් පිටින් විකුණන්නද, දෙකමද කියලා තෝරන්න'
+      : isTa
+          ? 'சில்லறையாகவோ பேக்காகவோ அல்லது இரண்டாகவோ விற்கத் தேர்வு செய்யவும்'
+          : 'Choose whether cashiers sell loose units, whole packs, or both';
+
+  String get sellLooseOptionTitle => isSi
+      ? 'එකින් එක / කිරලා විකුණන්න (උදා: 250g, 500g, 1ක්)'
+      : isTa
+          ? 'சில்லறை / எடை முறையில் விற்க (உதா: 250g, 500g, 1)'
+          : 'Sell Loose / by Direct Units (e.g. 250g, 500g, 1kg)';
+
+  String get sellPackOptionTitle => isSi
+      ? 'පැකට් / පෙට්ටි පිටින් විකුණන්න (උදා: 1kg පැකට්, බෝතලේ)'
+      : isTa
+          ? 'முழு பேக் / பெட்டியாக விற்க (உதா: 1kg பேக்)'
+          : 'Sell as Pre-Packaged Item (e.g. 1kg Pack, Full Box)';
+
+  String get sellPackOptionSub => isSi
+      ? 'පැකට් එකක් බිල් කළාම ඇතුළේ තියෙන ගණනින් බඩු තොගය ඉබේම අඩු වෙනවා'
+      : isTa
+          ? 'பேக் விற்கும்போது தானாகவே சரக்கிலிருந்து மொத்த அளவு கழிக்கப்படும்'
+          : 'Custom pack selling price with automatic bulk inventory deduction';
+
+  String get packSizeFieldLabel => isSi ? 'පැකට් එකේ ප්‍රමාණය' : isTa ? 'பேக் அளவு' : 'Pack Size';
+  String get sizeUnitFieldLabel => isSi ? 'මිනුම් ඒකකය' : isTa ? 'அளவு அலகு' : 'Size Unit';
+  String get packUnitFieldLabel => isSi ? 'ඇසුරුම් වර්ගය' : isTa ? 'பேக் வகை' : 'Pack Unit';
+  String get packSellPriceFieldLabel => isSi ? 'පැකට් විකුණන ගණන' : isTa ? 'பேக் விற்பனை விலை' : 'Pack Selling Price';
+  String get packCostPriceFieldLabel => isSi ? 'පැකට් ගත්ත ගණන' : isTa ? 'பேக் வாங்கிய விலை' : 'Pack Cost Price';
+
+  // ─── Minimum Stock Alert Labels ───
+  String get minStockAlertsBtn => isSi
+      ? 'අඩු තොග සීමාව'
+      : isTa
+          ? 'குறைந்த சரக்கு எச்சரிக்கை'
+          : 'Min Stock Alerts';
+
+  String get minStockDialogTitle => isSi
+      ? 'බඩු අඩු වෙද්දී දැනුම් දෙන සීමාව'
+      : isTa
+          ? 'குறைந்த சரக்கு எச்சரிக்கை அளவு'
+          : 'Minimum Stock Alerts';
+
+  String get minStockDialogSub => isSi
+      ? 'කඩේ බඩු අඩු වුණාම වෝනින් එක ගන්න සීමාව මෙතනින් හදන්න'
+      : isTa
+          ? 'சரக்கு குறையும்போது எச்சரிக்கை பெற அளவை அமைக்கவும்'
+          : 'Get warned when stock drops below this threshold';
+
+  String minStockLowBanner(int count) => isSi
+      ? 'දැනට බඩු වර්ග $count ක් අඩු තොග සීමාවට වඩා අඩු වෙලා තියෙනවා.'
+      : isTa
+          ? 'தற்போது $count பொருட்கள் குறைந்த அளவை விடக் குறைவாக உள்ளன.'
+          : '$count products are currently below their minimum stock.';
+
+  String get minStockFieldLabel => isSi
+      ? 'අඩු තොග වෝනින් සීමාව (උදා: 10)'
+      : isTa
+          ? 'குறைந்த சரக்கு எச்சரிக்கை அளவு'
+          : 'Minimum Stock Alert Level';
+
+  String get minStockExplanation => isSi
+      ? '• "අලුත් බඩු වලට විතරක්" → මින් පස්සේ දාන අලුත් බඩු වලට මේ සීමාව වැටෙනවා.\n'
+          '• "හැම බඩුවටම දාන්න" → කඩේ දැනට තියෙන හැම බඩුවකටම එකවර මේ සීමාව දානවා.'
+      : isTa
+          ? '• "புதியவற்றிற்கு மட்டும்" → இனி சேர்க்கும் பொருட்களுக்கு இது இயல்பாக வரும்.\n'
+              '• "அனைத்திற்கும் இடு" → கடையில் உள்ள அனைத்து பொருட்களையும் உடனே புதுப்பிக்கும்.'
+          : '• "Save Default Only" applies to new products created later.\n'
+              '• "Apply to All Products" updates every existing product in this branch at once.';
+
+  String get saveDefaultOnlyBtn => isSi
+      ? 'අලුත් බඩු වලට විතරක්'
+      : isTa
+          ? 'புதியவற்றிற்கு மட்டும்'
+          : 'Save Default Only';
+
+  String get applyToAllProductsBtn => isSi
+      ? 'හැම බඩුවටම දාන්න'
+      : isTa
+          ? 'அனைத்திற்கும் இடு'
+          : 'Apply to All Products';
+
+  String get viewBtnLabel => isSi ? 'බලන්න' : isTa ? 'பார்க்க' : 'View';
+
+  String minStockHelperText(String current) => isSi
+      ? 'කඩේ බඩු $current ට වඩා අඩු වුණාම වෝනින් එකක් පෙන්වනවා (හැම බඩුවටම එකවර දාන්න: Inventory > අඩු තොග සීමාව).'
+      : isTa
+          ? 'சரக்கு $current-க்கு கீழ் சென்றால் எச்சரிக்கை வரும்.'
+          : 'Alert triggers when stock drops below $current. Set globally via Inventory > Min Stock Alerts.';
+
+  String get stockCannotBeNegative => isSi
+      ? 'බඩු ගණන 0 ට වඩා අඩු (-) වෙන්න බැහැ'
+      : isTa
+          ? 'சரக்கு எண்ணிக்கை 0-க்கு குறைவாக இருக்க முடியாது'
+          : 'Stock cannot be negative';
+
+  // ─── Inventory Audit Loss Margin Labels ───
+  String get lossMarginTitle => isSi
+      ? 'පාඩු / මිල වැරදි බඩු'
+      : isTa
+          ? 'நஷ்டம் / விலை பிழை'
+          : 'Loss / Cost > Price';
+
+  String itemsCountBadge(int n) => isSi
+      ? 'බඩු $n ක්'
+      : isTa
+          ? '$n பொருட்கள்'
+          : '$n Items';
+
+  String get sortBiggestLossFirst => isSi
+      ? 'පිළිවෙල: වැඩිම පාඩුව උඩින්'
+      : isTa
+          ? 'வரிசை: அதிக நஷ்டம் முதலில்'
+          : 'Sort: Biggest Loss First';
+
+  // ─── Activity Timeline Labels ───
+  String get timelineTitle => isSi
+      ? 'කඩේ සිදුවීම් පෙළගැස්ම (Timeline)'
+      : isTa
+          ? 'நிகழ்வு காலவரிசை (Timeline)'
+          : 'Activity Timeline';
+
+  String get timelineSubtitle => isSi
+      ? 'විකුණුම්, බඩු ගැනීම්, තොග වෙනස්කම්, ආපසු දීම් සහ වියදම් පිළිවෙලින් බලන්න'
+      : isTa
+          ? 'விற்பனை, கொள்முதல், சரக்கு நகர்வு, திரும்பப் பெறுதல் & கட்டணங்கள்'
+          : 'Chronological log of sales, purchases, stock movements, returns & payments';
+
+  String get newestFirstLabel => isSi ? 'අලුත්ම ඒවා උඩින්' : isTa ? 'புதியவை முதலில்' : 'Newest First';
+  String get timelineNavLabel => isSi ? 'සිදුවීම් (Timeline)' : isTa ? 'காலவரிசை' : 'Timeline';
+  String get timelineSearchHint => isSi ? 'බිල් අංක, බඩු නම, විස්තර සොයන්න...' : isTa ? 'பில் எண், பொருள் தேடுங்கள்...' : 'Search timeline events...';
+  String get timelineLoadMore => isSi ? 'තව පරණ ඒවා පෙන්වන්න' : isTa ? 'மேலும் நிகழ்வுகளைக் காட்டு' : 'Load more events';
+  String timelineShowingAll(int count) => isSi ? 'මුළු සිදුවීම් $count ම පෙන්වා අවසන්' : isTa ? 'அனைத்து $count நிகழ்வுகளும் காட்டப்பட்டன' : 'Showing all $count events';
+  String get timelineEmpty => isSi ? 'මේ තේරීමට අදාළ සිදුවීම් කිසිවක් නැහැ.' : isTa ? 'தற்போதைய வடிகட்டலுக்கு நிகழ்வுகள் இல்லை.' : 'No events found for the current filter.';
+
+  String timelineFilterLabel(String key) {
+    if (isSi) {
+      return switch (key) {
+        'all' => 'හැම දේම',
+        'sale' => 'විකුණුම් (බිල්)',
+        'purchase' => 'බඩු ගැනීම් (GRN)',
+        'stock_all' => 'තොග වෙනස්කම්',
+        'returns' => 'ආපසු / කල් ඉකුත්',
+        'expense' => 'වියදම්',
+        'customer_payment' => 'ණය ගෙවීම්',
+        _ => key,
+      };
+    }
+    if (isTa) {
+      return switch (key) {
+        'all' => 'அனைத்தும்',
+        'sale' => 'விற்பனை',
+        'purchase' => 'கொள்முதல் / GRN',
+        'stock_all' => 'சரக்கு & பேட்ச்',
+        'returns' => 'திரும்பப் பெறுதல்',
+        'expense' => 'செலவுகள்',
+        'customer_payment' => 'கடன் கட்டணம்',
+        _ => key,
+      };
+    }
+    return switch (key) {
+      'all' => 'All Events',
+      'sale' => 'Sales',
+      'purchase' => 'Purchases / GRN',
+      'stock_all' => 'Stock & Batches',
+      'returns' => 'Returns / Expired',
+      'expense' => 'Expenses',
+      'customer_payment' => 'Credit Payments',
+      _ => key,
+    };
+  }
+
+  String timelineEventTypeLabel(String type) {
+    if (isSi) {
+      return switch (type) {
+        'sale' => 'විකුණුමක්',
+        'purchase' => 'බඩු ගැනීමක් (GRN)',
+        'supplier_return' => 'සැපයුම්කරුට ආපසු',
+        'wastage' => 'කල් ඉකුත් / කැඩුණු',
+        'customer_return' => 'පාරිභෝගික ආපසු',
+        'expense' => 'වියදමක්',
+        'customer_payment' => 'ණය ගෙවීමක්',
+        _ => 'තොග වෙනසක්',
+      };
+    }
+    if (isTa) {
+      return switch (type) {
+        'sale' => 'விற்பனை',
+        'purchase' => 'கொள்முதல் / GRN',
+        'supplier_return' => 'சப்ளையர் திரும்பல்',
+        'wastage' => 'காலாவதி / சேதம்',
+        'customer_return' => 'வாடிக்கையாளர் திரும்பல்',
+        'expense' => 'செலவு',
+        'customer_payment' => 'கடன் கட்டணம்',
+        _ => 'சரக்கு நகர்வு',
+      };
+    }
+    return switch (type) {
+      'sale' => 'Sale',
+      'purchase' => 'Purchase / GRN',
+      'supplier_return' => 'Distributor Return',
+      'wastage' => 'Expired / Damaged',
+      'customer_return' => 'Customer Return',
+      'expense' => 'Expense',
+      'customer_payment' => 'Credit Payment',
+      _ => 'Stock Movement',
+    };
+  }
+
+  // ─── Shopkeeper Dashboard & All Reports Labels ───
+  String get estDrawerCashLabel => isSi ? 'ලාච්චුවේ මුදල් (Cash in Drawer)' : isTa ? 'பணப்பெட்டியில் உள்ள பணம்' : 'EST. CASH IN DRAWER';
+  String get drawerCashSub => isSi ? 'මුදල් විකුණුම් + ණය එකතු - අද වියදම්' : isTa ? 'பண விற்பனை + வசூல் - செலவுகள்' : 'Cash sales + collections − expenses';
+  String get receivablesPayablesTitle => isSi ? 'ගෙවීම් සහ ලැබිය යුතු ණය' : isTa ? 'வரவு மற்றும் செலுத்த வேண்டிய கடன்' : 'CREDIT TO COLLECT / PAY';
+  String get customerDueLabel => isSi ? 'ලැබීමට ඇති ණය' : isTa ? 'வர வேண்டிய கடன்' : 'To Collect';
+  String get supplierDueLabel => isSi ? 'සැපයුම්කරුට ගෙවිය යුතු' : isTa ? 'சப்ளையருக்கு செலுத்த' : 'To Pay Suppliers';
+  String get todayExpensesShort => isSi ? 'අද වියදම්' : isTa ? 'இன்றைய செலவு' : 'Expenses';
+  String get collectionsTodayLabel => isSi ? 'අද ලැබුණු ණය' : isTa ? 'இன்று வசூலான கடன்' : 'Credit Collected';
+  String get todayHourlyTab => isSi ? 'අද පැය අනුව' : isTa ? 'இன்றைய மணிநேரம்' : 'Today (Hourly)';
+  String get last7DaysTab => isSi ? 'පසුගිය දින 7' : isTa ? 'கடந்த 7 நாட்கள்' : 'Last 7 Days';
+  String get noSalesTodayText => isSi ? 'අද තවම බිල් කිසිවක් දමා නැහැ.' : isTa ? 'இன்று இதுவரை விற்பனை இல்லை.' : 'No sales recorded yet today.';
+  String get stockRemainingCol => isSi ? 'ඉතිරි තොගය' : isTa ? 'மீதமுள்ள சரக்கு' : 'STOCK LEFT';
+  String stockAlertSummary(int lowCount, int outCount) => isSi
+      ? 'තොග අනතුරු ඇඟවීම: ඉවර වූ බඩු $outCount ක් • අඩු වූ බඩු $lowCount ක් — ඉක්මනින් ඇණවුම් කරන්න.'
+      : isTa
+          ? 'சரக்கு எச்சரிக்கை: தீர்ந்தவை $outCount • குறைந்தவை $lowCount'
+          : 'Stock Alert: $outCount out of stock • $lowCount running low — restock soon.';
+  String get reviewInventoryBtn => isSi ? 'තොග බලන්න' : isTa ? 'சரக்கு பார்க்க' : 'Check Stock';
+  String get quickAnalysisLabel => isSi ? 'විශේෂ වාර්තා' : isTa ? 'விரைவு அறிக்கைகள்' : 'Quick Analysis';
+  String get costAndExpensesTitle => isSi ? 'පිරිවැය සහ වියදම්' : isTa ? 'செலவு & வாங்கிய விலை' : 'Cost & Expenses';
+  String get discountsAndRefundsTitle => isSi ? 'වට්ටම් සහ ආපසු ගෙවීම්' : isTa ? 'தள்ளுபடி & திரும்பல்' : 'Discounts & Refunds';
+  String get dailySalesChartTitle => isSi ? 'දිනපතා විකුණුම් (DAILY SALES)' : isTa ? 'தினசரி விற்பனை (DAILY SALES)' : 'DAILY SALES';
+  String get paymentMixTitle => isSi ? 'ගෙවීම් ක්‍රම (PAYMENT MIX)' : isTa ? 'கட்டண முறைகள்' : 'PAYMENT MIX';
+  String get openInventoryAudit => isSi ? 'සම්පූර්ණ තොග විගණනය බලන්න' : isTa ? 'முழு சரக்கு தணிக்கை பார்க்க' : 'Open Inventory Audit';
+
+  // ─── Sales & Inventory CSV Import ───
+  String get importSalesCsv => isSi
+      ? 'බිල්පත් CSV ගන්න'
+      : isTa
+          ? 'விற்பனை CSV இறக்குமதி'
+          : 'Import Sales CSV';
+
+  String get csvTargetInventory => isSi
+      ? 'බඩු තොගය (Inventory)'
+      : isTa
+          ? 'சரக்கு (Inventory)'
+          : 'Inventory Items';
+
+  String get csvTargetSales => isSi
+      ? 'විකුණුම් බිල්පත් (Sales)'
+      : isTa
+          ? 'விற்பனை பில்கள் (Sales)'
+          : 'Sales / Invoices';
+
+  String get salesCsvWizardTitle => isSi
+      ? 'විකුණුම් සහ බිල්පත් CSV ඇතුළත් කිරීම'
+      : isTa
+          ? 'விற்பனை மற்றும் பில் CSV இறக்குமதி'
+          : 'Sales & Invoices CSV Import';
+
+  String get salesCsvWizardSubtitle => isSi
+      ? 'පැරණි බිල්පත් හෝ වෙනත් POS බිල්පත් එකවර පද්ධතියට ගන්න'
+      : isTa
+          ? 'பழைய விற்பனை பில்களை மொத்தமாக கணினியில் சேர்க்கவும்'
+          : 'Import historical bills & invoices • Auto bill grouping';
+
+  String get salesCsvDeductStockTitle => isSi
+      ? 'දැනට කඩේ තියෙන බඩු තොගයෙන් අඩු කරන්න (Stock Deduct)'
+      : isTa
+          ? 'தற்போதைய சரக்கிலிருந்து கழிக்கவும்'
+          : 'Deduct from current inventory stock';
+
+  String get salesCsvDeductStockSubtitle => isSi
+      ? 'පැරණි විකුණුම් වාර්තා පමණක් දානවා නම් මෙය OFF තියන්න (තොග වෙනස් නොවේ).'
+      : isTa
+          ? 'பழைய பதிவுகளுக்கு மட்டும் இதனை OFF வைக்கவும் (தற்போதைய சரக்கு மாறாது).'
+          : 'Leave OFF when importing past sales history so current shelf stock is not reduced.';
+
+  String get viewImportedSales => isSi
+      ? 'ඇතුළත් කළ බිල්පත් බලන්න'
+      : isTa
+          ? 'விற்பனை பில்களைப் பார்க்கவும்'
+          : 'View Imported Bills in Sales';
 }
 
 /// Specialized receipt localization engine supporting Sinhala, English, Tamil, and Bilingual formatting.

@@ -3,6 +3,8 @@ import '../models/purchase.dart';
 import '../services/database_service.dart';
 import 'branch_provider.dart';
 import 'employee_provider.dart';
+import 'expiry_provider.dart';
+import 'product_provider.dart';
 import 'supplier_provider.dart';
 
 final purchasesProvider = AsyncNotifierProvider<PurchaseNotifier, List<Purchase>>(() {
@@ -47,6 +49,11 @@ class PurchaseActions {
     final id = await DatabaseService.instance.insertPurchase(purchaseWithMeta);
     _ref.read(purchasesProvider.notifier).refresh();
     _ref.read(suppliersProvider.notifier).refresh();
+    if (purchaseWithMeta.status == 'Received') {
+      _ref.invalidate(productsProvider);
+      _ref.invalidate(lowStockProductsProvider);
+      _ref.invalidate(stockExpiryItemsProvider);
+    }
     return id;
   }
 
@@ -54,6 +61,9 @@ class PurchaseActions {
     await DatabaseService.instance.receivePurchase(purchaseId);
     _ref.read(purchasesProvider.notifier).refresh();
     _ref.read(suppliersProvider.notifier).refresh();
+    _ref.invalidate(productsProvider);
+    _ref.invalidate(lowStockProductsProvider);
+    _ref.invalidate(stockExpiryItemsProvider);
   }
 
   Future<void> updatePurchase(Purchase purchase) async {

@@ -173,6 +173,14 @@ class _CartQuantityEditDialogState extends ConsumerState<CartQuantityEditDialog>
     final qty = _enteredQuantity;
     if (qty <= 0) return;
 
+    final item = widget.item;
+    final batchUnitPrice = item.batchId != null
+        ? item.product?.batches
+            ?.where((b) => b.id == item.batchId)
+            .firstOrNull
+            ?.sellingPrice
+        : null;
+
     ref.read(cartProvider.notifier).updateItemQuantityAndUnit(
       index: widget.itemIndex,
       quantity: qty,
@@ -180,7 +188,7 @@ class _CartQuantityEditDialogState extends ConsumerState<CartQuantityEditDialog>
       sellingMode: _activeMode.modeType,
       packSize: _activeMode.modeType == 'pack' ? _activeMode.packSize : null,
       packSizeUnit: _activeMode.modeType == 'pack' ? _activeMode.packSizeUnit : null,
-      customPrice: _activeMode.modeType == 'pack' ? _activeMode.price : null,
+      customPrice: _activeMode.modeType == 'pack' ? _activeMode.price : batchUnitPrice,
       discount: _enteredDiscount,
     );
 

@@ -16,6 +16,9 @@ import '../../providers/supplier_provider.dart';
 import '../../utils/pos_l10n.dart';
 import '../../utils/region_utils.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
+import '../../widgets/inventory/supplier_return_dialog.dart';
+import '../../providers/report_provider.dart';
+import '../../utils/formatters.dart';
 import '../suppliers/add_supplier_screen.dart';
 
 /// Desktop Suppliers & Inward Stock (GRN) Management view
@@ -34,7 +37,10 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -64,6 +70,7 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
               children: [
                 _buildSuppliersTab(cardBg, borderColor, isDark),
                 _buildPurchasesTab(cardBg, borderColor, isDark),
+                _buildReturnsTab(cardBg, borderColor, isDark),
               ],
             ),
           ),
@@ -128,21 +135,42 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
               tabs: [
                 Tab(text: '  ${posL10n.supplierDirectory}  '),
                 Tab(text: '  ${posL10n.purchaseOrdersGrn}  '),
+                const Tab(text: '  Returns / Expired  '),
               ],
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              showDialog(
+                context: context,
+                builder: (_) => const SupplierReturnDialog(),
+              );
+            },
+            icon: const Icon(Icons.assignment_return_outlined, size: 18),
+            label: const Text('Return / Wastage'),
+          ),
+          const SizedBox(width: 12),
           ElevatedButton.icon(
             onPressed: () {
               if (_tabController.index == 0) {
                 _openAddSupplierDialog(context);
-              } else {
+              } else if (_tabController.index == 1) {
                 _openNewPurchaseOrderDialog(context);
+              } else {
+                showDialog(
+                  context: context,
+                  builder: (_) => const SupplierReturnDialog(),
+                );
               }
             },
             icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
             label: Text(
-              _tabController.index == 0 ? posL10n.newSupplier : posL10n.inwardStockGrn,
+              _tabController.index == 0
+                  ? posL10n.newSupplier
+                  : _tabController.index == 1
+                      ? posL10n.inwardStockGrn
+                      : 'New Return',
               style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, color: Colors.white),
             ),
             style: ElevatedButton.styleFrom(
@@ -348,6 +376,13 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                                 _openAddSupplierDialog(context, supplier: supplier);
                               } else if (val == 'po') {
                                 _openNewPurchaseOrderDialog(context, initialSupplier: supplier);
+                              } else if (val == 'return' && supplier.id != null) {
+                                showDialog(
+                                  context: context,
+                                  builder: (_) => SupplierReturnDialog(
+                                    initialSupplierId: supplier.id,
+                                  ),
+                                );
                               } else if (val == 'call' && supplier.phone != null) {
                                 launchUrl(Uri.parse('tel:${supplier.phone}'));
                               } else if (val == 'delete' && supplier.id != null) {
@@ -356,6 +391,7 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                             },
                             itemBuilder: (ctx) => [
                               const PopupMenuItem(value: 'po', child: Row(children: [Icon(Icons.post_add_rounded, size: 18), SizedBox(width: 8), Text('Create PO / GRN')])),
+                              const PopupMenuItem(value: 'return', child: Row(children: [Icon(Icons.assignment_return_outlined, size: 18, color: Colors.orange), SizedBox(width: 8), Text('Return Goods to Supplier')])),
                               const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 18), SizedBox(width: 8), Text('Edit Supplier')])),
                               if (supplier.phone != null)
                                 const PopupMenuItem(value: 'call', child: Row(children: [Icon(Icons.phone_rounded, size: 18), SizedBox(width: 8), Text('Call Vendor')])),
@@ -371,6 +407,103 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => Center(child: Text('Error: $e')),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // TAB 3: DISTRIBUTOR / SUPPLIER RETURNS
+  // ==========================================
+  Widget _buildReturnsTab(Color cardBg, Color borderColor, bool isDark) {
+    final returnsAsync = ref.watch(supplierReturnsProvider);
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          decoration: BoxDecoration(
+            color: cardBg,
+            border: Border(bottom: BorderSide(color: borderColor)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Returned Goods to Distributors (Expired / Damaged / Unsold)',
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                  color: isDark ? Colors.white70 : const Color(0xFF334155),
+                ),
+              ),
+              ElevatedButton.icon(
+                onPressed: () {
+                  showDialog(
+                    context: context,
+                    builder: (_) => const SupplierReturnDialog(),
+                  );
+                },
+                icon: const Icon(Icons.assignment_return_outlined, size: 16),
+                label: const Text('Record Return / Expired'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: returnsAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, _) => Center(child: Text('Error loading returns: $e')),
+            data: (items) {
+              if (items.isEmpty) {
+                return const Center(
+                  child: Text('No supplier returns recorded in the selected report range.'),
+                );
+              }
+              return ListView.separated(
+                padding: const EdgeInsets.all(20),
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, idx) {
+                  final r = items[idx];
+                  final productName = r['product_name'] as String? ?? 'Unknown';
+                  final supplierName = r['supplier_name'] as String?;
+                  final qty = (r['quantity'] as num?)?.toDouble() ?? 0.0;
+                  final costVal = (r['cost_value'] as num?)?.toDouble() ?? 0.0;
+                  final reason = r['reason'] as String? ?? '';
+                  final dateStr = r['date'] as String? ?? '';
+                  return Card(
+                    color: cardBg,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0x1AF59E0B),
+                        child: Icon(Icons.assignment_return_rounded, color: Colors.orange),
+                      ),
+                      title: Text(
+                        '$productName • Qty: ${Formatters.quantity(qty)}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${supplierName != null ? "Distributor: $supplierName • " : ""}$reason\n${dateStr.split("T").first}',
+                      ),
+                      isThreeLine: true,
+                      trailing: Text(
+                        Formatters.currency(costVal),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: Colors.deepOrange,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
           ),
         ),
       ],
@@ -772,10 +905,7 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                           items: items,
                         );
 
-                        final poId = await ref.read(purchaseActionsProvider).createPurchase(po);
-                        if (status == 'Received') {
-                          await ref.read(purchaseActionsProvider).receivePurchase(poId);
-                        }
+                        await ref.read(purchaseActionsProvider).createPurchase(po);
                         if (ctx.mounted) Navigator.pop(ctx);
                         ref.read(purchasesProvider.notifier).refresh();
                         ref.invalidate(productsProvider);
@@ -791,48 +921,111 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
   }
 
   void _showAddItemModal(BuildContext context, List<Product> products, Function(PurchaseItem) onAdd) {
-    if (products.isEmpty) return;
-    Product selectedProduct = products.first;
+    final activeProducts = products.where((p) => !p.deleted).toList();
+    if (activeProducts.isEmpty) return;
+    Product selectedProduct = activeProducts.first;
     final qtyController = TextEditingController(text: '1');
     final costController = TextEditingController(text: (selectedProduct.costPrice ?? 0).toStringAsFixed(2));
+    final sellingPriceController = TextEditingController(text: selectedProduct.price.toStringAsFixed(2));
+    final batchController = TextEditingController();
+    DateTime? productionDate;
+    DateTime? expiryDate;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSt) => AlertDialog(
           title: const Text('Add Item to Inward Order'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<Product>(
-                value: selectedProduct,
-                decoration: const InputDecoration(labelText: 'Product', border: OutlineInputBorder()),
-                items: products.map((p) => DropdownMenuItem(value: p, child: Text(p.name))).toList(),
-                onChanged: (val) {
-                  if (val != null) {
-                    setSt(() {
-                      selectedProduct = val;
-                      costController.text = (val.costPrice ?? 0).toStringAsFixed(2);
-                    });
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: qtyController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Inward Quantity', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: costController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Unit Cost Price (${globalAppRegion.currencySymbol})',
-                  border: const OutlineInputBorder(),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<Product>(
+                  value: selectedProduct,
+                  decoration: const InputDecoration(labelText: 'Product', border: OutlineInputBorder()),
+                  items: activeProducts.map((p) => DropdownMenuItem(value: p, child: Text(p.name))).toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setSt(() {
+                        selectedProduct = val;
+                        costController.text = (val.costPrice ?? 0).toStringAsFixed(2);
+                        sellingPriceController.text = val.price.toStringAsFixed(2);
+                      });
+                    }
+                  },
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: qtyController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Inward Quantity', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: costController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Cost (${globalAppRegion.currencySymbol})',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: sellingPriceController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Selling (${globalAppRegion.currencySymbol})',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: batchController,
+                  decoration: const InputDecoration(labelText: 'Batch Number (optional)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(productionDate == null
+                      ? 'Manufacture Date (optional)'
+                      : 'MFD: ${productionDate!.toIso8601String().split('T').first}'),
+                  trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: productionDate ?? DateTime.now(),
+                      firstDate: DateTime(2015),
+                      lastDate: DateTime.now().add(const Duration(days: 30)),
+                    );
+                    if (picked != null) setSt(() => productionDate = picked);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(expiryDate == null
+                      ? 'Expiry Date (optional)'
+                      : 'Expiry: ${expiryDate!.toIso8601String().split('T').first}'),
+                  trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: expiryDate ?? DateTime.now().add(const Duration(days: 180)),
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (picked != null) setSt(() => expiryDate = picked);
+                  },
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -840,6 +1033,8 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
               onPressed: () {
                 final qty = double.tryParse(qtyController.text.trim()) ?? 0;
                 final cost = double.tryParse(costController.text.trim()) ?? 0;
+                final sell = double.tryParse(sellingPriceController.text.trim());
+                final batchNum = batchController.text.trim();
                 if (qty <= 0 || cost < 0) return;
 
                 onAdd(PurchaseItem(
@@ -848,6 +1043,11 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                   productName: selectedProduct.name,
                   quantity: qty,
                   costPrice: cost,
+                  sellingPrice: sell,
+                  barcode: selectedProduct.baseBarcode,
+                  batchNumber: batchNum.isEmpty ? null : batchNum,
+                  productionDate: productionDate,
+                  expiryDate: expiryDate,
                 ));
                 Navigator.pop(ctx);
               },

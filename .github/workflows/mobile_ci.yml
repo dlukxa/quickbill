@@ -1,0 +1,57 @@
+name: Mobile CI (Android, iOS)
+
+on:
+  push:
+    branches: [main, batch-aware-inventory-foundation]
+  pull_request:
+    branches: [main, batch-aware-inventory-foundation]
+  workflow_dispatch:
+
+jobs:
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Run static analysis on sync & auth modules
+        run: flutter analyze lib/services/sync_gateway.dart test/sync_gateway_test.dart test/desktop_auth_service_test.dart
+
+      - name: Run unit & FFI tests
+        run: flutter test test/desktop_auth_service_test.dart test/sync_gateway_test.dart
+
+      - name: Build Android APK (debug)
+        run: flutter build apk --debug
+
+  ios-build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Build iOS (no codesign)
+        run: flutter build ios --no-codesign

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../config/theme.dart';
 import '../services/sinhala_transliteration_service.dart';
+import 'sinhala_input_field.dart';
 
 /// Interactive suggestion banner that displays below an Item Name / Product input field.
 /// Example:
@@ -69,116 +70,9 @@ class _SinhalaSuggestionBannerState extends State<SinhalaSuggestionBanner> {
     }
   }
 
-  void _applySuggestion() {
-    if (_suggestion == null) return;
-    final converted = _suggestion!.converted;
-    _appliedText = converted;
-
-    widget.controller.text = converted;
-    widget.controller.selection = TextSelection.fromPosition(
-      TextPosition(offset: converted.length),
-    );
-
-    if (widget.focusNode != null && !widget.focusNode!.hasFocus) {
-      widget.focusNode!.requestFocus();
-    }
-
-    setState(() => _suggestion = null);
-    widget.onApplied?.call();
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (_suggestion == null || !_suggestion!.hasChange) {
-      return const SizedBox.shrink();
-    }
-
-    final isDark = widget.isDark;
-    final bgColor = isDark
-        ? AppTheme.primaryGreen.withValues(alpha: 0.15)
-        : const Color(0xFFE8F5E9);
-    final borderColor = isDark
-        ? AppTheme.primaryGreen.withValues(alpha: 0.35)
-        : const Color(0xFFA5D6A7);
-    final textColor = isDark ? Colors.white : const Color(0xFF1B5E20);
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: Row(
-        children: [
-          const Text('✨', style: TextStyle(fontSize: 15)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: RichText(
-              text: TextSpan(
-                style: GoogleFonts.inter(fontSize: 13, color: textColor),
-                children: [
-                  TextSpan(
-                    text: 'Sinhala suggestion: ',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w500,
-                      color: isDark ? Colors.white70 : const Color(0xFF2E7D32),
-                    ),
-                  ),
-                  TextSpan(
-                    text: _suggestion!.converted,
-                    style: GoogleFonts.notoSansSinhala(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: textColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: _applySuggestion,
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryGreen,
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primaryGreen.withValues(alpha: 0.3),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.check_rounded, size: 14, color: Colors.white),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Use',
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+    return const SizedBox.shrink();
   }
 }
 
@@ -326,6 +220,7 @@ class SinglishTextField extends StatefulWidget {
 class _SinglishTextFieldState extends State<SinglishTextField> {
   late FocusNode _focusNode;
   bool _internalFocusNode = false;
+  final _sinhalaFormatter = SinhalaInputFormatter(enabled: false);
 
   @override
   void initState() {
@@ -365,14 +260,36 @@ class _SinglishTextFieldState extends State<SinglishTextField> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     Widget? effectiveSuffix = widget.decoration.suffixIcon;
     if (widget.showConvertBadge && widget.enabled && !widget.readOnly) {
-      final badge = SinhalaConvertSuffix(
-        controller: widget.controller,
-        onConverted: widget.onConverted,
-        isDark: isDark,
+      final badge = InkWell(
+        onTap: () => setState(() {
+          _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
+        }),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: _sinhalaFormatter.enabled
+                ? Colors.teal.withValues(alpha: 0.15)
+                : Colors.grey.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
+            ),
+          ),
+          child: Text(
+            _sinhalaFormatter.enabled ? 'සිං' : 'EN',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: _sinhalaFormatter.enabled
+                  ? Colors.teal.shade800
+                  : Colors.grey.shade700,
+            ),
+          ),
+        ),
       );
       if (effectiveSuffix != null) {
         effectiveSuffix = SingleChildScrollView(
@@ -411,26 +328,10 @@ class _SinglishTextFieldState extends State<SinglishTextField> {
       readOnly: widget.readOnly,
       style: widget.style,
       textAlign: widget.textAlign,
-      inputFormatters: widget.inputFormatters,
+      inputFormatters: [_sinhalaFormatter, ...?widget.inputFormatters],
     );
 
-    if (!widget.showSuggestionBanner || !widget.enabled || widget.readOnly) {
-      return textField;
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        textField,
-        SinhalaSuggestionBanner(
-          controller: widget.controller,
-          focusNode: _focusNode,
-          onApplied: widget.onConverted,
-          isDark: isDark,
-        ),
-      ],
-    );
+    return textField;
   }
 }
 
@@ -491,6 +392,7 @@ class SinglishTextFormField extends StatefulWidget {
 class _SinglishTextFormFieldState extends State<SinglishTextFormField> {
   late FocusNode _focusNode;
   bool _internalFocusNode = false;
+  final _sinhalaFormatter = SinhalaInputFormatter(enabled: false);
 
   @override
   void initState() {
@@ -530,14 +432,36 @@ class _SinglishTextFormFieldState extends State<SinglishTextFormField> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     Widget? effectiveSuffix = widget.decoration.suffixIcon;
     if (widget.showConvertBadge && widget.enabled && !widget.readOnly) {
-      final badge = SinhalaConvertSuffix(
-        controller: widget.controller,
-        onConverted: widget.onConverted,
-        isDark: isDark,
+      final badge = InkWell(
+        onTap: () => setState(() {
+          _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
+        }),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: _sinhalaFormatter.enabled
+                ? Colors.teal.withValues(alpha: 0.15)
+                : Colors.grey.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
+            ),
+          ),
+          child: Text(
+            _sinhalaFormatter.enabled ? 'සිං' : 'EN',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: _sinhalaFormatter.enabled
+                  ? Colors.teal.shade800
+                  : Colors.grey.shade700,
+            ),
+          ),
+        ),
       );
       if (effectiveSuffix != null) {
         effectiveSuffix = Row(
@@ -569,26 +493,10 @@ class _SinglishTextFormFieldState extends State<SinglishTextFormField> {
       readOnly: widget.readOnly,
       style: widget.style,
       textAlign: widget.textAlign,
-      inputFormatters: widget.inputFormatters,
+      inputFormatters: [_sinhalaFormatter, ...?widget.inputFormatters],
       autovalidateMode: widget.autovalidateMode,
     );
 
-    if (!widget.showSuggestionBanner || !widget.enabled || widget.readOnly) {
-      return formField;
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        formField,
-        SinhalaSuggestionBanner(
-          controller: widget.controller,
-          focusNode: _focusNode,
-          onApplied: widget.onConverted,
-          isDark: isDark,
-        ),
-      ],
-    );
+    return formField;
   }
 }

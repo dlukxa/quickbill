@@ -860,10 +860,13 @@ class ReceiptWidget extends StatelessWidget {
     }
 
     String paymentLabel = sale.paymentMethod.toUpperCase();
+    final isCredit = sale.paymentMethod.toLowerCase() == 'credit';
     if (sale.paymentMethod.toLowerCase() == 'cash') {
       paymentLabel = l10n.cash;
     } else if (sale.paymentMethod.toLowerCase() == 'card') {
       paymentLabel = l10n.card;
+    } else if (isCredit) {
+      paymentLabel = 'CREDIT (ණයට)';
     }
 
     return Column(
@@ -875,6 +878,16 @@ class ReceiptWidget extends StatelessWidget {
             Text(paymentLabel, style: ReceiptTheme.summaryValue(is58mm, isBold: true, settings: settings)),
           ],
         ),
+        if (isCredit) ...[
+          const SizedBox(height: 3),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Credit Amount (ණය මුදල):', style: ReceiptTheme.summaryLabel(is58mm, settings: settings)),
+              Text(sale.total.toStringAsFixed(2), style: ReceiptTheme.summaryValue(is58mm, isBold: true, settings: settings)),
+            ],
+          ),
+        ],
         if (sale.paymentMethod.toLowerCase() == 'cash' && effectiveCash != null) ...[
           const SizedBox(height: 3),
           Row(
