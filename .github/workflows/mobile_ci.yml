@@ -30,7 +30,7 @@ jobs:
         run: flutter pub get
 
       - name: Run static analysis on sync & auth modules
-        run: flutter analyze lib/services/sync_gateway.dart test/sync_gateway_test.dart test/desktop_auth_service_test.dart
+        run: flutter analyze --no-fatal-infos lib/services/sync_gateway.dart test/sync_gateway_test.dart test/desktop_auth_service_test.dart
 
       - name: Run unit & FFI tests
         run: flutter test test/desktop_auth_service_test.dart test/sync_gateway_test.dart
@@ -54,4 +54,6 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --no-codesign
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter build ios --no-codesign

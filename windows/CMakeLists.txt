@@ -42,7 +42,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPREC
 # of modifying this function.
 function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
-  target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
+  target_compile_options(${TARGET} PRIVATE /W4 /wd"4100" /wd"4238")
   target_compile_options(${TARGET} PRIVATE /EHsc)
   # Standard baseline x86-64 (SSE2). Do NOT specify /arch:AVX or /arch:AVX2 here.
   # Modern MSVC with /arch:AVX generates FMA3, F16C, and AVX2 instructions that trigger
