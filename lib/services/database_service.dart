@@ -37,7 +37,7 @@ import 'startup_logger.dart';
 
 class DatabaseService {
   static Database? _database;
-  static const int _databaseVersion = 33;
+  static const int _databaseVersion = 34;
   static final DatabaseService instance = DatabaseService._init();
   static final Map<String, List<String>> _tableColumnsCache = {};
 
@@ -498,6 +498,7 @@ class DatabaseService {
         normalized_terms TEXT,
         base_barcode TEXT,
         price REAL NOT NULL,
+        wholesale_price REAL,
         cost_price REAL,
         stock REAL NOT NULL DEFAULT 0.0,
         min_stock REAL DEFAULT 10.0,
@@ -1072,6 +1073,14 @@ class DatabaseService {
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     StartupLogger.log(
         'DatabaseService: Starting schema migration from v$oldVersion to v$newVersion');
+    if (oldVersion < 34) {
+      debugPrint('🚀 Migrating to Database v34: Adding wholesale_price to products');
+      try {
+        await db.execute('ALTER TABLE products ADD COLUMN wholesale_price REAL');
+      } catch (e) {
+        debugPrint('⚠️ products.wholesale_price may already exist: $e');
+      }
+    }
     if (oldVersion < 33) {
       debugPrint(
           '🚀 Migrating to Database v33: Multi-batch shared barcode & batch selling_price');
@@ -2645,7 +2654,7 @@ class DatabaseService {
           .map((item) => TaxInputItem(
                 productId: item.product?.id,
                 name: item.itemName,
-                quantity: item.quantity,
+                quantity: item.pricingQuantity,
                 unitPrice: item.itemPrice,
                 itemDiscount: item.discount,
                 taxStatus: item.taxStatus,

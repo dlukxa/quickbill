@@ -18,6 +18,12 @@ import '../reports/vat_report_screen.dart';
 import '../reports/inventory_report_screen.dart';
 import '../reports/category_dashboard_screen.dart';
 import '../../providers/expiry_provider.dart';
+import '../../providers/product_provider.dart';
+import '../../models/product.dart';
+import '../../widgets/inventory/dead_stock_report_dialog.dart';
+import '../../widgets/inventory/expiry_clearance_dialog.dart';
+import '../../widgets/inventory/stock_take_audit_dialog.dart';
+import '../../widgets/pos/shift_close_z_report_dialog.dart';
 import '../inventory/expiry_management_screen.dart';
 
 class DesktopDashboardView extends ConsumerStatefulWidget {
@@ -708,6 +714,43 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const VatReportScreen()));
                               }, isDark),
+                              _buildQuickChip(
+                                context,
+                                posL10n.isSi ? 'Z-Report (දවස අවසානය)' : 'Day Close Z-Report',
+                                Icons.summarize_rounded,
+                                () => ShiftCloseZReportDialog.show(context),
+                                isDark,
+                              ),
+                              _buildQuickChip(
+                                context,
+                                posL10n.isSi ? 'නොවිකිණෙන බඩු' : 'Dead Stock',
+                                Icons.hourglass_empty_rounded,
+                                () {
+                                  final prods = ref.read(productsProvider).valueOrNull ?? const <Product>[];
+                                  DeadStockReportDialog.show(context, prods);
+                                },
+                                isDark,
+                              ),
+                              _buildQuickChip(
+                                context,
+                                posL10n.isSi ? 'Expiry Clearance' : 'Expiry Clearance',
+                                Icons.event_busy_rounded,
+                                () {
+                                  final prods = ref.read(productsProvider).valueOrNull ?? const <Product>[];
+                                  ExpiryClearanceDialog.show(context, prods);
+                                },
+                                isDark,
+                              ),
+                              _buildQuickChip(
+                                context,
+                                posL10n.isSi ? 'තොග ගණන් (Audit)' : 'Stock Audit',
+                                Icons.fact_check_outlined,
+                                () {
+                                  final prods = ref.read(productsProvider).valueOrNull ?? const <Product>[];
+                                  StockTakeAuditDialog.show(context, prods);
+                                },
+                                isDark,
+                              ),
                             ],
                           ),
                         ],

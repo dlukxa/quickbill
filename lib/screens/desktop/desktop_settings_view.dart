@@ -17,6 +17,7 @@ import '../../services/cash_drawer_service.dart';
 import '../../services/export_service.dart';
 import '../../services/local_media_storage_service.dart';
 import '../../services/printing_service.dart';
+import '../../services/pos_sound_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/windows_update_service.dart';
 import '../../widgets/update_dialog.dart';
@@ -964,15 +965,15 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               value: settings.printerConnectionType,
               decoration: const InputDecoration(border: OutlineInputBorder()),
               items: const [
-                DropdownMenuItem(value: 'system', child: Text('System Printer (Windows/macOS Print Dialog / Driver)')),
+                DropdownMenuItem(value: 'system', child: Text('Direct Windows / USB Thermal Printer (Silent — No Print Dialog)')),
                 DropdownMenuItem(value: 'network', child: Text('Network / LAN ESC-POS Thermal Printer (Ethernet/WiFi IP)')),
-                DropdownMenuItem(value: 'bluetooth', child: Text('Bluetooth ESC-POS Printer')),
+                DropdownMenuItem(value: 'bluetooth', child: Text('Bluetooth ESC-POS Printer (Mobile / Fallback)')),
               ],
               onChanged: (val) {
                 if (val != null) notifier.updatePrinterConnectionType(val);
               },
             ),
-            if (settings.printerConnectionType == 'system') ...[
+            if (settings.printerConnectionType != 'network') ...[
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -984,12 +985,12 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                       decoration: const InputDecoration(
                         labelText: 'Installed POS / Windows Thermal Printer',
                         border: OutlineInputBorder(),
-                        helperText: 'Select your thermal printer for direct printing without print dialogs',
+                        helperText: 'Receipts print directly to this printer without opening the Windows print dialog',
                       ),
                       items: [
                         const DropdownMenuItem<String?>(
                           value: null,
-                          child: Text('System Default / Prompt with Dialog'),
+                          child: Text('Windows Default Printer (Auto Silent Direct Print)'),
                         ),
                         ..._systemPrinters.map((p) => DropdownMenuItem<String?>(
                           value: p.name,
@@ -997,6 +998,9 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                         )),
                       ],
                       onChanged: (val) {
+                        if (settings.printerConnectionType != 'system') {
+                          notifier.updatePrinterConnectionType('system');
+                        }
                         notifier.updateSelectedPrinterName(val);
                       },
                     ),
@@ -1048,16 +1052,34 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               onChanged: (val) => notifier.updateAutoPrintReceipt(val),
             ),
             SwitchListTile(
-              title: const Text('Kick Cash Drawer on Cash Sale Complete', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Opens the cash drawer once when a cash transaction finishes (turn off if your printer driver already kicks on print)'),
+              title: const Text('Auto-Open Cash Drawer on Cash Payment', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Opens the cash drawer once when you select/enter the cash amount given (or when completing a cash sale)'),
               value: settings.autoOpenCashDrawerOnSaleComplete,
               onChanged: (val) => notifier.updateAutoOpenCashDrawerOnSaleComplete(val),
             ),
             SwitchListTile(
-              title: const Text('Open Cash Drawer on Checkout Start (Optional)', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Opens the cash drawer when switching to or starting Cash checkout instead of waiting until sale completion'),
+              title: const Text('Open Cash Drawer Immediately on Checkout Open (Optional)', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Opens the cash drawer as soon as the checkout dialog opens instead of waiting for cash amount selection'),
               value: settings.autoOpenCashDrawerOnCashStart,
               onChanged: (val) => notifier.updateAutoOpenCashDrawerOnCashStart(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'බාර්කෝඩ් Scan ශබ්ද සංඥා (POS Beep Sounds)'
+                    : 'POS Barcode Scan Beep & Error Sounds',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'බාර්කෝඩ් scan කළ විට සාර්ථක/වැරදි ශබ්ද සංඥාවක් නිකුත් කරයි'
+                    : 'Plays audio feedback when a barcode scan succeeds or fails',
+              ),
+              value: PosSoundService.instance.isEnabled,
+              onChanged: (val) async {
+                await PosSoundService.instance.setEnabled(val);
+                if (mounted) setState(() {});
+              },
             ),
             const SizedBox(height: 24),
 
@@ -1628,7 +1650,26 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                     await BackupService.instance.createBackup(context);
                   },
                   icon: const Icon(Icons.save_rounded),
-                  label: const Text('Backup SQLite Database'),
+                  label: Text(
+                    ref.watch(settingsProvider).languageCode == 'si'
+                        ? 'SQLite Database Backup ගන්න (.db)'
+                        : 'Backup SQLite Database (.db)',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.orange.shade700,
+                    side: BorderSide(color: Colors.orange.withValues(alpha: 0.6)),
+                  ),
+                  onPressed: () async {
+                    await BackupService.instance.restoreBackup(context);
+                  },
+                  icon: const Icon(Icons.restore_rounded),
+                  label: Text(
+                    ref.watch(settingsProvider).languageCode == 'si'
+                        ? 'පරණ SQLite Database (.db) දාගන්න'
+                        : 'Restore SQLite Database (.db)',
+                  ),
                 ),
               ],
             ),
@@ -1736,9 +1777,151 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               error: (e, _) => Center(child: Text('Error: $e')),
             ),
           ]),
+          const SizedBox(height: 24),
+          _buildCashierSecurityCard(cardBg, borderColor, isDark),
         ],
       ),
     );
+  }
+
+  Widget _buildCashierSecurityCard(Color cardBg, Color borderColor, bool isDark) {
+    final settings = ref.watch(settingsProvider);
+    final notifier = ref.read(settingsProvider.notifier);
+    final isSi = settings.languageCode == 'si';
+    final capOptions = <double>[0, 5, 10, 15, 20, 50, 100];
+
+    return _buildCard(cardBg, borderColor, [
+      Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.amber.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.shield_rounded, color: Colors.amber, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSi ? 'කැෂියර් ආරක්ෂාව සහ Owner PIN පාලනය' : 'Cashier Security & Owner PIN Controls',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  isSi
+                      ? 'කැෂියර් වට්ටම් සීමා, ගත් මිල සැඟවීම සහ බිල් ඉවත් කිරීමේ Owner PIN අවසර පාලනය කරන්න'
+                      : 'Limit cashier discounts, hide cost/profit margins, and protect bill voids with Owner PIN',
+                  style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
+                ),
+              ],
+            ),
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.vpn_key_rounded, size: 15),
+            label: Text(isSi ? 'Owner PIN වෙනස් කරන්න' : 'Change Owner PIN'),
+            onPressed: () {
+              final ctrl = TextEditingController(text: settings.ownerSecurityPin);
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(isSi ? 'Owner Override PIN' : 'Set Owner Override PIN'),
+                  content: TextField(
+                    controller: ctrl,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: isSi ? 'අලුත් PIN අංකය (ඉලක්කම් 4-6)' : 'New PIN (4-6 digits)',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                    ElevatedButton(
+                      onPressed: () async {
+                        if (ctrl.text.trim().length >= 4) {
+                          await notifier.setCashierSecurity(ownerSecurityPin: ctrl.text.trim());
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        }
+                      },
+                      child: const Text('Save PIN'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      const Divider(),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSi ? 'කැෂියර්ට දිය හැකි උපරිම වට්ටම (%)' : 'Max Cashier Discount Limit (%)',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+                Text(
+                  isSi
+                      ? 'මෙම සීමාව ඉක්මවා වට්ටම් දෙන විට Owner PIN ඉල්ලයි (100% = සීමාවක් නැත)'
+                      : 'Discounts above this percentage require Owner PIN approval (100% = unlimited)',
+                  style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Wrap(
+            spacing: 6,
+            children: capOptions.map((pct) {
+              final selected = (settings.maxCashierDiscountPercent - pct).abs() < 0.1;
+              return ChoiceChip(
+                label: Text(pct == 100 ? (isSi ? 'සීමා නැත' : 'Unlimited') : '${pct.toInt()}%'),
+                selected: selected,
+                selectedColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
+                onSelected: (_) => notifier.setCashierSecurity(maxCashierDiscountPercent: pct),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          isSi ? 'කැෂියර්ට ගත් මිල (Cost Price) සහ ලාභය හංගන්න' : 'Hide Cost Price & Stock Valuation from Cashiers',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          isSi
+              ? 'Staff / Cashier ගිණුමෙන් ලොග් වූ විට තොග වටිනාකම සහ ගත් මිල ••• ලෙස සඟවයි'
+              : 'Masks cost prices and inventory cost valuation when logged in as Staff/Cashier',
+        ),
+        value: settings.hideCostPriceFromCashier,
+        onChanged: (v) => notifier.setCashierSecurity(hideCostPriceFromCashier: v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          isSi ? 'බිල සම්පූර්ණයෙන් ඉවත් කිරීමට Owner PIN අනිවාර්ය කරන්න' : 'Require Owner PIN to Clear / Void Bill',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          isSi
+              ? 'කැෂියර් කෙනෙක් Clear All ඔබා බිල ඉවත් කිරීමට පෙර Owner PIN අනුමැතිය ඉල්ලයි'
+              : 'Requires Owner PIN before a cashier can clear or void an active cart',
+        ),
+        value: settings.requireOwnerPinForVoid,
+        onChanged: (v) => notifier.setCashierSecurity(requireOwnerPinForVoid: v),
+      ),
+    ]);
   }
 
   void _openAddEmployeeDialog(BuildContext context) {

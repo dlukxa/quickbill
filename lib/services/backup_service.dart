@@ -208,6 +208,22 @@ class BackupService {
       final backupPath = result.files.single.path!;
       final backupFile = File(backupPath);
 
+      // Verify the selected file is a genuine SQLite 3 database before touching live data
+      final headerBytes = await backupFile.openRead(0, 16).fold<List<int>>([], (a, b) => a..addAll(b));
+      final isSqlite = headerBytes.length >= 15 &&
+          String.fromCharCodes(headerBytes.take(15)) == 'SQLite format 3';
+      if (!isSqlite) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Invalid file: Please select a valid QuickBill SQLite (.db) backup file.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
       // Confirm dialog
       if (!context.mounted) return;
       

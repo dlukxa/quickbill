@@ -253,6 +253,36 @@ void main() {
       expect(result.barcode, '479201900101');
       expect(result.product?.id, 101);
     });
+
+    test('8. Barcode multiplier parses prefix/arm syntax and adds multiplied quantity', () async {
+      final prefix = PosBarcodeService.parseMultiplierInput('5*479201900101');
+      expect(prefix.isArmOnly, isFalse);
+      expect(prefix.quantity, 5.0);
+      expect(prefix.barcode, '479201900101');
+
+      final arm = PosBarcodeService.parseMultiplierInput('12*');
+      expect(arm.isArmOnly, isTrue);
+      expect(arm.quantity, 12.0);
+      expect(arm.barcode, isEmpty);
+
+      final mockRef = _MockWidgetRef(container);
+      final result = await PosBarcodeService.instance.processBarcodeScan(
+        barcode: prefix.barcode,
+        ref: mockRef,
+        quantity: prefix.quantity,
+        playSound: false,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.quantityAdded, 5.0);
+      expect(result.totalQuantityInCart, 5.0);
+      expect(result.message, contains('×5'));
+
+      final cart = container.read(cartProvider);
+      expect(cart.length, 1);
+      expect(cart[0].quantity, 5.0);
+      expect(cart[0].total, 2250.0);
+    });
   });
 }
 

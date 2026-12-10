@@ -586,10 +586,10 @@ class PosL10n {
 
   // ─── Sales & Inventory CSV Import ───
   String get importSalesCsv => isSi
-      ? 'බිල්පත් CSV ගන්න'
+      ? 'බිල්පත් Upload (Excel/CSV/PDF)'
       : isTa
-          ? 'விற்பனை CSV இறக்குமதி'
-          : 'Import Sales CSV';
+          ? 'விற்பனை பதிவேற்றம் (Excel/CSV)'
+          : 'Upload Invoices (Excel/CSV/PDF)';
 
   String get csvTargetInventory => isSi
       ? 'බඩු තොගය (Inventory)'
@@ -598,22 +598,22 @@ class PosL10n {
           : 'Inventory Items';
 
   String get csvTargetSales => isSi
-      ? 'විකුණුම් බිල්පත් (Sales)'
+      ? 'විකුණුම් බිල්පත් (Invoices)'
       : isTa
-          ? 'விற்பனை பில்கள் (Sales)'
+          ? 'விற்பனை பில்கள் (Invoices)'
           : 'Sales / Invoices';
 
   String get salesCsvWizardTitle => isSi
-      ? 'විකුණුම් සහ බිල්පත් CSV ඇතුළත් කිරීම'
+      ? 'විකුණුම් සහ බිල්පත් Upload (Excel / CSV / PDF)'
       : isTa
-          ? 'விற்பனை மற்றும் பில் CSV இறக்குமதி'
-          : 'Sales & Invoices CSV Import';
+          ? 'விற்பனை மற்றும் பில் பதிவேற்றம் (Excel/CSV/PDF)'
+          : 'Upload Sales & Invoices (Excel / CSV / JSON / PDF)';
 
   String get salesCsvWizardSubtitle => isSi
-      ? 'පැරණි බිල්පත් හෝ වෙනත් POS බිල්පත් එකවර පද්ධතියට ගන්න'
+      ? 'Excel (.xlsx), CSV, JSON හෝ PDF බිල්පත් එකවර පද්ධතියට ගන්න'
       : isTa
-          ? 'பழைய விற்பனை பில்களை மொத்தமாக கணினியில் சேர்க்கவும்'
-          : 'Import historical bills & invoices • Auto bill grouping';
+          ? 'Excel, CSV, JSON அல்லது PDF பில்களை மொத்தமாக கணினியில் சேர்க்கவும்'
+          : 'Import historical bills from Excel (.xlsx), CSV, JSON, or PDF • Auto bill grouping';
 
   String get salesCsvDeductStockTitle => isSi
       ? 'දැනට කඩේ තියෙන බඩු තොගයෙන් අඩු කරන්න (Stock Deduct)'
@@ -632,6 +632,37 @@ class PosL10n {
       : isTa
           ? 'விற்பனை பில்களைப் பார்க்கவும்'
           : 'View Imported Bills in Sales';
+
+  // ─── Clear Cart Confirmation & Scan Multiplier ───
+  String get clearBillBtn => isSi
+      ? 'සියල්ල ඉවත් කරන්න'
+      : isTa
+          ? 'அனைத்தையும் நீக்கு'
+          : 'Clear All';
+
+  String get clearCartConfirmTitle => isSi
+      ? 'බිල සම්පූර්ණයෙන් හිස් කරන්නද?'
+      : isTa
+          ? 'பில்லை முழுமையாக அழிக்கவா?'
+          : 'Clear All Items from Bill?';
+
+  String clearCartConfirmMessage(int count) => isSi
+      ? 'දැනට බිලට දමා ඇති භාණ්ඩ $count ම ඇත්තටම ඉවත් කරන්නද?'
+      : isTa
+          ? 'தற்போது பில்லில் உள்ள $count பொருட்களையும் நிச்சயமாக நீக்கவா?'
+          : 'Are you sure you really want to remove all $count items from this bill?';
+
+  String get confirmClearAll => isSi
+      ? 'ඔව්, සියල්ල ඉවත් කරන්න'
+      : isTa
+          ? 'ஆம், அனைத்தையும் நீக்கு'
+          : 'Yes, Clear All';
+
+  String get scanMultiplierTooltip => isSi
+      ? 'ඊළඟ ස්කෑන් ගුණකය (උදා: ×2, ×5 හෝ 5* ස්කෑන්)'
+      : isTa
+          ? 'அடுத்த ஸ்கேன் பெருக்கி (எ.கா: ×2, ×5)'
+          : 'Next Scan Multiplier (e.g. ×2, ×5 or type 5* then scan)';
 }
 
 /// Specialized receipt localization engine supporting Sinhala, English, Tamil, and Bilingual formatting.

@@ -1,6 +1,6 @@
 name: quickbill
 description: Phone-based POS system for small shops
-version: 1.1.0+14
+version: 1.1.1+15
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -56,6 +56,8 @@ dependencies:
   file_picker: ^8.1.0        # File selection for restore
   url_launcher: ^6.3.2
   csv: ^6.0.0                # CSV generation and parsing
+  archive: ^4.0.9            # Native .xlsx ZIP & PDF stream decompression
+  xml: ^6.6.1                # Native .xlsx worksheet XML parsing
   crypto: ^3.0.7
   flutter_local_notifications: ^17.0.0
   qr_flutter: ^4.1.0

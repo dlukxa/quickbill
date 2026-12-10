@@ -15,6 +15,7 @@ import '../utils/formatters.dart';
 import '../utils/pos_l10n.dart';
 import '../providers/preference_provider.dart';
 import 'local_media_storage_service.dart';
+import 'printing_service.dart';
 import 'receipt_image_generator.dart';
 
 class PdfService {
@@ -797,7 +798,7 @@ class PdfService {
               pw.SizedBox(height: 1.5),
               pw.Center(
                 child: pw.Text(
-                  'QuickBill POS',
+                  'QBPOS.UNIO.LK',
                   style: pw.TextStyle(fontSize: smallFontSize, color: PdfColors.grey700),
                   textAlign: pw.TextAlign.center,
                 ),
@@ -1339,7 +1340,7 @@ class PdfService {
               pw.SizedBox(height: 2),
               pw.Center(
                 child: pw.Text(
-                  'Powered by QuickBill POS',
+                  'QBPOS.UNIO.LK',
                   style: pw.TextStyle(fontSize: smallFontSize, color: PdfColors.grey700),
                   textAlign: pw.TextAlign.center,
                 ),
@@ -1400,8 +1401,18 @@ class PdfService {
       change: change,
     );
 
+    final pdfBytes = await doc.save();
+    if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+      await PrintingService.instance.directPrintPdfBytes(
+        pdfBytes: pdfBytes,
+        jobName: 'Receipt_${sale.billNumber}',
+        settings: settings,
+      );
+      return;
+    }
+
     await Printing.layoutPdf(
-      onLayout: (PdfPageFormat format) async => doc.save(),
+      onLayout: (PdfPageFormat format) async => pdfBytes,
       name: 'Receipt_${sale.billNumber}',
       dynamicLayout: false,
     );
@@ -1595,7 +1606,7 @@ class PdfService {
                   pw.Text(footer, style: const pw.TextStyle(fontSize: 12)),
                   pw.SizedBox(height: 10),
                   pw.Divider(color: PdfColors.grey300),
-                  pw.Text('Powered by QuickBill POS', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey500)),
+                  pw.Text('QBPOS.UNIO.LK', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey500)),
                 ],
               ),
             ),
@@ -1604,8 +1615,18 @@ class PdfService {
       ),
     );
 
+    final pdfBytes = await doc.save();
+    if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+      await PrintingService.instance.directPrintPdfBytes(
+        pdfBytes: pdfBytes,
+        jobName: 'Invoice_${sale.billNumber}',
+        settings: settings,
+      );
+      return;
+    }
+
     await Printing.layoutPdf(
-      onLayout: (PdfPageFormat format) async => doc.save(),
+      onLayout: (PdfPageFormat format) async => pdfBytes,
       name: 'Invoice_${sale.billNumber}',
       dynamicLayout: false,
     );

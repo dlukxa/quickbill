@@ -11,6 +11,7 @@ class Product {
   final String? normalizedTerms; // NEW: Precomputed search tokens for sub-ms search
   final String? baseBarcode;  // Renamed from barcode
   final double price;
+  final double? wholesalePrice; // Optional wholesale/bulk selling price
   final double? costPrice;
   final double stock;  // For non-batch products only
   final double minStock;
@@ -52,6 +53,7 @@ class Product {
     this.normalizedTerms,
     this.baseBarcode,
     required this.price,
+    this.wholesalePrice,
     this.costPrice,
     this.stock = 0.0,
     this.minStock = 10.0,
@@ -225,6 +227,7 @@ class Product {
       'normalized_terms': normalizedTerms,
       'base_barcode': baseBarcode,
       'price': price,
+      'wholesale_price': wholesalePrice,
       'cost_price': costPrice,
       'stock': stock,
       'min_stock': minStock,
@@ -263,6 +266,9 @@ class Product {
       normalizedTerms: map['normalized_terms'] as String?,
       baseBarcode: map['base_barcode'] as String?,
       price: (map['price'] as num?)?.toDouble() ?? 0.0,
+      wholesalePrice: map['wholesale_price'] != null
+          ? (map['wholesale_price'] as num).toDouble()
+          : null,
       costPrice: map['cost_price'] != null 
         ? (map['cost_price'] as num).toDouble() 
         : null,
@@ -310,6 +316,7 @@ class Product {
       'normalized_terms': normalizedTerms,
       'base_barcode': baseBarcode,
       'price': price,
+      'wholesale_price': wholesalePrice,
       'cost_price': costPrice,
       'stock': stock,
       'min_stock': minStock,
@@ -345,6 +352,7 @@ class Product {
     String? normalizedTerms,
     String? baseBarcode,
     double? price,
+    double? wholesalePrice,
     double? costPrice,
     double? stock,
     double? minStock,
@@ -381,6 +389,7 @@ class Product {
       normalizedTerms: normalizedTerms ?? this.normalizedTerms,
       baseBarcode: baseBarcode ?? this.baseBarcode,
       price: price ?? this.price,
+      wholesalePrice: wholesalePrice ?? this.wholesalePrice,
       costPrice: costPrice ?? this.costPrice,
       stock: stock ?? this.stock,
       minStock: minStock ?? this.minStock,

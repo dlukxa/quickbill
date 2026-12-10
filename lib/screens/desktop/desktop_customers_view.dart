@@ -11,6 +11,7 @@ import '../../models/sale.dart';
 import '../../providers/customer_provider.dart';
 import '../../providers/customer_insights_provider.dart';
 import '../../providers/preference_provider.dart';
+import '../../services/printing_service.dart';
 import '../../services/sync_service.dart';
 import '../../utils/pos_l10n.dart';
 import '../../utils/region_utils.dart';
@@ -697,10 +698,26 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
                           if (!cleanPhone.startsWith('94') && cleanPhone.startsWith('0')) {
                             cleanPhone = '94${cleanPhone.substring(1)}';
                           }
-                          launchUrl(Uri.parse('https://wa.me/$cleanPhone'));
+                          final settings = ref.read(settingsProvider);
+                          if (hasDebt) {
+                            final debtStr =
+                                '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}';
+                            final reminder = settings.languageCode == 'si'
+                                ? 'ආයුබෝවන් ${customer.name} මහත්මයා/මහත්මිය, ${settings.shopName} වෙතින් කාරුණික මතක් කිරීමකි. ඔබගේ ඉතිරි ණය මුදල $debtStr ක් ඇත. ස්තුතියි!'
+                                : 'Hello ${customer.name}, friendly reminder from ${settings.shopName}: your current credit balance is $debtStr. Thank you!';
+                            launchUrl(
+                              Uri.parse('https://wa.me/$cleanPhone?text=${Uri.encodeComponent(reminder)}'),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          } else {
+                            launchUrl(
+                              Uri.parse('https://wa.me/$cleanPhone'),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          }
                         },
                         icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16, color: Colors.green),
-                        label: const Text('WhatsApp'),
+                        label: Text(hasDebt ? 'WhatsApp Reminder' : 'WhatsApp'),
                       ),
                     ),
                   ],
@@ -829,72 +846,95 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
   void _showRecordPaymentDialog(BuildContext context, Customer customer) {
     final amountController = TextEditingController(text: customer.totalDebt.toStringAsFixed(0));
     final noteController = TextEditingController();
+    bool printReceipt = true;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Record Debt Payment', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Customer: ${customer.name}',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              Text(
-                'Outstanding: ${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}',
-                style: const TextStyle(color: AppTheme.errorRed),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: amountController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Payment Amount (${globalAppRegion.currencySymbol})',
-                  border: const OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: Text('Record Debt Payment', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Customer: ${customer.name}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-              ),
-              const SizedBox(height: 12),
-              SinglishTextField(
-                controller: noteController,
-                decoration: const InputDecoration(
-                  labelText: 'Note (Optional, e.g. Cash, Bank Transfer)',
-                  border: OutlineInputBorder(),
+                Text(
+                  'Outstanding: ${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}',
+                  style: const TextStyle(color: AppTheme.errorRed),
                 ),
-              ),
-            ],
+                const SizedBox(height: 16),
+                TextField(
+                  controller: amountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Payment Amount (${globalAppRegion.currencySymbol})',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SinglishTextField(
+                  controller: noteController,
+                  decoration: const InputDecoration(
+                    labelText: 'Note (Optional, e.g. Cash, Bank Transfer)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: printReceipt,
+                  onChanged: (v) => setModalState(() => printReceipt = v ?? true),
+                  title: const Text('Print Credit Payment Receipt', style: TextStyle(fontSize: 13)),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final amount = double.tryParse(amountController.text.trim());
+                if (amount == null || amount <= 0) return;
+                final prevDebt = customer.totalDebt;
+                final remainingDebt = (prevDebt - amount).clamp(0.0, double.infinity);
+
+                final payment = CustomerPayment(
+                  customerId: customer.id!,
+                  amount: amount,
+                  paymentDate: DateTime.now(),
+                  note: noteController.text.trim().isEmpty ? null : noteController.text.trim(),
+                );
+
+                await ref.read(customerActionsProvider).recordPayment(payment);
+                if (printReceipt) {
+                  await PrintingService.instance.printCreditPaymentReceipt(
+                    customerName: customer.name,
+                    customerPhone: customer.phone,
+                    previousBalance: prevDebt,
+                    amountPaid: amount,
+                    remainingBalance: remainingDebt,
+                    note: payment.note,
+                    settings: ref.read(settingsProvider),
+                  );
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                widget.onUpdated();
+                setState(() {});
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryGreen),
+              child: const Text('Confirm Payment', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final amount = double.tryParse(amountController.text.trim());
-              if (amount == null || amount <= 0) return;
-
-              final payment = CustomerPayment(
-                customerId: customer.id!,
-                amount: amount,
-                paymentDate: DateTime.now(),
-                note: noteController.text.trim().isEmpty ? null : noteController.text.trim(),
-              );
-
-              await ref.read(customerActionsProvider).recordPayment(payment);
-              if (ctx.mounted) Navigator.pop(ctx);
-              widget.onUpdated();
-              setState(() {});
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryGreen),
-            child: const Text('Confirm Payment', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
       ),
     );
   }

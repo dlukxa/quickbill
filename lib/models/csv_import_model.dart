@@ -6,6 +6,7 @@ enum CsvColumnType {
   name,
   nameSinhala,
   nameEnglish,
+  searchAliases,
   barcode,
   sellingPrice,
   costPrice,
@@ -14,6 +15,19 @@ enum CsvColumnType {
   category,
   unit,
   expiryDate,
+  batchNumber,
+  batchBarcode,
+  productionDate,
+  batchSupplier,
+  allowLoose,
+  allowPack,
+  packPrice,
+  packCostPrice,
+  packSize,
+  packUnit,
+  packSizeUnit,
+  taxStatus,
+  customTaxRate,
   ignore;
 
   String get label {
@@ -24,6 +38,8 @@ enum CsvColumnType {
         return 'Sinhala Name';
       case CsvColumnType.nameEnglish:
         return 'English Name';
+      case CsvColumnType.searchAliases:
+        return 'Search Aliases';
       case CsvColumnType.barcode:
         return 'Barcode / SKU';
       case CsvColumnType.sellingPrice:
@@ -40,6 +56,32 @@ enum CsvColumnType {
         return 'Unit (pcs, kg, etc.)';
       case CsvColumnType.expiryDate:
         return 'Expiry Date';
+      case CsvColumnType.batchNumber:
+        return 'Batch Number';
+      case CsvColumnType.batchBarcode:
+        return 'Batch Barcode';
+      case CsvColumnType.productionDate:
+        return 'Production / Mfg Date';
+      case CsvColumnType.batchSupplier:
+        return 'Batch Supplier';
+      case CsvColumnType.allowLoose:
+        return 'Allow Loose Mode';
+      case CsvColumnType.allowPack:
+        return 'Allow Pack Mode';
+      case CsvColumnType.packPrice:
+        return 'Pack Selling Price';
+      case CsvColumnType.packCostPrice:
+        return 'Pack Cost Price';
+      case CsvColumnType.packSize:
+        return 'Pack Size';
+      case CsvColumnType.packUnit:
+        return 'Pack Unit';
+      case CsvColumnType.packSizeUnit:
+        return 'Pack Size Unit';
+      case CsvColumnType.taxStatus:
+        return 'Tax / VAT Status';
+      case CsvColumnType.customTaxRate:
+        return 'Custom VAT Rate (%)';
       case CsvColumnType.ignore:
         return 'Ignore Column';
     }
@@ -53,6 +95,8 @@ enum CsvColumnType {
         return Icons.translate_rounded;
       case CsvColumnType.nameEnglish:
         return Icons.language_rounded;
+      case CsvColumnType.searchAliases:
+        return Icons.search_rounded;
       case CsvColumnType.barcode:
         return Icons.qr_code_scanner_rounded;
       case CsvColumnType.sellingPrice:
@@ -69,6 +113,22 @@ enum CsvColumnType {
         return Icons.straighten_outlined;
       case CsvColumnType.expiryDate:
         return Icons.event_outlined;
+      case CsvColumnType.batchNumber:
+      case CsvColumnType.batchBarcode:
+      case CsvColumnType.productionDate:
+      case CsvColumnType.batchSupplier:
+        return Icons.layers_outlined;
+      case CsvColumnType.allowLoose:
+      case CsvColumnType.allowPack:
+      case CsvColumnType.packPrice:
+      case CsvColumnType.packCostPrice:
+      case CsvColumnType.packSize:
+      case CsvColumnType.packUnit:
+      case CsvColumnType.packSizeUnit:
+        return Icons.inventory_outlined;
+      case CsvColumnType.taxStatus:
+      case CsvColumnType.customTaxRate:
+        return Icons.receipt_long_outlined;
       case CsvColumnType.ignore:
         return Icons.block_outlined;
     }
@@ -156,6 +216,7 @@ class CsvParsedRow {
   final List<String> warningMessages;
   final bool isExisting;
   final Product? existingProduct;
+  final Map<String, dynamic>? batchData;
 
   const CsvParsedRow({
     required this.rowIndex,
@@ -166,6 +227,7 @@ class CsvParsedRow {
     this.warningMessages = const [],
     this.isExisting = false,
     this.existingProduct,
+    this.batchData,
   });
 
   bool get isValid => status == CsvRowValidationStatus.valid || status == CsvRowValidationStatus.warning;
@@ -178,6 +240,7 @@ class CsvParsedRow {
     List<String>? warningMessages,
     bool? isExisting,
     Product? existingProduct,
+    Map<String, dynamic>? batchData,
   }) {
     return CsvParsedRow(
       rowIndex: rowIndex,
@@ -188,6 +251,7 @@ class CsvParsedRow {
       warningMessages: warningMessages ?? this.warningMessages,
       isExisting: isExisting ?? this.isExisting,
       existingProduct: existingProduct ?? this.existingProduct,
+      batchData: batchData ?? this.batchData,
     );
   }
 }

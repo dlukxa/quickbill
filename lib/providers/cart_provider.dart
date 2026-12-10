@@ -60,9 +60,9 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
         if (discountRule != null) {
           if (discountRule.discountType == 'percentage') {
-            state[existingIndex].discount = (item.itemPrice * state[existingIndex].quantity * (discountRule.discountValue / 100));
+            state[existingIndex].discount = (item.itemPrice * state[existingIndex].pricingQuantity * (discountRule.discountValue / 100));
           } else {
-            state[existingIndex].discount = discountRule.discountValue * state[existingIndex].quantity;
+            state[existingIndex].discount = discountRule.discountValue * state[existingIndex].pricingQuantity;
           }
         }
       }
@@ -178,9 +178,9 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
           final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
           if (discountRule != null) {
             if (discountRule.discountType == 'percentage') {
-              state[idx].discount = (item.itemPrice * quantity * (discountRule.discountValue / 100));
+              state[idx].discount = (item.itemPrice * item.pricingQuantity * (discountRule.discountValue / 100));
             } else {
-              state[idx].discount = discountRule.discountValue * quantity;
+              state[idx].discount = discountRule.discountValue * item.pricingQuantity;
             }
           }
         }
@@ -213,9 +213,9 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
         if (discountRule != null) {
           if (discountRule.discountType == 'percentage') {
-            state[idx].discount = (item.itemPrice * item.quantity * (discountRule.discountValue / 100));
+            state[idx].discount = (item.itemPrice * item.pricingQuantity * (discountRule.discountValue / 100));
           } else {
-            state[idx].discount = discountRule.discountValue * item.quantity;
+            state[idx].discount = discountRule.discountValue * item.pricingQuantity;
           }
         }
       }
@@ -380,7 +380,7 @@ final cartTaxBreakdownProvider = Provider<TaxBreakdown>((ref) {
     return TaxInputItem(
       productId: item.product?.id,
       name: item.itemName,
-      quantity: item.quantity,
+      quantity: item.pricingQuantity,
       unitPrice: item.itemPrice,
       itemDiscount: item.discount,
       taxStatus: item.taxStatus,

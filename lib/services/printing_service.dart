@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../models/sale.dart';
 import '../models/sale_item.dart';
@@ -150,6 +152,73 @@ class PrintingService {
   // DESKTOP / DIRECT WINDOWS PRINTING
   // ==========================================
 
+  /// Selects the best desktop printer without prompting the OS print dialog:
+  /// 1. Exact or case-insensitive match for [selectedPrinterName] (by name or url)
+  /// 2. OS default printer (`isDefault == true`)
+  /// 3. First available installed printer
+  static Printer? pickPreferredPrinter(
+    List<Printer> printers,
+    String? selectedPrinterName,
+  ) {
+    if (printers.isEmpty) return null;
+
+    final target = selectedPrinterName?.trim().toLowerCase() ?? '';
+    if (target.isNotEmpty) {
+      for (final p in printers) {
+        if (p.name.trim().toLowerCase() == target ||
+            p.url.trim().toLowerCase() == target) {
+          return p;
+        }
+      }
+    }
+
+    for (final p in printers) {
+      if (p.isDefault && p.isAvailable) return p;
+    }
+    for (final p in printers) {
+      if (p.isDefault) return p;
+    }
+    for (final p in printers) {
+      if (p.isAvailable) return p;
+    }
+    return printers.first;
+  }
+
+  /// Prints PDF bytes silently to the app-selected desktop printer (or OS default
+  /// printer) without opening the Windows/macOS system print dialog.
+  /// Falls back to [Printing.layoutPdf] only if no OS printer is installed or
+  /// direct printing is rejected by the OS spooler.
+  Future<bool> directPrintPdfBytes({
+    required Uint8List pdfBytes,
+    required String jobName,
+    AppSettings? settings,
+  }) async {
+    try {
+      final printers = await Printing.listPrinters();
+      final targetPrinter =
+          pickPreferredPrinter(printers, settings?.selectedPrinterName);
+
+      if (targetPrinter != null) {
+        final printed = await Printing.directPrintPdf(
+          printer: targetPrinter,
+          onLayout: (format) async => pdfBytes,
+          name: jobName,
+          dynamicLayout: false,
+        );
+        if (printed) return true;
+      }
+    } catch (e) {
+      debugPrint('Direct desktop print error (falling back to dialog): $e');
+    }
+
+    await Printing.layoutPdf(
+      onLayout: (format) async => pdfBytes,
+      name: jobName,
+      dynamicLayout: false,
+    );
+    return false;
+  }
+
   Future<void> printDesktopReceipt(
     Sale sale,
     List<SaleItem> items,
@@ -185,29 +254,101 @@ class PrintingService {
         pdfBytes = await doc.save();
       }
 
-      if (settings.selectedPrinterName != null && settings.selectedPrinterName!.isNotEmpty) {
-        final printers = await Printing.listPrinters();
-        final match = printers.where((p) => p.name == settings.selectedPrinterName || p.url == settings.selectedPrinterName);
-        if (match.isNotEmpty) {
-          await Printing.directPrintPdf(
-            printer: match.first,
-            onLayout: (format) async => pdfBytes,
-            name: 'Receipt_${sale.billNumber}',
-            dynamicLayout: false,
-          );
-          return;
-        }
-      }
-
-      // Fallback to system layout dialog if specific printer not found
-      await Printing.layoutPdf(
-        onLayout: (format) async => pdfBytes,
-        name: 'Receipt_${sale.billNumber}',
-        dynamicLayout: false,
+      await directPrintPdfBytes(
+        pdfBytes: pdfBytes,
+        jobName: 'Receipt_${sale.billNumber}',
+        settings: settings,
       );
     } catch (e) {
       debugPrint('Desktop direct print error: $e');
     }
+  }
+
+  /// Prints a compact thermal receipt when a customer settles or partially pays
+  /// their credit (ණය) balance.
+  Future<void> printCreditPaymentReceipt({
+    required String customerName,
+    String? customerPhone,
+    required double previousBalance,
+    required double amountPaid,
+    required double remainingBalance,
+    String? note,
+    required AppSettings settings,
+  }) async {
+    final widthMm = settings.is58mm ? 58.0 : 80.0;
+    final pageFormat = PdfPageFormat(
+      widthMm * PdfPageFormat.mm,
+      double.infinity,
+      marginAll: 4 * PdfPageFormat.mm,
+    );
+    final doc = pw.Document();
+    final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+
+    pw.Widget kv(String k, String v, {bool bold = false}) {
+      final st = pw.TextStyle(
+        fontSize: 9,
+        fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+      );
+      return pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 2),
+        child: pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          children: [pw.Text(k, style: st), pw.Text(v, style: st)],
+        ),
+      );
+    }
+
+    doc.addPage(
+      pw.Page(
+        pageFormat: pageFormat,
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Center(
+              child: pw.Text(
+                settings.shopName.toUpperCase(),
+                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+              ),
+            ),
+            pw.Center(
+              child: pw.Text(
+                'CREDIT PAYMENT RECEIPT',
+                style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+              ),
+            ),
+            pw.Center(child: pw.Text(nowStr, style: const pw.TextStyle(fontSize: 8))),
+            pw.Divider(thickness: 0.7),
+            kv('Customer', customerName, bold: true),
+            if (customerPhone != null && customerPhone.isNotEmpty)
+              kv('Phone', customerPhone),
+            pw.Divider(thickness: 0.5),
+            kv('Previous Balance', Formatters.currency(previousBalance)),
+            kv('Amount Paid', Formatters.currency(amountPaid), bold: true),
+            kv(
+              'Remaining Balance',
+              Formatters.currency(remainingBalance.clamp(0.0, double.infinity)),
+              bold: true,
+            ),
+            if (note != null && note.trim().isNotEmpty) ...[
+              pw.Divider(thickness: 0.5),
+              pw.Text('Note: $note', style: const pw.TextStyle(fontSize: 8.5)),
+            ],
+            pw.SizedBox(height: 10),
+            pw.Center(
+              child: pw.Text('Thank you! • QBPOS.UNIO.LK',
+                  style: const pw.TextStyle(fontSize: 8)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final bytes = await doc.save();
+    await directPrintPdfBytes(
+      pdfBytes: bytes,
+      jobName: 'CreditPayment_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}',
+      settings: settings,
+    );
   }
 
   // ==========================================
@@ -524,7 +665,7 @@ class PrintingService {
     if (settings.receiptFooter.isNotEmpty) {
       await _bluetooth.printCustom(settings.receiptFooter, 1, 1);
     }
-    await _bluetooth.printCustom('Powered by QuickBill POS', 0, 1);
+    await _bluetooth.printCustom('QBPOS.UNIO.LK', 0, 1);
     await _bluetooth.printCustom('* ${sale.billNumber} *', 1, 1);
     await _bluetooth.write('\n\n\n'); // Feed paper
     await _bluetooth.paperCut();
@@ -578,7 +719,7 @@ class PrintingService {
       await _bluetooth.printCustom('--------------------------------', 1, 1);
     }
     
-    await _bluetooth.printCustom('Powered by QuickBill POS', 0, 1);
+    await _bluetooth.printCustom('QBPOS.UNIO.LK', 0, 1);
     await _bluetooth.write('\n\n\n');
     await _bluetooth.paperCut();
   }

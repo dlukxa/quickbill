@@ -385,6 +385,19 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                                 );
                               } else if (val == 'call' && supplier.phone != null) {
                                 launchUrl(Uri.parse('tel:${supplier.phone}'));
+                              } else if (val == 'whatsapp' && supplier.phone != null) {
+                                String digits = supplier.phone!.replaceAll(RegExp(r'[^0-9]'), '');
+                                if (digits.startsWith('0') && digits.length == 10) {
+                                  digits = '94${digits.substring(1)}';
+                                }
+                                final shopName = ref.read(settingsProvider).shopName;
+                                final msg = Uri.encodeComponent(
+                                  'Hello ${supplier.name}, contacting you from $shopName regarding stock order / account details.',
+                                );
+                                launchUrl(
+                                  Uri.parse('https://wa.me/$digits?text=$msg'),
+                                  mode: LaunchMode.externalApplication,
+                                );
                               } else if (val == 'delete' && supplier.id != null) {
                                 _confirmDeleteSupplier(context, supplier.id!);
                               }
@@ -393,6 +406,8 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
                               const PopupMenuItem(value: 'po', child: Row(children: [Icon(Icons.post_add_rounded, size: 18), SizedBox(width: 8), Text('Create PO / GRN')])),
                               const PopupMenuItem(value: 'return', child: Row(children: [Icon(Icons.assignment_return_outlined, size: 18, color: Colors.orange), SizedBox(width: 8), Text('Return Goods to Supplier')])),
                               const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 18), SizedBox(width: 8), Text('Edit Supplier')])),
+                              if (supplier.phone != null && supplier.phone!.trim().isNotEmpty)
+                                const PopupMenuItem(value: 'whatsapp', child: Row(children: [Icon(Icons.chat_rounded, size: 18, color: Color(0xFF25D366)), SizedBox(width: 8), Text('WhatsApp Vendor')])),
                               if (supplier.phone != null)
                                 const PopupMenuItem(value: 'call', child: Row(children: [Icon(Icons.phone_rounded, size: 18), SizedBox(width: 8), Text('Call Vendor')])),
                               const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline_rounded, size: 18, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(color: Colors.red))])),

@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quickbill/models/csv_import_model.dart';
+import 'package:quickbill/models/product.dart';
+import 'package:quickbill/models/product_batch.dart';
 import 'package:quickbill/services/csv_inventory_import_service.dart';
+import 'package:quickbill/services/export_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -96,6 +99,94 @@ Barcode;Product Name;Sinhala Name;Category;Selling Price;Cost Price;Stock Qty;Un
       expect(ImportConflictStrategy.updateAndAddStock.title, contains('Restock'));
       expect(ImportConflictStrategy.overwrite.title, contains('Overwrite'));
       expect(ImportConflictStrategy.skipExisting.title, contains('Skip Existing'));
+    });
+
+    test('ExportService.buildFullInventoryExportRows includes batches, expiry dates, pack modes & VAT', () {
+      final batchProd = Product(
+        id: 1,
+        name: 'Anchor Milk 400g',
+        nameSinhala: 'ඇන්කර් කිරිපිටි',
+        nameEnglish: 'Anchor Milk Powder',
+        searchAliases: 'kiri piti, anchor',
+        baseBarcode: '4792015000101',
+        price: 1150.0,
+        costPrice: 1000.0,
+        minStock: 12.0,
+        category: 'Dairy',
+        unit: 'pcs',
+        trackBatches: true,
+        allowLoose: true,
+        allowPack: true,
+        packPrice: 11000.0,
+        packCostPrice: 9800.0,
+        packSize: 10.0,
+        packUnit: 'case',
+        packSizeUnit: 'pcs',
+        taxStatus: 'taxable',
+        customTaxRate: 18.0,
+      );
+      final simpleProd = Product(
+        id: 2,
+        name: 'White Sugar',
+        baseBarcode: '4792011000222',
+        price: 260.0,
+        costPrice: 235.0,
+        stock: 45.0,
+        minStock: 10.0,
+        unit: 'kg',
+        expiryDate: DateTime(2027, 5, 15),
+      );
+      final batches = {
+        1: [
+          ProductBatch(
+            id: 10,
+            productId: 1,
+            batchNumber: 'B-2026-01',
+            barcode: '4792015000101-B1',
+            supplierName: 'Fonterra LK',
+            productionDate: DateTime(2026, 1, 10),
+            expiryDate: DateTime(2026, 12, 31),
+            purchasePrice: 990.0,
+            sellingPrice: 1150.0,
+            stock: 15.0,
+            initialStock: 20.0,
+          ),
+          ProductBatch(
+            id: 11,
+            productId: 1,
+            batchNumber: 'B-2026-02',
+            barcode: '4792015000101-B2',
+            expiryDate: DateTime(2027, 6, 30),
+            purchasePrice: 1020.0,
+            sellingPrice: 1180.0,
+            stock: 25.0,
+          ),
+        ],
+      };
+
+      final rows = ExportService.buildFullInventoryExportRows([batchProd, simpleProd], batches);
+      expect(rows.length, 4); // header + 2 batch rows + 1 simple row
+      expect(rows[0].contains('Batch Number'), isTrue);
+      expect(rows[0].contains('Expiry Date'), isTrue);
+      expect(rows[0].contains('Pack Price'), isTrue);
+      expect(rows[0].contains('Tax / VAT Status'), isTrue);
+
+      // First batch row
+      expect(rows[1][1], 'ඇන්කර් කිරිපිටි');
+      expect(rows[1][13], 'B-2026-01');
+      expect(rows[1][15], '2026-12-31');
+      expect(rows[1][21], 'Fonterra LK');
+      expect(rows[1][26], 11000.0);
+      expect(rows[1][31], 'taxable');
+
+      // Second batch row
+      expect(rows[2][13], 'B-2026-02');
+      expect(rows[2][15], '2027-06-30');
+
+      // Simple product row preserves direct expiry date
+      expect(rows[3][0], 'White Sugar');
+      expect(rows[3][10], 45.0);
+      expect(rows[3][15], '2027-05-15');
     });
   });
 }

@@ -57,6 +57,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   final _searchAliasesController = TextEditingController();
   final _barcodeController = TextEditingController();
   final _priceController = TextEditingController();
+  final _wholesalePriceController = TextEditingController();
   final _costPriceController = TextEditingController();
   final _stockController = TextEditingController(text: '0');
   final _minStockController = TextEditingController(text: '10.0');
@@ -109,6 +110,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       _barcodeController.text = widget.product!.baseBarcode ?? '';
       _priceController.text = widget.product!.price.toString();
       _costPriceController.text = widget.product!.costPrice?.toString() ?? '';
+      _wholesalePriceController.text = widget.product!.wholesalePrice?.toString() ?? '';
       _stockController.text = widget.product!.stock.toString();
       _minStockController.text = widget.product!.minStock.toString();
       _allowLoose = widget.product!.allowLoose;
@@ -163,6 +165,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     _searchAliasesController.dispose();
     _barcodeController.dispose();
     _priceController.dispose();
+    _wholesalePriceController.dispose();
     _costPriceController.dispose();
     _stockController.dispose();
     _minStockController.dispose();
@@ -281,6 +284,9 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       );
 
       final parsedPrice = double.tryParse(_priceController.text.trim()) ?? 0.0;
+      final parsedWholesale = _wholesalePriceController.text.trim().isEmpty
+          ? null
+          : double.tryParse(_wholesalePriceController.text.trim());
       final parsedCost = _costPriceController.text.trim().isEmpty ? null : double.tryParse(_costPriceController.text.trim());
       final parsedStock = _trackBatches ? 0.0 : (double.tryParse(_stockController.text.trim()) ?? 0.0);
       final parsedMinStock = double.tryParse(_minStockController.text.trim()) ?? 10.0;
@@ -296,6 +302,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           normalizedTerms: tokens.join(','),
           baseBarcode: _barcodeController.text.trim().isEmpty ? null : _barcodeController.text.trim(),
           price: parsedPrice,
+          wholesalePrice: parsedWholesale,
           costPrice: parsedCost,
           stock: parsedStock,
           minStock: parsedMinStock,
@@ -326,6 +333,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           normalizedTerms: tokens.join(','),
           baseBarcode: _barcodeController.text.trim().isEmpty ? null : _barcodeController.text.trim(),
           price: parsedPrice,
+          wholesalePrice: parsedWholesale,
           costPrice: parsedCost,
           stock: parsedStock,
           minStock: parsedMinStock,
@@ -376,105 +384,128 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.product != null 
-            ? AppLocalizations.of(context)!.editProduct 
-            : AppLocalizations.of(context)!.addNewProduct,
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
+          widget.product != null
+              ? AppLocalizations.of(context)!.editProduct
+              : AppLocalizations.of(context)!.addNewProduct,
+          style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w800),
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16, top: 8, bottom: 8),
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryGreen,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: _isSubmitting ? null : _saveProduct,
+              icon: _isSubmitting
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.check_circle_rounded, size: 18),
+              label: Text(
+                posL10n.isSi
+                    ? (widget.product != null ? 'වෙනස්කම් සුරකින්න' : 'භාණ්ඩය සුරකින්න')
+                    : (widget.product != null ? 'Update Product' : 'Save Product'),
+                style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+            ),
+          ),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 800),
+          constraints: const BoxConstraints(maxWidth: 960),
           child: SingleChildScrollView(
             child: AnimateIn(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                 child: Form(
                   key: _formKey,
                   child: Column(
                     children: [
-                  // Image Picker Section
-                  AnimateIn(
-                    child: Center(
-                      child: GestureDetector(
-                        onTap: () {
-                          showModalBottomSheet(
-                            context: context,
-                            builder: (context) => SafeArea(
-                              child: Wrap(
-                                children: [
-                                  ListTile(
-                                    leading: const Icon(Icons.photo_library),
-                                    title: Text(AppLocalizations.of(context)!.photoLibrary),
-                                    onTap: () {
-                                      _pickImage(ImageSource.gallery);
-                                      Navigator.pop(context);
-                                    },
-                                  ),
-                                  ListTile(
-                                    leading: const Icon(Icons.photo_camera),
-                                    title: Text(AppLocalizations.of(context)!.camera),
-                                    onTap: () {
-                                      _pickImage(ImageSource.camera);
-                                      Navigator.pop(context);
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: 120,
-                          height: 120,
-                          decoration: BoxDecoration(
-                            color: context.cardColor,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: context.borderColor.withValues(alpha: 0.5)),
-                            image: _imagePath != null
-                                ? DecorationImage(
-                                    image: _imagePath!.startsWith('http')
-                                        ? NetworkImage(_imagePath!) as ImageProvider
-                                        : FileImage(File(_imagePath!)),
-                                    fit: BoxFit.cover,
-                                  )
-                                : null,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: context.isDark ? 0.2 : 0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: _imagePath == null
-                              ? Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                  // ── Card 1: Product Identity (Compact Photo beside Name & Barcode) ──
+                  AppCard(
+                    padding: const EdgeInsets.all(18),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Compact Photo Picker on the left
+                        GestureDetector(
+                          onTap: () {
+                            showModalBottomSheet(
+                              context: context,
+                              builder: (context) => SafeArea(
+                                child: Wrap(
                                   children: [
-                                    const Icon(Icons.add_a_photo, size: 40, color: AppTheme.primaryGreen),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      AppLocalizations.of(context)!.addPhoto, 
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12, 
-                                        color: context.subText,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    ListTile(
+                                      leading: const Icon(Icons.photo_library),
+                                      title: Text(AppLocalizations.of(context)!.photoLibrary),
+                                      onTap: () {
+                                        _pickImage(ImageSource.gallery);
+                                        Navigator.pop(context);
+                                      },
+                                    ),
+                                    ListTile(
+                                      leading: const Icon(Icons.photo_camera),
+                                      title: Text(AppLocalizations.of(context)!.camera),
+                                      onTap: () {
+                                        _pickImage(ImageSource.camera);
+                                        Navigator.pop(context);
+                                      },
                                     ),
                                   ],
-                                )
-                              : null,
+                                ),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            width: 108,
+                            height: 108,
+                            decoration: BoxDecoration(
+                              color: context.cardColor,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: context.borderColor.withValues(alpha: 0.6)),
+                              image: _imagePath != null
+                                  ? DecorationImage(
+                                      image: _imagePath!.startsWith('http')
+                                          ? NetworkImage(_imagePath!) as ImageProvider
+                                          : FileImage(File(_imagePath!)),
+                                      fit: BoxFit.cover,
+                                    )
+                                  : null,
+                            ),
+                            child: _imagePath == null
+                                ? Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(Icons.add_a_photo_rounded, size: 30, color: AppTheme.primaryGreen),
+                                      const SizedBox(height: 6),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        child: Text(
+                                          AppLocalizations.of(context)!.addPhoto,
+                                          textAlign: TextAlign.center,
+                                          style: GoogleFonts.notoSansSinhala(
+                                            fontSize: 10.5,
+                                            color: context.subText,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : null,
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  
-                  // Basic Info
-                  AppCard(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            children: [
                         if (!isRetailOrGrocery) ...[
                           DropdownButtonFormField<String>(
                             value: _productType,
@@ -719,36 +750,92 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                           decoration: InputDecoration(
                             labelText: AppLocalizations.of(context)!.barcodeLabel,
                             hintText: AppLocalizations.of(context)!.optionalHint,
-                            suffixIcon: IconButton(
-                              icon: const Icon(Icons.qr_code_scanner),
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                final barcode = await BarcodeScannerService.scanBarcode(context);
-                                if (barcode != null) {
-                                  setState(() {
-                                    _barcodeController.text = barcode;
-                                  });
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text(AppLocalizations.of(context)!.barcodeScanned(barcode)),
-                                      duration: const Duration(seconds: 1),
-                                      backgroundColor: AppTheme.primaryGreen,
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Tooltip(
+                                  message: posL10n.isSi
+                                      ? 'බාර්කෝඩ් එකක් ස්වයංක්‍රීයව සාදන්න (Auto EAN-13)'
+                                      : 'Auto-generate unique in-store EAN-13 barcode',
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () {
+                                      final raw9 = (DateTime.now().microsecondsSinceEpoch % 1000000000)
+                                          .toString()
+                                          .padLeft(9, '0');
+                                      final base12 = '200$raw9';
+                                      int sum = 0;
+                                      for (int i = 0; i < 12; i++) {
+                                        final d = base12.codeUnitAt(i) - 48;
+                                        sum += (i % 2 == 0) ? d : (d * 3);
+                                      }
+                                      final checkDigit = (10 - (sum % 10)) % 10;
+                                      final ean13 = '$base12$checkDigit';
+                                      setState(() => _barcodeController.text = ean13);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                      margin: const EdgeInsets.only(right: 4),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primaryGreen.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: AppTheme.primaryGreen.withValues(alpha: 0.45),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.auto_awesome_rounded, size: 13, color: AppTheme.primaryGreen),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            'Auto',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppTheme.primaryGreen,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  );
-                                }
-                              },
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    final barcode = await BarcodeScannerService.scanBarcode(context);
+                                    if (barcode != null) {
+                                      setState(() {
+                                        _barcodeController.text = barcode;
+                                      });
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(AppLocalizations.of(context)!.barcodeScanned(barcode)),
+                                          duration: const Duration(seconds: 1),
+                                          backgroundColor: AppTheme.primaryGreen,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
+                ],
+              ),
+            ),
  
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   
                   // Pricing & Unit Info
                   AppCard(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -763,22 +850,26 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                               child: const Icon(Icons.scale_rounded, color: Color(0xFF10B981), size: 20),
                             ),
                             const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Base Measurement Unit',
-                                  style: GoogleFonts.plusJakartaSans(fontSize: 15, fontWeight: FontWeight.w800),
-                                ),
-                                Text(
-                                  'Select how this product is stored and tracked in your inventory',
-                                  style: GoogleFonts.inter(fontSize: 11, color: context.subText),
-                                ),
-                              ],
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    posL10n.isSi ? 'මිනුම් ඒකකය සහ මිල ගණන්' : 'Unit & Pricing',
+                                    style: GoogleFonts.notoSansSinhala(fontSize: 15, fontWeight: FontWeight.w800),
+                                  ),
+                                  Text(
+                                    posL10n.isSi
+                                        ? 'මෙම භාණ්ඩය තොගයේ ගබඩා වන ඒකකය සහ විකුණුම් / ගැනුම් / තොග මිල දමන්න'
+                                        : 'Select inventory measurement unit and set Retail, Cost & Wholesale prices',
+                                    style: GoogleFonts.notoSansSinhala(fontSize: 11.5, color: context.subText),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
 
                         // Unit Category Chips
                         Wrap(
@@ -800,57 +891,92 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                         ),
                         const SizedBox(height: 20),
 
-                        // Selling Price & Cost Price Fields
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextFormField(
-                                controller: _priceController,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.w700),
-                                decoration: InputDecoration(
-                                  labelText: AppLocalizations.of(context)!.sellingPriceLabel,
-                                  hintText: '0.00',
-                                  prefixText: '${globalAppRegion.currencySymbol} ',
-                                  suffixText: '/ $_selectedUnit',
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                ),
-                                onChanged: (_) => setState(() {}),
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) {
-                                    return AppLocalizations.of(context)!.priceRequired;
-                                  }
-                                  if (double.tryParse(value) == null) {
-                                    return AppLocalizations.of(context)!.invalidPrice;
-                                  }
-                                  return null;
-                                },
+                        // Selling Price, Cost Price & Wholesale Price — Clean 3-Column Row on Desktop
+                        LayoutBuilder(
+                          builder: (context, priceConstraints) {
+                            final isWide = priceConstraints.maxWidth >= 620;
+                            final sellingField = TextFormField(
+                              controller: _priceController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.w700),
+                              decoration: InputDecoration(
+                                labelText: AppLocalizations.of(context)!.sellingPriceLabel,
+                                hintText: '0.00',
+                                prefixText: '${globalAppRegion.currencySymbol} ',
+                                suffixText: '/ $_selectedUnit',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                               ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              flex: 3,
-                              child: TextFormField(
-                                controller: _costPriceController,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.w600),
-                                decoration: InputDecoration(
-                                  labelText: AppLocalizations.of(context)!.costPriceLabel,
-                                  hintText: '0.00',
-                                  prefixText: '${globalAppRegion.currencySymbol} ',
-                                  suffixText: '/ $_selectedUnit',
-                                  suffixIcon: IconButton(
-                                    tooltip: 'Calculate unit cost from pack/box cost',
-                                    icon: const Icon(Icons.calculate_outlined, size: 19),
-                                    onPressed: _showPackCostCalculatorDialog,
-                                  ),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                              onChanged: (_) => setState(() {}),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return AppLocalizations.of(context)!.priceRequired;
+                                }
+                                if (double.tryParse(value) == null) {
+                                  return AppLocalizations.of(context)!.invalidPrice;
+                                }
+                                return null;
+                              },
+                            );
+                            final costField = TextFormField(
+                              controller: _costPriceController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.w600),
+                              decoration: InputDecoration(
+                                labelText: AppLocalizations.of(context)!.costPriceLabel,
+                                hintText: '0.00',
+                                prefixText: '${globalAppRegion.currencySymbol} ',
+                                suffixText: '/ $_selectedUnit',
+                                suffixIcon: IconButton(
+                                  tooltip: 'Calculate unit cost from pack/box cost',
+                                  icon: const Icon(Icons.calculate_outlined, size: 19),
+                                  onPressed: _showPackCostCalculatorDialog,
                                 ),
-                                onChanged: (_) => setState(() {}),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                               ),
-                            ),
-                          ],
+                              onChanged: (_) => setState(() {}),
+                            );
+                            final wholesaleField = TextFormField(
+                              controller: _wholesalePriceController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              style: GoogleFonts.plusJakartaSans(fontSize: 15, fontWeight: FontWeight.w600),
+                              decoration: InputDecoration(
+                                labelText: posL10n.isSi
+                                    ? 'තොග මිල (Optional)'
+                                    : 'Wholesale Price (Optional)',
+                                hintText: '0.00',
+                                prefixText: '${globalAppRegion.currencySymbol} ',
+                                suffixText: '/ $_selectedUnit',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                            );
+
+                            if (isWide) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: sellingField),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: costField),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: wholesaleField),
+                                ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: sellingField),
+                                    const SizedBox(width: 12),
+                                    Expanded(child: costField),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                wholesaleField,
+                              ],
+                            );
+                          },
                         ),
                         const SizedBox(height: 8),
                         Row(

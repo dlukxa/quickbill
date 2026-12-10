@@ -3,15 +3,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../config/theme.dart';
 import '../../models/product.dart';
+import '../../providers/branch_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
+import '../../services/export_service.dart';
 import '../../services/sinhala_search_service.dart';
 import '../../widgets/sinhala_input_field.dart';
 import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
+import '../../widgets/inventory/barcode_label_print_dialog.dart';
 import '../../widgets/inventory/bulk_stock_adjustment_dialog.dart';
+import '../../widgets/inventory/low_stock_order_dialog.dart';
+import '../../widgets/inventory/expiry_clearance_dialog.dart';
+import '../../widgets/inventory/stock_take_audit_dialog.dart';
+import '../../widgets/inventory/dead_stock_report_dialog.dart';
+import '../../widgets/inventory/zero_stock_cleanup_dialog.dart';
+import '../../widgets/inventory/stock_wastage_dialog.dart';
+import '../../widgets/inventory/bulk_price_update_dialog.dart';
+import '../../widgets/inventory/item_stock_ledger_dialog.dart';
 import '../../widgets/inventory/min_stock_settings_dialog.dart';
 import '../../widgets/inventory/excel_inventory_table.dart';
+import '../../widgets/pos/owner_pin_dialog.dart';
 import '../stock/add_product_screen.dart';
 import '../stock/product_price_manager_screen.dart';
 import '../stock/archived_products_screen.dart';
@@ -441,35 +453,326 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                icon: Badge(
-                                  isLabelVisible: lowStockList.isNotEmpty,
-                                  backgroundColor: const Color(0xFFF59E0B),
-                                  label: Text(
-                                    '${lowStockList.length}',
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
+                              // Consolidated Inventory Tools dropdown (keeps toolbar clean & uncluttered)
+                              PopupMenuButton<String>(
+                                tooltip: posL10n.isSi ? 'තොග මෙවලම්' : 'Inventory Tools',
+                                offset: const Offset(0, 42),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                onSelected: (val) async {
+                                  switch (val) {
+                                    case 'audit':
+                                      await StockTakeAuditDialog.show(context, activeProducts);
+                                      break;
+                                    case 'expiry_clearance':
+                                      await ExpiryClearanceDialog.show(context, activeProducts);
+                                      break;
+                                    case 'dead_stock':
+                                      await DeadStockReportDialog.show(context, activeProducts);
+                                      break;
+                                    case 'zero_cleanup':
+                                      await ZeroStockCleanupDialog.show(context, activeProducts);
+                                      break;
+                                    case 'wastage':
+                                      await StockWastageDialog.show(context, activeProducts);
+                                      break;
+                                    case 'bulk_price':
+                                      await BulkPriceUpdateDialog.show(context, activeProducts);
+                                      break;
+                                    case 'stock_ledger':
+                                      await ItemStockLedgerDialog.show(context, activeProducts);
+                                      break;
+                                    case 'order_list':
+                                      await LowStockOrderDialog.show(context);
+                                      break;
+                                    case 'min_stock':
+                                      await MinStockSettingsDialog.show(
+                                        context,
+                                        lowStockCount: lowStockList.length,
+                                        onViewLowStock: () => setState(() {
+                                          _statusFilter = 'low';
+                                          _currentPage = 1;
+                                        }),
+                                      );
+                                      break;
+                                    case 'stickers':
+                                      final allProds = ref.read(productsProvider).valueOrNull ?? const <Product>[];
+                                      if (allProds.isEmpty) return;
+                                      final picked = await showDialog<Product>(
+                                        context: context,
+                                        builder: (ctx) {
+                                          String q = '';
+                                          return StatefulBuilder(
+                                            builder: (ctx, setModalState) {
+                                              final filtered = q.isEmpty
+                                                  ? allProds.take(40).toList()
+                                                  : allProds
+                                                      .where((p) =>
+                                                          p.name.toLowerCase().contains(q) ||
+                                                          (p.baseBarcode?.toLowerCase().contains(q) ?? false) ||
+                                                          (p.nameSinhala?.toLowerCase().contains(q) ?? false))
+                                                      .take(40)
+                                                      .toList();
+                                              return AlertDialog(
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                                title: const Text('Select Product for Barcode Labels'),
+                                                content: SizedBox(
+                                                  width: 420,
+                                                  height: 400,
+                                                  child: Column(
+                                                    children: [
+                                                      TextField(
+                                                        autofocus: true,
+                                                        onChanged: (v) => setModalState(() => q = v.trim().toLowerCase()),
+                                                        decoration: const InputDecoration(
+                                                          hintText: 'Search product name or barcode...',
+                                                          prefixIcon: Icon(Icons.search_rounded),
+                                                          border: OutlineInputBorder(),
+                                                          isDense: true,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 10),
+                                                      Expanded(
+                                                        child: ListView.builder(
+                                                          itemCount: filtered.length,
+                                                          itemBuilder: (_, idx) {
+                                                            final p = filtered[idx];
+                                                            return ListTile(
+                                                              dense: true,
+                                                              title: Text(p.sinhalaOrName),
+                                                              subtitle: Text('${p.baseBarcode ?? 'Auto'} • ${Formatters.currency(p.price)}'),
+                                                              trailing: const Icon(Icons.qr_code_2_rounded, size: 18),
+                                                              onTap: () => Navigator.pop(ctx, p),
+                                                            );
+                                                          },
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          );
+                                        },
+                                      );
+                                      if (picked != null && context.mounted) {
+                                        await BarcodeLabelPrintDialog.show(context, picked);
+                                      }
+                                      break;
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 'audit',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.fact_check_outlined, size: 18, color: AppTheme.primaryBlue),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'තොග ගණන් කිරීම (Audit)' : 'Fast Stock Take / Audit',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  child: Icon(
-                                    Icons.notifications_active_outlined,
-                                    size: 16,
-                                    color: lowStockList.isNotEmpty
-                                        ? const Color(0xFFF59E0B)
-                                        : null,
+                                  PopupMenuItem(
+                                    value: 'expiry_clearance',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.event_busy_rounded, size: 18, color: Colors.orange),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'කල් ඉකුත් වන භාණ්ඩ (Clearance)' : 'Expiry Watchlist & Clearance',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'dead_stock',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.hourglass_empty_rounded, size: 18, color: Colors.purpleAccent),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'නොවිකිණෙන බඩු (Dead Stock)' : 'Dead Stock Report',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'zero_cleanup',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.archive_rounded, size: 18, color: Colors.orange),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? '0-තොග Archive කරන්න' : 'Clean Up 0-Stock Items',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'wastage',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.broken_image_outlined, size: 18, color: Colors.redAccent),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'හානි / නාස්ති සටහන් (Wastage)' : 'Damaged / Wastage Log',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'bulk_price',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.price_change_rounded, size: 18, color: AppTheme.primaryGreen),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'එකපාර මිල වෙනස් (Bulk Price)' : 'Bulk Price Update',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'stock_ledger',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.history_rounded, size: 18, color: AppTheme.primaryBlue),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'භාණ්ඩ තොග ඉතිහාසය (Ledger)' : 'Item Stock Card / Ledger',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const PopupMenuDivider(),
+                                  PopupMenuItem(
+                                    value: 'order_list',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.local_shipping_outlined, size: 18, color: AppTheme.primaryGreen),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'සැපයුම්කරු Order List' : 'Low-Stock Order List',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'stickers',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.qr_code_2_rounded, size: 18),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'බාර්කෝඩ් ස්ටිකර් (Stickers)' : 'Print Barcode Labels',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'min_stock',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.notifications_active_outlined, size: 18, color: Color(0xFFF59E0B)),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            '${posL10n.minStockAlertsBtn}${lowStockList.isNotEmpty ? ' (${lowStockList.length})' : ''}',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Badge(
+                                        isLabelVisible: lowStockList.isNotEmpty,
+                                        backgroundColor: const Color(0xFFF59E0B),
+                                        label: Text(
+                                          '${lowStockList.length}',
+                                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white),
+                                        ),
+                                        child: const Icon(Icons.handyman_rounded, size: 16),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        posL10n.isSi ? 'තොග මෙවලම්' : 'Tools',
+                                        style: GoogleFonts.notoSansSinhala(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      const Icon(Icons.arrow_drop_down_rounded, size: 18),
+                                    ],
                                   ),
                                 ),
-                                label: Text(posL10n.minStockAlertsBtn),
-                                onPressed: () => MinStockSettingsDialog.show(
-                                  context,
-                                  lowStockCount: lowStockList.length,
-                                  onViewLowStock: () => setState(() {
-                                    _statusFilter = 'low';
-                                    _currentPage = 1;
-                                  }),
-                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.file_download_outlined, size: 16),
+                                label: const Text('Export CSV'),
+                                onPressed: () async {
+                                  final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
+                                  try {
+                                    await ExportService.instance.exportProducts(branchId);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Full Inventory CSV (with batches & expiry dates) exported!'),
+                                          backgroundColor: AppTheme.primaryGreen,
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Export failed: $e'),
+                                          backgroundColor: Colors.redAccent,
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
                               ),
                               const SizedBox(width: 8),
                               OutlinedButton.icon(
@@ -548,8 +851,14 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                     Expanded(
                       child: _buildMetricCard(
                         title: posL10n.totalValuation,
-                        value: Formatters.currency(totalValuation),
-                        subtitle: 'Inventory valuation at cost',
+                        value: (ref.watch(settingsProvider).hideCostPriceFromCashier &&
+                                isCurrentStaffCashier(ref))
+                            ? '•••'
+                            : Formatters.currency(totalValuation),
+                        subtitle: (ref.watch(settingsProvider).hideCostPriceFromCashier &&
+                                isCurrentStaffCashier(ref))
+                            ? 'Hidden for cashier role'
+                            : 'Inventory valuation at cost',
                         color: AppTheme.primaryGreen,
                         cardBg: cardBg,
                         border: border,

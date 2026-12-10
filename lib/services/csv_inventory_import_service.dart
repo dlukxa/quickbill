@@ -13,6 +13,7 @@ import 'ai/ai_engine_service.dart';
 import 'database_service.dart';
 import 'sinhala_search_service.dart';
 import 'unit_conversion_service.dart';
+import 'xlsx_table_reader.dart';
 
 class CsvInventoryImportService {
   static final CsvInventoryImportService instance = CsvInventoryImportService._init();
@@ -32,38 +33,49 @@ class CsvInventoryImportService {
   }) async {
     final file = File(filePath);
     final rawBytes = await file.readAsBytes();
+    final isXlsx = filePath.toLowerCase().endsWith('.xlsx');
 
-    // Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
-    List<int> bytesToDecode = rawBytes;
-    if (rawBytes.length >= 3 &&
-        rawBytes[0] == 0xEF &&
-        rawBytes[1] == 0xBB &&
-        rawBytes[2] == 0xBF) {
-      bytesToDecode = rawBytes.sublist(3);
+    late final String detectedDelimiter;
+    late final List<List<dynamic>> allRawRows;
+
+    if (isXlsx) {
+      detectedDelimiter = 'xlsx';
+      allRawRows = XlsxTableReader.readXlsxRows(rawBytes)
+          .where((r) => r.isNotEmpty && r.any((cell) => cell.toString().trim().isNotEmpty))
+          .toList();
+    } else {
+      // Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
+      List<int> bytesToDecode = rawBytes;
+      if (rawBytes.length >= 3 &&
+          rawBytes[0] == 0xEF &&
+          rawBytes[1] == 0xBB &&
+          rawBytes[2] == 0xBF) {
+        bytesToDecode = rawBytes.sublist(3);
+      }
+
+      String content;
+      try {
+        content = utf8.decode(bytesToDecode);
+      } catch (_) {
+        content = latin1.decode(bytesToDecode);
+      }
+
+      content = content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+
+      // Auto-detect delimiter (inspect first 5 non-empty lines)
+      detectedDelimiter = _detectDelimiter(content);
+
+      // Convert CSV into rows with explicit \n EOL without auto-parsing numbers
+      final converter = CsvToListConverter(
+        fieldDelimiter: detectedDelimiter,
+        eol: '\n',
+        shouldParseNumbers: false,
+      );
+      allRawRows = converter
+          .convert(content)
+          .where((r) => r.isNotEmpty && r.any((cell) => cell.toString().trim().isNotEmpty))
+          .toList();
     }
-
-    String content;
-    try {
-      content = utf8.decode(bytesToDecode);
-    } catch (_) {
-      content = latin1.decode(bytesToDecode);
-    }
-
-    content = content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
-
-    // Auto-detect delimiter (inspect first 5 non-empty lines)
-    final detectedDelimiter = _detectDelimiter(content);
-
-    // Convert CSV into rows with explicit \n EOL without auto-parsing numbers
-    final converter = CsvToListConverter(
-      fieldDelimiter: detectedDelimiter,
-      eol: '\n',
-      shouldParseNumbers: false,
-    );
-    final List<List<dynamic>> allRawRows = converter
-        .convert(content)
-        .where((r) => r.isNotEmpty && r.any((cell) => cell.toString().trim().isNotEmpty))
-        .toList();
 
     if (allRawRows.isEmpty) {
       return CsvPreviewData(
@@ -138,6 +150,7 @@ class CsvInventoryImportService {
       String name = '';
       String? nameSinhala;
       String? nameEnglish;
+      String? searchAliases;
       String? barcode;
       double? sellingPrice;
       double? costPrice;
@@ -146,6 +159,26 @@ class CsvInventoryImportService {
       String category = 'General';
       String unit = 'pcs';
       DateTime? expiryDate;
+      String? batchNumber;
+      String? batchBarcode;
+      DateTime? productionDate;
+      String? batchSupplier;
+      bool allowLoose = true;
+      bool allowPack = false;
+      double? packPrice;
+      double? packCostPrice;
+      double? packSize;
+      String packUnit = 'pack';
+      String packSizeUnit = 'kg';
+      String? taxStatus;
+      double? customTaxRate;
+
+      bool parseBoolFlag(String v, {required bool fallback}) {
+        final l = v.trim().toLowerCase();
+        if (l == 'yes' || l == 'true' || l == '1' || l == 'y') return true;
+        if (l == 'no' || l == 'false' || l == '0' || l == 'n') return false;
+        return fallback;
+      }
 
       // Extract values according to current mapping
       for (var colIdx = 0; colIdx < rawRow.length; colIdx++) {
@@ -162,6 +195,9 @@ class CsvInventoryImportService {
             break;
           case CsvColumnType.nameEnglish:
             nameEnglish = rawVal;
+            break;
+          case CsvColumnType.searchAliases:
+            searchAliases = rawVal;
             break;
           case CsvColumnType.barcode:
             barcode = rawVal;
@@ -186,6 +222,49 @@ class CsvInventoryImportService {
             break;
           case CsvColumnType.expiryDate:
             expiryDate = _parseDate(rawVal);
+            break;
+          case CsvColumnType.batchNumber:
+            batchNumber = rawVal;
+            break;
+          case CsvColumnType.batchBarcode:
+            batchBarcode = rawVal;
+            break;
+          case CsvColumnType.productionDate:
+            productionDate = _parseDate(rawVal);
+            break;
+          case CsvColumnType.batchSupplier:
+            batchSupplier = rawVal;
+            break;
+          case CsvColumnType.allowLoose:
+            allowLoose = parseBoolFlag(rawVal, fallback: true);
+            break;
+          case CsvColumnType.allowPack:
+            allowPack = parseBoolFlag(rawVal, fallback: false);
+            break;
+          case CsvColumnType.packPrice:
+            packPrice = _cleanAndParseDouble(rawVal);
+            if (packPrice != null && packPrice > 0) allowPack = true;
+            break;
+          case CsvColumnType.packCostPrice:
+            packCostPrice = _cleanAndParseDouble(rawVal);
+            break;
+          case CsvColumnType.packSize:
+            packSize = _cleanAndParseDouble(rawVal);
+            break;
+          case CsvColumnType.packUnit:
+            packUnit = rawVal;
+            break;
+          case CsvColumnType.packSizeUnit:
+            packSizeUnit = UnitConversionService.normalizeUnit(rawVal);
+            break;
+          case CsvColumnType.taxStatus:
+            final cleanTax = rawVal.toLowerCase();
+            if (cleanTax == 'taxable' || cleanTax == 'zero_rated' || cleanTax == 'exempt') {
+              taxStatus = cleanTax;
+            }
+            break;
+          case CsvColumnType.customTaxRate:
+            customTaxRate = _cleanAndParseDouble(rawVal);
             break;
           case CsvColumnType.ignore:
             break;
@@ -252,11 +331,13 @@ class CsvInventoryImportService {
         validCount++;
       }
 
+      final hasBatch = batchNumber != null && batchNumber.isNotEmpty;
       final product = Product(
         branchId: branchId,
         name: name,
         nameSinhala: nameSinhala,
         nameEnglish: nameEnglish,
+        searchAliases: searchAliases,
         baseBarcode: barcode?.isNotEmpty == true ? barcode : null,
         price: sellingPrice ?? 0.0,
         costPrice: costPrice,
@@ -264,8 +345,33 @@ class CsvInventoryImportService {
         minStock: minStock,
         category: category.isNotEmpty ? category : 'General',
         unit: unit.isNotEmpty ? unit : 'pcs',
+        trackBatches: hasBatch,
         expiryDate: expiryDate,
+        allowLoose: allowLoose,
+        allowPack: allowPack,
+        packPrice: packPrice,
+        packCostPrice: packCostPrice,
+        packSize: packSize ?? 1.0,
+        packUnit: packUnit,
+        packSizeUnit: packSizeUnit,
+        taxStatus: taxStatus ?? 'exempt',
+        customTaxRate: customTaxRate,
       );
+
+      final Map<String, dynamic>? batchData = hasBatch
+          ? {
+              'batchNumber': batchNumber,
+              'batchBarcode': (batchBarcode != null && batchBarcode.isNotEmpty)
+                  ? batchBarcode
+                  : '${barcode ?? name}-$batchNumber',
+              'productionDate': productionDate?.toIso8601String(),
+              'expiryDate': expiryDate?.toIso8601String(),
+              'supplierName': batchSupplier,
+              'purchasePrice': costPrice,
+              'sellingPrice': sellingPrice,
+              'stock': stock,
+            }
+          : null;
 
       parsedRows.add(CsvParsedRow(
         rowIndex: i + 1,
@@ -276,6 +382,7 @@ class CsvInventoryImportService {
         warningMessages: warningMessages,
         isExisting: isExisting,
         existingProduct: existingMatch,
+        batchData: batchData,
       ));
     }
 
@@ -324,6 +431,100 @@ class CsvInventoryImportService {
 
     final db = await DatabaseService.instance.database;
     const int batchSize = 50;
+    final Map<String, int> sessionProductIdByKey = {};
+
+    Future<void> upsertCsvBatch(
+      Transaction txn, {
+      required int productId,
+      required Map<String, dynamic> batchData,
+      required ImportConflictStrategy strategy,
+    }) async {
+      final nowIso = DateTime.now().toIso8601String();
+      final bNum = (batchData['batchNumber'] as String).trim();
+      final bBarcode = (batchData['batchBarcode'] as String).trim();
+      final bStock = (batchData['stock'] as num?)?.toDouble() ?? 0.0;
+
+      final existingBatch = await txn.query(
+        'product_batches',
+        where: 'product_id = ? AND batch_number = ? AND deleted = 0',
+        whereArgs: [productId, bNum],
+        limit: 1,
+      );
+
+      int batchId;
+      if (existingBatch.isNotEmpty) {
+        batchId = existingBatch.first['id'] as int;
+        final prevStock = (existingBatch.first['stock'] as num?)?.toDouble() ?? 0.0;
+        final nextStock = strategy == ImportConflictStrategy.updateAndAddStock
+            ? (prevStock + bStock)
+            : bStock;
+        await txn.update(
+          'product_batches',
+          {
+            'barcode': bBarcode,
+            if (batchData['productionDate'] != null)
+              'production_date': batchData['productionDate'],
+            if (batchData['expiryDate'] != null)
+              'expiry_date': batchData['expiryDate'],
+            if (batchData['supplierName'] != null)
+              'supplier_name': batchData['supplierName'],
+            if (batchData['purchasePrice'] != null)
+              'purchase_price': batchData['purchasePrice'],
+            if (batchData['sellingPrice'] != null)
+              'selling_price': batchData['sellingPrice'],
+            'stock': nextStock,
+            'updated_at': nowIso,
+            'synced': 0,
+          },
+          where: 'id = ?',
+          whereArgs: [batchId],
+        );
+      } else {
+        batchId = await txn.insert('product_batches', {
+          'branch_id': branchId,
+          'product_id': productId,
+          'batch_number': bNum,
+          'barcode': bBarcode,
+          'supplier_name': batchData['supplierName'],
+          'production_date': batchData['productionDate'],
+          'expiry_date': batchData['expiryDate'],
+          'purchase_date': nowIso,
+          'purchase_price': batchData['purchasePrice'],
+          'selling_price': batchData['sellingPrice'],
+          'stock': bStock,
+          'initial_stock': bStock,
+          'created_at': nowIso,
+          'updated_at': nowIso,
+          'synced': 0,
+          'deleted': 0,
+        });
+      }
+
+      if (bBarcode.isNotEmpty) {
+        await txn.insert(
+          'barcode_lookup',
+          {
+            'barcode': bBarcode,
+            'product_id': productId,
+            'batch_id': batchId,
+            'branch_id': branchId,
+            'created_at': nowIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      await txn.rawUpdate('''
+        UPDATE products
+        SET track_batches = 1,
+            stock = COALESCE((
+              SELECT SUM(stock) FROM product_batches WHERE product_id = ? AND deleted = 0
+            ), 0.0),
+            updated_at = ?,
+            synced = 0
+        WHERE id = ?
+      ''', [productId, nowIso, productId]);
+    }
 
     for (var i = 0; i < validRows.length; i += batchSize) {
       final end = (i + batchSize < validRows.length) ? i + batchSize : validRows.length;
@@ -433,12 +634,22 @@ class CsvInventoryImportService {
                     'name': row.product.name,
                     if (row.product.nameSinhala != null) 'name_sinhala': row.product.nameSinhala,
                     if (row.product.nameEnglish != null) 'name_english': row.product.nameEnglish,
+                    if (row.product.searchAliases != null) 'search_aliases': row.product.searchAliases,
                     'price': row.product.price,
                     'cost_price': row.product.costPrice,
                     'stock': row.product.stock,
                     'min_stock': row.product.minStock,
                     'category': row.product.category,
                     'unit': row.product.unit,
+                    'allow_loose': row.product.allowLoose ? 1 : 0,
+                    'allow_pack': row.product.allowPack ? 1 : 0,
+                    if (row.product.packPrice != null) 'pack_price': row.product.packPrice,
+                    if (row.product.packCostPrice != null) 'pack_cost_price': row.product.packCostPrice,
+                    if (row.product.packSize != null) 'pack_size': row.product.packSize,
+                    'pack_unit': row.product.packUnit,
+                    'pack_size_unit': row.product.packSizeUnit,
+                    if (row.product.taxStatus != null) 'tax_status': row.product.taxStatus,
+                    if (row.product.customTaxRate != null) 'custom_tax_rate': row.product.customTaxRate,
                     if (row.product.expiryDate != null)
                       'expiry_date': row.product.expiryDate!.toIso8601String(),
                     'updated_at': DateTime.now().toIso8601String(),
@@ -448,9 +659,35 @@ class CsvInventoryImportService {
                   whereArgs: [existing.id],
                 );
 
+                if (row.batchData != null && existing.id != null) {
+                  await upsertCsvBatch(
+                    txn,
+                    productId: existing.id!,
+                    batchData: row.batchData!,
+                    strategy: conflictStrategy,
+                  );
+                }
+
                 existingUpdated++;
               }
             } else {
+              // Check if an earlier row in this same CSV already created this product (e.g. multi-batch export)
+              final sessionKey = (row.product.baseBarcode?.trim().isNotEmpty == true)
+                  ? 'bc:${row.product.baseBarcode!.trim().toLowerCase()}'
+                  : 'nm:${row.product.name.trim().toLowerCase()}';
+              final alreadyCreatedId = sessionProductIdByKey[sessionKey];
+              if (alreadyCreatedId != null && row.batchData != null) {
+                await upsertCsvBatch(
+                  txn,
+                  productId: alreadyCreatedId,
+                  batchData: row.batchData!,
+                  strategy: conflictStrategy,
+                );
+                existingUpdated++;
+                totalProcessed++;
+                continue;
+              }
+
               // ── INSERT BRAND NEW PRODUCT ──
               String? barcode = row.product.baseBarcode;
               if ((barcode == null || barcode.isEmpty) && autoGenerateBarcodes) {
@@ -478,6 +715,16 @@ class CsvInventoryImportService {
               productMap.remove('id'); // Let SQLite auto-increment
 
               final newId = await txn.insert('products', productMap);
+              sessionProductIdByKey[sessionKey] = newId;
+
+              if (row.batchData != null) {
+                await upsertCsvBatch(
+                  txn,
+                  productId: newId,
+                  batchData: row.batchData!,
+                  strategy: ImportConflictStrategy.overwrite,
+                );
+              }
 
               // Set barcode lookup cache
               if (barcode != null && barcode.isNotEmpty) {
@@ -744,6 +991,94 @@ class CsvInventoryImportService {
       if (_matches(h, ['english', 'name_en', 'english_name', 'name_english', 'en_name'])) {
         mapping[i] = CsvColumnType.nameEnglish;
         assignedTypes.add(CsvColumnType.nameEnglish);
+        continue;
+      }
+
+      // Search Aliases
+      if (!assignedTypes.contains(CsvColumnType.searchAliases) &&
+          _matches(h, ['search_aliases', 'aliases', 'alias', 'keywords'])) {
+        mapping[i] = CsvColumnType.searchAliases;
+        assignedTypes.add(CsvColumnType.searchAliases);
+        continue;
+      }
+
+      // Batch & Pack specific columns (checked BEFORE generic barcode/price/cost)
+      if (!assignedTypes.contains(CsvColumnType.batchNumber) &&
+          _matches(h, ['batch_number', 'batch_no', 'lot_number', 'lot_no'])) {
+        mapping[i] = CsvColumnType.batchNumber;
+        assignedTypes.add(CsvColumnType.batchNumber);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.batchBarcode) &&
+          _matches(h, ['batch_barcode', 'lot_barcode'])) {
+        mapping[i] = CsvColumnType.batchBarcode;
+        assignedTypes.add(CsvColumnType.batchBarcode);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.productionDate) &&
+          _matches(h, ['production_date', 'mfg_date', 'manufacture_date'])) {
+        mapping[i] = CsvColumnType.productionDate;
+        assignedTypes.add(CsvColumnType.productionDate);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.batchSupplier) &&
+          _matches(h, ['batch_supplier', 'supplier_name'])) {
+        mapping[i] = CsvColumnType.batchSupplier;
+        assignedTypes.add(CsvColumnType.batchSupplier);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.allowLoose) &&
+          _matches(h, ['allow_loose'])) {
+        mapping[i] = CsvColumnType.allowLoose;
+        assignedTypes.add(CsvColumnType.allowLoose);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.allowPack) &&
+          _matches(h, ['allow_pack'])) {
+        mapping[i] = CsvColumnType.allowPack;
+        assignedTypes.add(CsvColumnType.allowPack);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.packCostPrice) &&
+          _matches(h, ['pack_cost_price', 'pack_cost'])) {
+        mapping[i] = CsvColumnType.packCostPrice;
+        assignedTypes.add(CsvColumnType.packCostPrice);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.packPrice) &&
+          _matches(h, ['pack_price', 'pack_selling_price'])) {
+        mapping[i] = CsvColumnType.packPrice;
+        assignedTypes.add(CsvColumnType.packPrice);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.packSizeUnit) &&
+          _matches(h, ['pack_size_unit'])) {
+        mapping[i] = CsvColumnType.packSizeUnit;
+        assignedTypes.add(CsvColumnType.packSizeUnit);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.packSize) &&
+          _matches(h, ['pack_size'])) {
+        mapping[i] = CsvColumnType.packSize;
+        assignedTypes.add(CsvColumnType.packSize);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.packUnit) &&
+          _matches(h, ['pack_unit'])) {
+        mapping[i] = CsvColumnType.packUnit;
+        assignedTypes.add(CsvColumnType.packUnit);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.taxStatus) &&
+          _matches(h, ['tax___vat_status', 'tax_status', 'vat_status'])) {
+        mapping[i] = CsvColumnType.taxStatus;
+        assignedTypes.add(CsvColumnType.taxStatus);
+        continue;
+      }
+      if (!assignedTypes.contains(CsvColumnType.customTaxRate) &&
+          _matches(h, ['custom_vat_rate', 'custom_tax_rate', 'vat_rate'])) {
+        mapping[i] = CsvColumnType.customTaxRate;
+        assignedTypes.add(CsvColumnType.customTaxRate);
         continue;
       }
 

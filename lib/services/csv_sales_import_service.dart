@@ -10,6 +10,7 @@ import '../models/product.dart';
 import '../models/sale.dart';
 import '../models/sales_csv_import_model.dart';
 import 'database_service.dart';
+import 'xlsx_table_reader.dart';
 
 /// Service handling Sales / Invoices CSV parsing, multi-row bill grouping,
 /// product matching, duplicate checks, and transactional SQLite import.
@@ -23,24 +24,66 @@ class CsvSalesImportService {
     required Uint8List bytes,
     Map<int, SalesCsvColumnType>? overrideMapping,
     int branchId = 1,
+  }) {
+    return parseAndValidateFile(
+      bytes: bytes,
+      fileName: 'sales.csv',
+      overrideMapping: overrideMapping,
+      branchId: branchId,
+    );
+  }
+
+  /// Parses Sales / Invoice files in Excel (`.xlsx`), CSV/TSV/TXT, JSON (`.json`),
+  /// PDF (`.pdf`), or invoice image formats and evaluates every row against
+  /// existing products and `sales.bill_number` entries.
+  Future<SalesCsvPreviewData> parseAndValidateFile({
+    required Uint8List bytes,
+    required String fileName,
+    Map<int, SalesCsvColumnType>? overrideMapping,
+    int branchId = 1,
   }) async {
-    String rawContent = utf8.decode(bytes, allowMalformed: true);
-    if (rawContent.startsWith('\uFEFF')) {
-      rawContent = rawContent.substring(1);
+    final ext = fileName.contains('.')
+        ? fileName.split('.').last.toLowerCase()
+        : 'csv';
+
+    late final List<List<dynamic>> allRawRows;
+    String detectedDelimiter = ',';
+
+    if (ext == 'xlsx') {
+      allRawRows = XlsxTableReader.readXlsxRows(bytes);
+      detectedDelimiter = 'xlsx';
+    } else if (ext == 'json') {
+      allRawRows = XlsxTableReader.readSalesJsonRows(bytes);
+      detectedDelimiter = 'json';
+    } else if (ext == 'pdf' ||
+        ext == 'png' ||
+        ext == 'jpg' ||
+        ext == 'jpeg' ||
+        ext == 'webp') {
+      allRawRows = await XlsxTableReader.readInvoiceDocumentRows(
+        bytes: bytes,
+        fileName: fileName,
+      );
+      detectedDelimiter = ext;
+    } else {
+      String rawContent = utf8.decode(bytes, allowMalformed: true);
+      if (rawContent.startsWith('\uFEFF')) {
+        rawContent = rawContent.substring(1);
+      }
+
+      final normalizedContent =
+          rawContent.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      detectedDelimiter = _detectDelimiter(normalizedContent);
+
+      allRawRows = CsvToListConverter(
+        fieldDelimiter: detectedDelimiter,
+        eol: '\n',
+        shouldParseNumbers: false,
+      ).convert(normalizedContent);
     }
 
-    final normalizedContent =
-        rawContent.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    final detectedDelimiter = _detectDelimiter(normalizedContent);
-
-    final allRawRows = CsvToListConverter(
-      fieldDelimiter: detectedDelimiter,
-      eol: '\n',
-      shouldParseNumbers: false,
-    ).convert(normalizedContent);
-
     if (allRawRows.isEmpty) {
-      throw const FormatException('The selected CSV file is empty.');
+      throw const FormatException('The selected file is empty.');
     }
 
     final headers = allRawRows.first

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -16,6 +19,7 @@ import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
 import '../returns/process_return_screen.dart';
 import '../../widgets/receipt/receipt_preview_dialog.dart';
+import '../../widgets/pos/quick_return_exchange_dialog.dart';
 
 class DesktopSalesView extends ConsumerStatefulWidget {
   const DesktopSalesView({super.key});
@@ -155,6 +159,89 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                         ),
                       ],
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => QuickReturnExchangeDialog.show(context),
+                      icon: const Icon(Icons.assignment_return_rounded, size: 17),
+                      label: Text(
+                        posL10n.isSi ? 'ආපසු ගැනීම (Return)' : 'Quick Return',
+                        style: GoogleFonts.notoSansSinhala(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.teal,
+                        side: BorderSide(color: Colors.teal.withValues(alpha: 0.45)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final sales = ref.read(salesProvider).valueOrNull ?? const <Sale>[];
+                        if (sales.isEmpty) return;
+                        final stamp = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                        final savePath = await FilePicker.platform.saveFile(
+                          dialogTitle: 'Export Sales CSV',
+                          fileName: 'quickbill_sales_$stamp.csv',
+                          type: FileType.custom,
+                          allowedExtensions: ['csv'],
+                        );
+                        if (savePath == null) return;
+                        String esc(Object? v) {
+                          final s = (v ?? '').toString();
+                          if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+                            return '"${s.replaceAll('"', '""')}"';
+                          }
+                          return s;
+                        }
+                        final sb = StringBuffer();
+                        sb.writeln('Bill Number,Date,Customer,Phone,Payment Method,Items Count,Discount,VAT/Tax,Total,Cashier');
+                        final dFmt = DateFormat('yyyy-MM-dd HH:mm');
+                        for (final s in sales) {
+                          sb.writeln([
+                            esc(s.billNumber),
+                            esc(dFmt.format(s.createdAt)),
+                            esc(s.customerName ?? 'Walk-in'),
+                            esc(s.customerPhone ?? ''),
+                            esc(s.paymentMethod),
+                            s.itemsCount,
+                            s.discount.toStringAsFixed(2),
+                            s.tax.toStringAsFixed(2),
+                            s.total.toStringAsFixed(2),
+                            esc(s.cashierName ?? ''),
+                          ].join(','));
+                        }
+                        final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
+                        await File(savePath).writeAsBytes(bytes);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Sales CSV exported (${sales.length} bills): $savePath'),
+                              backgroundColor: AppTheme.primaryGreen,
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: Text(
+                        posL10n.isSi ? 'CSV Export' : 'Export CSV',
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryBlue,
+                        side: BorderSide(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.45),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     OutlinedButton.icon(
                       onPressed: () async {
                         final imported = await CsvImportWizardSheet.show(

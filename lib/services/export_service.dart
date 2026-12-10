@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../models/product.dart';
+import '../models/product_batch.dart';
 import '../models/sale.dart';
 import '../services/database_service.dart';
 import '../utils/formatters.dart';
@@ -20,27 +23,168 @@ class ExportService {
     await exportSalesToCsv(sales, sales.first.createdAt, sales.last.createdAt);
   }
 
-  /// Export all products for a branch to CSV
+  /// Builds a complete, lossless Inventory CSV table containing every product
+  /// input field (names, aliases, barcodes, pricing, pack modes, VAT, min stock,
+  /// expiry date) plus one row per active batch for batch-tracked products.
+  static List<List<dynamic>> buildFullInventoryExportRows(
+    List<Product> products,
+    Map<int, List<ProductBatch>> batchesByProduct,
+  ) {
+    final dateFmt = DateFormat('yyyy-MM-dd');
+    String fmtDate(DateTime? d) => d == null ? '' : dateFmt.format(d);
+
+    final List<List<dynamic>> rows = [
+      [
+        'Product Name',
+        'Sinhala Name',
+        'English Name',
+        'Search Aliases',
+        'Barcode',
+        'Category',
+        'Type',
+        'Unit',
+        'Selling Price',
+        'Cost Price',
+        'Wholesale Price',
+        'Current Stock',
+        'Min Stock',
+        'Track Batches',
+        'Batch Number',
+        'Batch Barcode',
+        'Expiry Date',
+        'Production Date',
+        'Purchase Date',
+        'Batch Cost Price',
+        'Batch Selling Price',
+        'Batch Initial Stock',
+        'Batch Supplier',
+        'Factory Location',
+        'Batch Notes',
+        'Allow Loose',
+        'Allow Pack',
+        'Pack Price',
+        'Pack Cost Price',
+        'Pack Size',
+        'Pack Unit',
+        'Pack Size Unit',
+        'Tax / VAT Status',
+        'Custom VAT Rate (%)',
+        'Supplier ID',
+      ],
+    ];
+
+    for (final p in products) {
+      final productBatches =
+          p.id != null ? (batchesByProduct[p.id!] ?? const <ProductBatch>[]) : const <ProductBatch>[];
+
+      if (productBatches.isNotEmpty) {
+        for (final b in productBatches) {
+          rows.add([
+            p.name,
+            p.nameSinhala ?? '',
+            p.nameEnglish ?? '',
+            p.searchAliases ?? '',
+            p.baseBarcode ?? '',
+            p.category ?? 'General',
+            p.type,
+            p.unit,
+            b.sellingPrice ?? p.price,
+            b.purchasePrice ?? p.costPrice ?? 0.0,
+            p.wholesalePrice ?? '',
+            b.stock,
+            p.minStock,
+            p.trackBatches ? 'Yes' : 'No',
+            b.batchNumber,
+            b.barcode,
+            fmtDate(b.expiryDate ?? p.expiryDate),
+            fmtDate(b.productionDate),
+            fmtDate(b.purchaseDate),
+            b.purchasePrice ?? '',
+            b.sellingPrice ?? '',
+            b.initialStock ?? '',
+            b.supplierName ?? '',
+            b.factoryLocation ?? '',
+            b.notes ?? '',
+            p.allowLoose ? 'Yes' : 'No',
+            p.allowPack ? 'Yes' : 'No',
+            p.packPrice ?? '',
+            p.packCostPrice ?? '',
+            p.allowPack ? (p.packSize ?? '') : '',
+            p.allowPack ? p.packUnit : '',
+            p.allowPack ? p.packSizeUnit : '',
+            p.taxStatus ?? 'exempt',
+            p.customTaxRate ?? '',
+            p.supplierId ?? '',
+          ]);
+        }
+      } else {
+        rows.add([
+          p.name,
+          p.nameSinhala ?? '',
+          p.nameEnglish ?? '',
+          p.searchAliases ?? '',
+          p.baseBarcode ?? '',
+          p.category ?? 'General',
+          p.type,
+          p.unit,
+          p.price,
+          p.costPrice ?? 0.0,
+          p.wholesalePrice ?? '',
+          p.calculatedStock,
+          p.minStock,
+          p.trackBatches ? 'Yes' : 'No',
+          '',
+          '',
+          fmtDate(p.expiryDate),
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          p.allowLoose ? 'Yes' : 'No',
+          p.allowPack ? 'Yes' : 'No',
+          p.packPrice ?? '',
+          p.packCostPrice ?? '',
+          p.allowPack ? (p.packSize ?? '') : '',
+          p.allowPack ? p.packUnit : '',
+          p.allowPack ? p.packSizeUnit : '',
+          p.taxStatus ?? 'exempt',
+          p.customTaxRate ?? '',
+          p.supplierId ?? '',
+        ]);
+      }
+    }
+
+    return rows;
+  }
+
+  /// Export all products (including every product field, expiry dates, and all active batches) to CSV
   Future<void> exportProducts(int branchId) async {
     final products = await DatabaseService.instance.getAllProducts(branchId);
     if (products.isEmpty) return;
 
-    final List<List<dynamic>> rows = [];
-    rows.add(['Name', 'Barcode', 'Category', 'Unit', 'Price', 'Cost Price', 'Current Stock']);
+    final db = await DatabaseService.instance.database;
+    final batchMaps = await db.query(
+      'product_batches',
+      where: 'branch_id = ? AND deleted = 0',
+      whereArgs: [branchId],
+      orderBy: 'expiry_date ASC, created_at ASC',
+    );
 
-    for (var p in products) {
-      rows.add([
-        p.name,
-        p.baseBarcode ?? '',
-        p.category ?? 'Uncategorized',
-        p.unit,
-        p.price,
-        p.costPrice ?? 0.0,
-        p.calculatedStock,
-      ]);
+    final batchesByProduct = <int, List<ProductBatch>>{};
+    for (final m in batchMaps) {
+      final batch = ProductBatch.fromMap(m);
+      batchesByProduct.putIfAbsent(batch.productId, () => []).add(batch);
     }
 
-    await _saveOrShareCsv(rows, 'inventory_export_$branchId');
+    final rows = buildFullInventoryExportRows(products, batchesByProduct);
+    await _saveOrShareCsv(
+      rows,
+      'inventory_full_export_${DateFormat('yyyyMMdd').format(DateTime.now())}',
+    );
   }
 
   /// Export detailed inventory valuation ledger to CSV
@@ -345,9 +489,10 @@ class ExportService {
     await _saveOrShareCsv(rows, 'supplier_returns_report_${DateFormat('yyyyMMdd').format(start)}_${DateFormat('yyyyMMdd').format(end)}');
   }
 
-  /// Internal helper to save and share CSV
+  /// Internal helper to save and share CSV (UTF-8 with BOM for Sinhala Excel support)
   Future<void> _saveOrShareCsv(List<List<dynamic>> rows, String filenamePrefix) async {
     final csvData = const ListToCsvConverter().convert(rows);
+    final bytesWithBom = Uint8List.fromList([0xEF, 0xBB, 0xBF, ...utf8.encode(csvData)]);
 
     try {
       // 1. Try to open the native "Save File" dialog to let the user select where to store the CSV
@@ -356,12 +501,12 @@ class ExportService {
         fileName: '$filenamePrefix.csv',
         type: FileType.custom,
         allowedExtensions: ['csv'],
-        bytes: utf8.encode(csvData),
+        bytes: bytesWithBom,
       );
 
       if (selectedPath != null) {
         final file = File(selectedPath);
-        await file.writeAsString(csvData);
+        await file.writeAsBytes(bytesWithBom);
         return; // Successfully saved
       }
 
@@ -371,11 +516,13 @@ class ExportService {
       // On some platforms, saveFile is not implemented or throws an error. Fallback to share sheet.
       final directory = await getTemporaryDirectory();
       final file = File('${directory.path}/$filenamePrefix.csv');
-      await file.writeAsString(csvData);
+      await file.writeAsBytes(bytesWithBom);
 
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        subject: 'Data Export - QuickBill',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          subject: 'Data Export - QuickBill',
+        ),
       );
     }
   }

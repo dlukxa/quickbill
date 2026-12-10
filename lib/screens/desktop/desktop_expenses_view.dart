@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -174,6 +177,55 @@ class _DesktopExpensesViewState extends ConsumerState<DesktopExpensesView> {
             ),
           ),
           const SizedBox(width: 16),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final expenses = ref.read(expenseListProvider).valueOrNull ?? const <Expense>[];
+              if (expenses.isEmpty) return;
+              final stamp = DateFormat('yyyy-MM-dd').format(DateTime.now());
+              final savePath = await FilePicker.platform.saveFile(
+                dialogTitle: 'Export Expenses CSV',
+                fileName: 'quickbill_expenses_$stamp.csv',
+                type: FileType.custom,
+                allowedExtensions: ['csv'],
+              );
+              if (savePath == null) return;
+              String esc(Object? v) {
+                final s = (v ?? '').toString();
+                if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+                  return '"${s.replaceAll('"', '""')}"';
+                }
+                return s;
+              }
+              final sb = StringBuffer();
+              sb.writeln('Date,Category,Amount,Note');
+              final dFmt = DateFormat('yyyy-MM-dd HH:mm');
+              for (final e in expenses) {
+                sb.writeln([
+                  esc(dFmt.format(e.date)),
+                  esc(e.category),
+                  e.amount.toStringAsFixed(2),
+                  esc(e.note ?? ''),
+                ].join(','));
+              }
+              final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
+              await File(savePath).writeAsBytes(bytes);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Expenses CSV exported (${expenses.length} entries): $savePath'),
+                    backgroundColor: AppTheme.primaryGreen,
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.download_rounded, size: 17),
+            label: Text(posL10n.isSi ? 'CSV Export' : 'Export CSV'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+          const SizedBox(width: 10),
           ElevatedButton.icon(
             onPressed: () => _showAddExpenseDialog(context),
             icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),

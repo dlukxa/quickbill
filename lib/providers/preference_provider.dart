@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/region_utils.dart';
@@ -94,6 +96,12 @@ class AppSettings {
   final String? _receiptActivePreset; // 'standard', 'large', 'extra_large', 'jumbo_2x', 'compact', 'custom'
   final String? _receiptCustomPresetsJson;
 
+  // ─── Cashier Security & Owner PIN Controls ───
+  final double? _maxCashierDiscountPercent; // 0..100 (100 = unlimited)
+  final bool? _hideCostPriceFromCashier;
+  final bool? _requireOwnerPinForVoid;
+  final String? _ownerSecurityPin;
+
   bool get hasSelectedLanguage => _hasSelectedLanguage ?? false;
   bool get isVatEnabled => _isVatEnabled ?? false;
   bool get isVatRegistered => _isVatRegistered ?? false;
@@ -131,6 +139,10 @@ class AppSettings {
   bool get showReceiptDateTime => _showReceiptDateTime ?? true;
   String get receiptActivePreset => _receiptActivePreset ?? 'standard';
   String get receiptCustomPresetsJson => _receiptCustomPresetsJson ?? '{}';
+  double get maxCashierDiscountPercent => _maxCashierDiscountPercent ?? 100.0;
+  bool get hideCostPriceFromCashier => _hideCostPriceFromCashier ?? false;
+  bool get requireOwnerPinForVoid => _requireOwnerPinForVoid ?? false;
+  String get ownerSecurityPin => _ownerSecurityPin ?? '1234';
 
   bool get is58mm => (!isCustomPaperWidth && printerPaperSize == '58mm');
   double get effectivePaperWidthMm =>
@@ -219,6 +231,10 @@ class AppSettings {
     String receiptActivePreset = 'standard',
     String receiptCustomPresetsJson = '{}',
     bool? hasSelectedLanguage,
+    double maxCashierDiscountPercent = 100.0,
+    bool hideCostPriceFromCashier = false,
+    bool requireOwnerPinForVoid = false,
+    String ownerSecurityPin = '1234',
   })  : _isVatEnabled = isVatEnabled,
         _isVatRegistered = isVatRegistered,
         _taxIdentificationNumber = taxIdentificationNumber,
@@ -254,7 +270,11 @@ class AppSettings {
         _showReceiptDateTime = showReceiptDateTime,
         _receiptActivePreset = receiptActivePreset,
         _receiptCustomPresetsJson = receiptCustomPresetsJson,
-        _hasSelectedLanguage = hasSelectedLanguage;
+        _hasSelectedLanguage = hasSelectedLanguage,
+        _maxCashierDiscountPercent = maxCashierDiscountPercent,
+        _hideCostPriceFromCashier = hideCostPriceFromCashier,
+        _requireOwnerPinForVoid = requireOwnerPinForVoid,
+        _ownerSecurityPin = ownerSecurityPin;
 
   AppSettings copyWith({
     String? shopName,
@@ -279,6 +299,7 @@ class AppSettings {
     String? printerIpAddress,
     int? printerPort,
     String? selectedPrinterName,
+    bool clearSelectedPrinter = false,
     bool? autoPrintReceipt,
     bool? autoOpenCashDrawerOnCashStart,
     bool? autoOpenCashDrawerOnSaleComplete,
@@ -333,6 +354,10 @@ class AppSettings {
     double? defaultVatRate,
     String? vatPricingType,
     String? vatInvoiceMode,
+    double? maxCashierDiscountPercent,
+    bool? hideCostPriceFromCashier,
+    bool? requireOwnerPinForVoid,
+    String? ownerSecurityPin,
   }) {
     return AppSettings(
       shopName: shopName ?? this.shopName,
@@ -355,7 +380,7 @@ class AppSettings {
       printerPaperSize: printerPaperSize ?? this.printerPaperSize,
       printerIpAddress: printerIpAddress ?? this.printerIpAddress,
       printerPort: printerPort ?? this.printerPort,
-      selectedPrinterName: selectedPrinterName ?? this.selectedPrinterName,
+      selectedPrinterName: clearSelectedPrinter ? null : (selectedPrinterName ?? this.selectedPrinterName),
       autoPrintReceipt: autoPrintReceipt ?? this.autoPrintReceipt,
       autoOpenCashDrawerOnCashStart: autoOpenCashDrawerOnCashStart ?? this.autoOpenCashDrawerOnCashStart,
       autoOpenCashDrawerOnSaleComplete: autoOpenCashDrawerOnSaleComplete ?? this.autoOpenCashDrawerOnSaleComplete,
@@ -410,6 +435,10 @@ class AppSettings {
       receiptActivePreset: receiptActivePreset ?? this.receiptActivePreset,
       receiptCustomPresetsJson: receiptCustomPresetsJson ?? this.receiptCustomPresetsJson,
       hasSelectedLanguage: hasSelectedLanguage ?? _hasSelectedLanguage,
+      maxCashierDiscountPercent: maxCashierDiscountPercent ?? this.maxCashierDiscountPercent,
+      hideCostPriceFromCashier: hideCostPriceFromCashier ?? this.hideCostPriceFromCashier,
+      requireOwnerPinForVoid: requireOwnerPinForVoid ?? this.requireOwnerPinForVoid,
+      ownerSecurityPin: ownerSecurityPin ?? this.ownerSecurityPin,
     );
   }
 
@@ -571,6 +600,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyShowReceiptDateTime = 'show_receipt_date_time';
   static const String _keyReceiptActivePreset = 'receipt_active_preset';
   static const String _keyReceiptCustomPresetsJson = 'receipt_custom_presets_json';
+  static const String _keyMaxCashierDiscountPercent = 'max_cashier_discount_percent';
+  static const String _keyHideCostPriceFromCashier = 'hide_cost_price_from_cashier';
+  static const String _keyRequireOwnerPinForVoid = 'require_owner_pin_for_void';
+  static const String _keyOwnerSecurityPin = 'owner_security_pin';
 
   late SharedPreferences _prefs;
 
@@ -679,7 +712,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       serviceChargeRate: _prefs.getDouble(_keyServiceChargeRate) ?? 0.0,
       taxRate: _prefs.getDouble(_keyTaxRate) ?? 0.0,
       cloudBackupFrequency: _prefs.getString(_keyCloudBackupFrequency) ?? 'Daily',
-      printerConnectionType: _prefs.getString(_keyPrinterConnectionType) ?? 'bluetooth',
+      printerConnectionType: _prefs.getString(_keyPrinterConnectionType) ??
+          ((!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux))
+              ? 'system'
+              : 'bluetooth'),
       printerPaperSize: _prefs.getString(_keyPrinterPaperSize) ?? '80mm',
       printerIpAddress: _prefs.getString(_keyPrinterIpAddress) ?? '192.168.1.100',
       printerPort: _prefs.getInt(_keyPrinterPort) ?? 9100,
@@ -738,6 +774,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       receiptActivePreset: _prefs.getString(_keyReceiptActivePreset) ?? 'standard',
       receiptCustomPresetsJson: _prefs.getString(_keyReceiptCustomPresetsJson) ?? '{}',
       hasSelectedLanguage: _prefs.getBool(_keyHasSelectedLanguage) ?? (_prefs.getString(_keyLanguageCode) != null),
+      maxCashierDiscountPercent: _prefs.getDouble(_keyMaxCashierDiscountPercent) ?? 100.0,
+      hideCostPriceFromCashier: _prefs.getBool(_keyHideCostPriceFromCashier) ?? false,
+      requireOwnerPinForVoid: _prefs.getBool(_keyRequireOwnerPinForVoid) ?? false,
+      ownerSecurityPin: _prefs.getString(_keyOwnerSecurityPin) ?? '1234',
     );
   }
 
@@ -747,6 +787,31 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       await syncService.pushSettings(state);
     } catch (e) {
       // Ignore
+    }
+  }
+
+  Future<void> setCashierSecurity({
+    double? maxCashierDiscountPercent,
+    bool? hideCostPriceFromCashier,
+    bool? requireOwnerPinForVoid,
+    String? ownerSecurityPin,
+  }) async {
+    if (maxCashierDiscountPercent != null) {
+      final clamped = maxCashierDiscountPercent.clamp(0.0, 100.0);
+      await _prefs.setDouble(_keyMaxCashierDiscountPercent, clamped);
+      state = state.copyWith(maxCashierDiscountPercent: clamped);
+    }
+    if (hideCostPriceFromCashier != null) {
+      await _prefs.setBool(_keyHideCostPriceFromCashier, hideCostPriceFromCashier);
+      state = state.copyWith(hideCostPriceFromCashier: hideCostPriceFromCashier);
+    }
+    if (requireOwnerPinForVoid != null) {
+      await _prefs.setBool(_keyRequireOwnerPinForVoid, requireOwnerPinForVoid);
+      state = state.copyWith(requireOwnerPinForVoid: requireOwnerPinForVoid);
+    }
+    if (ownerSecurityPin != null && ownerSecurityPin.trim().isNotEmpty) {
+      await _prefs.setString(_keyOwnerSecurityPin, ownerSecurityPin.trim());
+      state = state.copyWith(ownerSecurityPin: ownerSecurityPin.trim());
     }
   }
 
@@ -902,12 +967,13 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   }
 
   Future<void> updateSelectedPrinterName(String? name) async {
-    if (name != null) {
+    if (name != null && name.trim().isNotEmpty) {
       await _prefs.setString(_keySelectedPrinterName, name);
+      state = state.copyWith(selectedPrinterName: name);
     } else {
       await _prefs.remove(_keySelectedPrinterName);
+      state = state.copyWith(clearSelectedPrinter: true);
     }
-    state = state.copyWith(selectedPrinterName: name);
   }
 
   Future<void> updateAutoPrintReceipt(bool enabled) async {

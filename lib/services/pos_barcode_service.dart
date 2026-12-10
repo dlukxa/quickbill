@@ -10,6 +10,19 @@ import '../services/gs1_barcode_parser.dart';
 import '../services/unit_conversion_service.dart';
 import '../utils/formatters.dart';
 
+/// Parsed multiplier prefix for rapid POS barcode scanning (e.g. `5*479...` or `5*`).
+class BarcodeMultiplierParse {
+  final double quantity;
+  final String barcode;
+  final bool isArmOnly;
+
+  const BarcodeMultiplierParse({
+    required this.quantity,
+    required this.barcode,
+    this.isArmOnly = false,
+  });
+}
+
 /// Result outcome of a barcode scan operation
 class BarcodeScanResult {
   final bool isSuccess;
@@ -44,12 +57,22 @@ class BarcodeScanResult {
     required double totalQuantityInCart,
     required String priceDisplay,
   }) {
+    final addedStr = quantityAdded == quantityAdded.roundToDouble()
+        ? quantityAdded.toInt().toString()
+        : quantityAdded.toStringAsFixed(2);
+    final totalStr = totalQuantityInCart == totalQuantityInCart.roundToDouble()
+        ? totalQuantityInCart.toInt().toString()
+        : totalQuantityInCart.toStringAsFixed(2);
+    final qtyBadge = quantityAdded > 1
+        ? ' +$addedStr (×$totalStr)'
+        : (totalQuantityInCart > 1 ? ' ×$totalStr' : '');
+
     return BarcodeScanResult(
       isSuccess: true,
       product: product,
       batch: batch,
       barcode: barcode,
-      message: '✓ ${product.sinhalaOrName} added ($priceDisplay)',
+      message: '✓ ${product.sinhalaOrName}$qtyBadge added ($priceDisplay)',
       quantityAdded: quantityAdded,
       totalQuantityInCart: totalQuantityInCart,
       priceDisplay: priceDisplay,
@@ -112,11 +135,45 @@ class PosBarcodeService {
   PosBarcodeService._();
   static final PosBarcodeService instance = PosBarcodeService._();
 
+  /// Parses optional quantity multiplier syntax before/with a barcode scan:
+  /// - `5*4796001234567` or `5x4796001234567` -> quantity `5`, barcode `4796001234567`
+  /// - `5*` or `*5` or `5x` -> arms next scan multiplier to `5` (`isArmOnly: true`)
+  /// - Plain barcode -> quantity `1`, barcode unchanged
+  static BarcodeMultiplierParse parseMultiplierInput(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) {
+      return const BarcodeMultiplierParse(quantity: 1.0, barcode: '');
+    }
+
+    // Arm-only multiplier: "5*", "*5", "12x", "x12"
+    final armMatch = RegExp(r'^(?:(\d{1,4})[*xX]|[*xX](\d{1,4}))$').firstMatch(clean);
+    if (armMatch != null) {
+      final numStr = armMatch.group(1) ?? armMatch.group(2) ?? '1';
+      final qty = double.tryParse(numStr) ?? 1.0;
+      if (qty >= 1 && qty <= 9999) {
+        return BarcodeMultiplierParse(quantity: qty, barcode: '', isArmOnly: true);
+      }
+    }
+
+    // Prefix multiplier + barcode: "5*4796001234567" or "5x4796001234567"
+    final prefixMatch = RegExp(r'^(\d{1,4})[*xX]\s*(.+)$').firstMatch(clean);
+    if (prefixMatch != null) {
+      final qty = double.tryParse(prefixMatch.group(1)!) ?? 1.0;
+      final code = prefixMatch.group(2)!.trim();
+      if (qty >= 1 && qty <= 9999 && code.isNotEmpty) {
+        return BarcodeMultiplierParse(quantity: qty, barcode: code);
+      }
+    }
+
+    return BarcodeMultiplierParse(quantity: 1.0, barcode: clean);
+  }
+
   Future<BarcodeScanResult> processBarcodeScan({
     required String barcode,
     required WidgetRef ref,
     double quantity = 1.0,
     bool playSound = true,
+    bool useWholesalePrice = false,
   }) async {
     final clean = barcode.trim();
     if (clean.isEmpty) {
@@ -292,7 +349,10 @@ class PosBarcodeService {
         ? 'pack'
         : (p.isVariableQuantity ? 'weight' : 'piece');
     final effectiveUnit = sellingMode == 'pack' ? (p.packUnit.isNotEmpty ? p.packUnit : 'pack') : p.baseUnit;
-    final customPrice = sellingMode == 'pack' ? p.packPrice : null;
+    final wholesaleOverride = (useWholesalePrice && p.wholesalePrice != null && p.wholesalePrice! > 0)
+        ? p.wholesalePrice
+        : null;
+    final customPrice = sellingMode == 'pack' ? p.packPrice : wholesaleOverride;
 
     ref.read(cartProvider.notifier).addProduct(
       p,

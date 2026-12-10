@@ -97,6 +97,11 @@ class CartItem {
     }
     return UnitConversionService.convertToBaseQuantity(quantity, itemUnit, productBaseUnit);
   }
+
+  /// Quantity in the exact pricing unit corresponding to [itemPrice]:
+  /// - Pack mode: number of packs ([quantity]), because [itemPrice] is per pack.
+  /// - Loose/direct mode: [baseQuantity] (e.g. 500g -> 0.5 kg), because [itemPrice] is per [productBaseUnit].
+  double get pricingQuantity => sellingMode == 'pack' ? quantity : baseQuantity;
   
   // Get active item price (per pack or per base unit)
   double get itemPrice {

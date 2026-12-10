@@ -10,6 +10,7 @@ import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/employee_provider.dart';
 import '../../providers/preference_provider.dart';
+import '../../services/auto_backup_service.dart';
 import '../../services/cash_drawer_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/startup_logger.dart';
@@ -72,6 +73,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         StartupLogger.log('DesktopShell: SyncService startup notice: $e');
       }
       StartupLogger.log('DesktopShell: Dashboard navigation ready (initial view: POS)');
+    });
+
+    // Run silent once-per-day offline SQLite backup in background
+    Future.delayed(const Duration(seconds: 6), () {
+      AutoBackupService.instance.runDailyBackupIfDue();
     });
 
     // Check for Windows desktop updates in background

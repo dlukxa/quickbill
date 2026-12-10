@@ -961,7 +961,7 @@ class ReceiptWidget extends StatelessWidget {
           ],
 
           Text(
-            'Powered by QuickBill POS',
+            'QBPOS.UNIO.LK',
             textAlign: textAlign,
             style: ReceiptTheme.footerCredit(is58mm, settings: settings),
           ),
@@ -1012,28 +1012,48 @@ class ReceiptBarcodeWidget extends StatelessWidget {
   }
 }
 
-/// Precise Code 128 / barcode pattern painter
+/// Genuine ISO/IEC 15417 Code 128B barcode painter (scannable by all USB/laser/2D scanners).
 class _BarcodePainter extends CustomPainter {
   final String data;
 
   _BarcodePainter({required this.data});
 
+  // Official ISO/IEC 15417 Code 128 symbol bar/space module widths (values 0..106)
+  static const List<String> _code128Patterns = [
+    '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+    '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+    '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+    '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+    '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+    '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+    '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+    '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+    '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+    '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+    '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
+  ];
+
   @override
   void paint(Canvas canvas, Size size) {
+    final cleaned = data.trim();
+    if (cleaned.isEmpty) return;
+
     final paint = Paint()
       ..color = Colors.black
-      ..style = PaintingStyle.fill;
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = false;
 
-    // Generate deterministic bar widths based on input string
-    final List<int> pattern = _generateBarPattern(data);
-    final int totalUnits = pattern.reduce((a, b) => a + b);
-    final double unitWidth = size.width / totalUnits;
+    final List<int> modules = _encodeCode128B(cleaned);
+    // Quiet zone: 10 modules on left & right per Code 128 spec
+    const int quietModules = 10;
+    final int totalModules = modules.reduce((a, b) => a + b) + (quietModules * 2);
+    final double moduleWidth = size.width / totalModules;
 
-    double currentX = 0;
+    double currentX = quietModules * moduleWidth;
     bool isBar = true;
 
-    for (final unitCount in pattern) {
-      final barWidth = unitCount * unitWidth;
+    for (final unitCount in modules) {
+      final barWidth = unitCount * moduleWidth;
       if (isBar) {
         canvas.drawRect(
           Rect.fromLTWH(currentX, 0, barWidth, size.height),
@@ -1045,19 +1065,35 @@ class _BarcodePainter extends CustomPainter {
     }
   }
 
-  List<int> _generateBarPattern(String text) {
-    // Standard start/stop guards and deterministic pseudo-barcode pattern
-    final List<int> units = [2, 1, 2, 2, 2, 1]; // Start guard
-    final bytes = text.codeUnits;
-    for (int i = 0; i < bytes.length; i++) {
-      final b = bytes[i];
-      units.add(((b % 3) + 1));
-      units.add((((b ~/ 3) % 3) + 1));
-      units.add((((b ~/ 9) % 3) + 1));
-      units.add(1);
+  List<int> _encodeCode128B(String text) {
+    const int startCodeB = 104;
+    const int stopCode = 106;
+
+    final List<int> codes = [startCodeB];
+    int checksum = startCodeB;
+    int pos = 1;
+
+    for (final codeUnit in text.codeUnits) {
+      // Code 128B supports printable ASCII 32..126
+      if (codeUnit >= 32 && codeUnit <= 126) {
+        final val = codeUnit - 32;
+        codes.add(val);
+        checksum += val * pos;
+        pos++;
+      }
     }
-    units.addAll([2, 1, 2, 2, 2, 1]); // Stop guard
-    return units;
+
+    codes.add(checksum % 103);
+    codes.add(stopCode);
+
+    final List<int> modules = [];
+    for (final code in codes) {
+      final pattern = _code128Patterns[code];
+      for (int i = 0; i < pattern.length; i++) {
+        modules.add(pattern.codeUnitAt(i) - 48);
+      }
+    }
+    return modules;
   }
 
   @override

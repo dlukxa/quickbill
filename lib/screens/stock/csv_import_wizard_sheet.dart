@@ -141,7 +141,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
   Future<void> _pickFile() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['csv'],
+      allowedExtensions: _target == CsvImportTarget.sales
+          ? ['xlsx', 'csv', 'tsv', 'txt', 'json', 'pdf', 'png', 'jpg', 'jpeg', 'webp']
+          : ['xlsx', 'csv', 'tsv'],
       withData: true,
     );
 
@@ -160,8 +162,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
       _selectedBytes = bytes;
 
       if (_target == CsvImportTarget.sales) {
-        final preview = await CsvSalesImportService.instance.parseAndValidateCsv(
+        final preview = await CsvSalesImportService.instance.parseAndValidateFile(
           bytes: bytes,
+          fileName: picked.name,
           branchId: _branchId,
         );
 
@@ -261,8 +264,9 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
       try {
         final bytes =
             _selectedBytes ?? await File(_selectedFile!.path!).readAsBytes();
-        final preview = await CsvSalesImportService.instance.parseAndValidateCsv(
+        final preview = await CsvSalesImportService.instance.parseAndValidateFile(
           bytes: bytes,
+          fileName: _selectedFile?.name ?? 'sales.csv',
           overrideMapping: _salesColumnMapping,
           branchId: _branchId,
         );
@@ -893,13 +897,13 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                   Text(
                     _isParsing
                         ? (isSales
-                            ? 'Analyzing Sales CSV & Grouping Bills...'
-                            : 'Analyzing CSV & Cross-Referencing Products...')
+                            ? 'Analyzing Invoice File & Grouping Bills...'
+                            : 'Analyzing File & Cross-Referencing Products...')
                         : (_selectedFile != null
                             ? _selectedFile!.name
                             : (isSales
-                                ? 'Select Sales / Invoices CSV File'
-                                : 'Select or Browse CSV File')),
+                                ? 'Select Sales / Invoices File (Excel, CSV, JSON, PDF)'
+                                : 'Select Inventory File (Excel .xlsx or CSV)')),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -912,8 +916,8 @@ class _CsvImportWizardSheetState extends ConsumerState<CsvImportWizardSheet> {
                     _selectedFile != null
                         ? '${(_selectedFile!.size / 1024).toStringAsFixed(1)} KB • Click to choose another file'
                         : (isSales
-                            ? 'Supports Excel sales exports, POS bill lists (auto-groups multi-item bills by Bill Number)'
-                            : 'Supports Excel exports, Keells/Cargills lists, QuickBooks, Shopify (auto-detects delimiters)'),
+                            ? 'Supports Excel (.xlsx), CSV, TSV, JSON & PDF invoices (auto-groups multi-item bills by Bill Number)'
+                            : 'Supports Excel (.xlsx), CSV exports, Keells/Cargills lists, QuickBooks, Shopify'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 13,
                       color: textSecondary,

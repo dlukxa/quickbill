@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:printing/printing.dart';
 import 'package:quickbill/models/sale.dart';
 import 'package:quickbill/models/sale_item.dart';
 import 'package:quickbill/providers/preference_provider.dart';
@@ -480,6 +481,56 @@ void main() {
       final bytes = await doc.save();
       expect(bytes.isNotEmpty, isTrue);
       expect(bytes.length, greaterThan(1500));
+    });
+  });
+
+  group('Direct Desktop Printer Selection Tests', () {
+    const posPrinter = Printer(
+      url: 'XP-80C',
+      name: 'XP-80C',
+      isDefault: false,
+      isAvailable: true,
+    );
+    const defaultPrinter = Printer(
+      url: 'HP_LaserJet',
+      name: 'HP LaserJet',
+      isDefault: true,
+      isAvailable: true,
+    );
+
+    test('pickPreferredPrinter matches app-selected printer case-insensitively', () {
+      final chosen = PrintingService.pickPreferredPrinter(
+        const [defaultPrinter, posPrinter],
+        'xp-80c',
+      );
+      expect(chosen?.name, 'XP-80C');
+    });
+
+    test('pickPreferredPrinter falls back to Windows default printer silently when none selected', () {
+      final chosen = PrintingService.pickPreferredPrinter(
+        const [posPrinter, defaultPrinter],
+        null,
+      );
+      expect(chosen?.name, 'HP LaserJet');
+    });
+
+    test('AppSettings.copyWith(clearSelectedPrinter: true) clears selectedPrinterName', () {
+      final base = AppSettings(
+        shopName: 'Shop',
+        shopAddress: 'Colombo',
+        shopPhone: '0771234567',
+        lowStockThreshold: 5,
+        receiptFooter: 'Thanks',
+        languageCode: 'si',
+        regionCode: 'LK',
+        businessType: 'Retail',
+        isSetupComplete: true,
+        autoSync: false,
+        entityCode: '1',
+        selectedPrinterName: 'XP-80C',
+      );
+      final cleared = base.copyWith(clearSelectedPrinter: true);
+      expect(cleared.selectedPrinterName, isNull);
     });
   });
 }
