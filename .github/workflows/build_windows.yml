@@ -9,13 +9,20 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     permissions:
       contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Ensure unzip is available for flutter-action
+        shell: pwsh
+        run: |
+          if (!(Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
