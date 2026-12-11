@@ -1558,9 +1558,21 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     );
   }
 
+  double _effectiveProductStock(Product product) {
+    if (product.trackBatches) {
+      final batches = product.id != null ? _batchesByProductId[product.id!] : null;
+      if (batches != null && batches.isNotEmpty) {
+        return batches.fold<double>(0.0, (sum, b) => sum + b.stock);
+      }
+      return product.calculatedStock;
+    }
+    return product.stock;
+  }
+
   Widget _buildStockDisplay(Product product) {
-    final isOut = product.stock <= 0;
-    final isLow = product.stock > 0 && product.stock <= product.minStock;
+    final stock = _effectiveProductStock(product);
+    final isOut = stock <= 0;
+    final isLow = stock > 0 && stock <= product.minStock;
 
     Color badgeColor = AppTheme.primaryGreen;
     if (isOut) {
@@ -1583,7 +1595,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         ),
         Flexible(
           child: Text(
-            '${Formatters.number(product.stock)} ${product.unit}',
+            '${Formatters.number(stock)} ${product.unit}',
             style: GoogleFonts.inter(
               fontSize: 13,
               fontWeight: FontWeight.bold,

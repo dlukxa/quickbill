@@ -2491,104 +2491,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               },
             ),
           ),
-          // ── ⚡ Fast-Moving / Quick Pin Strip (1-tap access for barcode-less items) ──
-          Consumer(
-            builder: (context, ref, _) {
-              final pinnedIds = ref.watch(pinnedProductsProvider);
-              final allProds = productsAsync.valueOrNull ?? const <Product>[];
-              final pinnedProducts = pinnedIds
-                  .map((id) => allProds.where((p) => p.id == id && !p.deleted).firstOrNull)
-                  .whereType<Product>()
-                  .toList();
-
-              return Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 112),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        InkWell(
-                          onTap: () => _openQuickPinPicker(allProds.where((p) => !p.deleted).toList()),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.06)
-                                  : const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.push_pin_outlined, size: 13, color: Color(0xFF10B981)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  l10n.isSi ? '+ ඉක්මන් බඩු' : '+ Quick Pin',
-                                  style: GoogleFonts.notoSansSinhala(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark ? Colors.white70 : const Color(0xFF334155),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        for (final p in pinnedProducts)
-                          InkWell(
-                            onTap: () => _onProductSelected(p, isDark),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF1E293B)
-                                    : Colors.white,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: const Color(0xFF10B981).withValues(alpha: 0.35),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    p.sinhalaOrName,
-                                    style: GoogleFonts.notoSansSinhala(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    Formatters.currencySimple(p.price),
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF10B981),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
           Expanded(
             child: productsAsync.when(
               data: (products) {
@@ -2709,34 +2611,58 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   );
                 }
 
+                final Widget quickPinsSliver = SliverToBoxAdapter(
+                  child: _buildQuickPinsSection(nonDeleted, isDark, l10n),
+                );
+
                 if (_viewMode == 'list') {
                   if (_listColumns == 2) {
-                    return GridView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 8,
-                        mainAxisExtent: 72,
-                      ),
-                      itemCount: filtered.length,
-                      itemBuilder: (_, i) => _ProductListRow(
-                        product: filtered[i],
-                        isDark: isDark,
-                        onTap: () => _onProductSelected(filtered[i], isDark),
-                      ),
+                    return CustomScrollView(
+                      slivers: [
+                        if (_searchQuery.isEmpty) quickPinsSliver,
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          sliver: SliverGrid(
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 10,
+                              mainAxisSpacing: 8,
+                              mainAxisExtent: 72,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                              (_, i) => _ProductListRow(
+                                product: filtered[i],
+                                isDark: isDark,
+                                onTap: () => _onProductSelected(filtered[i], isDark),
+                              ),
+                              childCount: filtered.length,
+                            ),
+                          ),
+                        ),
+                      ],
                     );
                   }
 
-                  return ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) => _ProductListRow(
-                      product: filtered[i],
-                      isDark: isDark,
-                      onTap: () => _onProductSelected(filtered[i], isDark),
-                    ),
+                  return CustomScrollView(
+                    slivers: [
+                      if (_searchQuery.isEmpty) quickPinsSliver,
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (_, i) => Padding(
+                              padding: EdgeInsets.only(bottom: i == filtered.length - 1 ? 0 : 8),
+                              child: _ProductListRow(
+                                product: filtered[i],
+                                isDark: isDark,
+                                onTap: () => _onProductSelected(filtered[i], isDark),
+                              ),
+                            ),
+                            childCount: filtered.length,
+                          ),
+                        ),
+                      ),
+                    ],
                   );
                 }
 
@@ -2757,20 +2683,29 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     break;
                 }
 
-                return GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: _gridColumns,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: childAspectRatio,
-                  ),
-                  itemCount: filtered.length,
-                  itemBuilder: (_, i) => _ProductTile(
-                    product: filtered[i],
-                    isDark: isDark,
-                    onTap: () => _onProductSelected(filtered[i], isDark),
-                  ),
+                return CustomScrollView(
+                  slivers: [
+                    if (_searchQuery.isEmpty) quickPinsSliver,
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      sliver: SliverGrid(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: _gridColumns,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: childAspectRatio,
+                        ),
+                        delegate: SliverChildBuilderDelegate(
+                          (_, i) => _ProductTile(
+                            product: filtered[i],
+                            isDark: isDark,
+                            onTap: () => _onProductSelected(filtered[i], isDark),
+                          ),
+                          childCount: filtered.length,
+                        ),
+                      ),
+                    ),
+                  ],
                 );
               },
               loading: () =>
@@ -2790,6 +2725,227 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       return product.wholesalePrice;
     }
     return null;
+  }
+
+  /// Category-grouped Quick Pin section that expands naturally downward
+  /// inside the unified POS CustomScrollView (no cramped inner scroll box).
+  Widget _buildQuickPinsSection(List<Product> allProds, bool isDark, PosL10n l10n) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final pinnedIds = ref.watch(pinnedProductsProvider);
+        final pinnedProducts = pinnedIds
+            .map((id) => allProds.where((p) => p.id == id && !p.deleted).firstOrNull)
+            .whereType<Product>()
+            .toList();
+
+        // Group pinned products by category
+        final Map<String, List<Product>> grouped = {};
+        for (final p in pinnedProducts) {
+          final rawCat = (p.category != null && p.category!.trim().isNotEmpty)
+              ? p.category!.trim()
+              : 'Other';
+          grouped.putIfAbsent(rawCat, () => []).add(p);
+        }
+
+        final sortedCategories = grouped.keys.toList()
+          ..sort((a, b) {
+            if (a == 'Other') return 1;
+            if (b == 'Other') return -1;
+            return context
+                .getLocalizedCategory(a)
+                .toLowerCase()
+                .compareTo(context.getLocalizedCategory(b).toLowerCase());
+          });
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header row: label + "+ Quick Pin" button
+              Row(
+                children: [
+                  const Icon(Icons.push_pin_rounded, size: 14, color: Color(0xFF10B981)),
+                  const SizedBox(width: 6),
+                  Text(
+                    l10n.isSi ? 'ඉක්මන් බඩු' : 'Quick Items',
+                    style: GoogleFonts.notoSansSinhala(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white70 : const Color(0xFF334155),
+                    ),
+                  ),
+                  if (pinnedProducts.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${pinnedProducts.length}',
+                        style: GoogleFonts.inter(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF10B981),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 10),
+                  InkWell(
+                    onTap: () => _openQuickPinPicker(allProds.where((p) => !p.deleted).toList()),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.add_rounded, size: 13, color: Color(0xFF10B981)),
+                          const SizedBox(width: 3),
+                          Text(
+                            l10n.isSi ? 'ඉක්මන් බඩු තෝරන්න' : 'Manage Quick Pins',
+                            style: GoogleFonts.notoSansSinhala(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? Colors.white70 : const Color(0xFF334155),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (sortedCategories.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int idx = 0; idx < sortedCategories.length; idx++) ...[
+                      Builder(
+                        builder: (_) {
+                          final rawCat = sortedCategories[idx];
+                          final catItems = grouped[rawCat]!;
+                          final catColor = CategoryIconUtil.getColorForCategory(rawCat);
+                          final catLabel = rawCat == 'Other'
+                              ? (l10n.isSi ? 'වෙනත්' : 'Other')
+                              : context.getLocalizedCategory(rawCat);
+
+                          return Container(
+                            margin: EdgeInsets.only(bottom: idx == sortedCategories.length - 1 ? 0 : 8),
+                            padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? catColor.withValues(alpha: 0.06)
+                                  : catColor.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: catColor.withValues(alpha: isDark ? 0.24 : 0.22),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: catColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      catLabel,
+                                      style: GoogleFonts.notoSansSinhala(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: catColor,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      '(${catItems.length})',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: catColor.withValues(alpha: 0.75),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final p in catItems)
+                                      InkWell(
+                                        onTap: () => _onProductSelected(p, isDark),
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: catColor.withValues(alpha: isDark ? 0.40 : 0.35),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                p.sinhalaOrName,
+                                                style: GoogleFonts.notoSansSinhala(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                Formatters.currencySimple(p.price),
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: const Color(0xFF10B981),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _addBatchProductToCart(
