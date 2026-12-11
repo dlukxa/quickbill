@@ -410,6 +410,13 @@ class _VariableQuantityDialogState extends ConsumerState<VariableQuantityDialog>
                     _buildPresetChip('2 pcs', 2, 'pcs'),
                     _buildPresetChip('6 pcs', 6, 'pcs'),
                     _buildPresetChip('1 Dozen (12)', 1, 'dozen'),
+                  ] else if (isPackaging && _selectedUnit == 'bottle') ...[
+                    _buildPresetChip('¼ බෝතලය (කාල)', 0.25, 'bottle'),
+                    _buildPresetChip('½ බෝතලය (භාගය)', 0.5, 'bottle'),
+                    _buildPresetChip('¾ බෝතලය', 0.75, 'bottle'),
+                    _buildPresetChip('1 බෝතලය', 1, 'bottle'),
+                    _buildPresetChip('1.5 බෝතල්', 1.5, 'bottle'),
+                    _buildPresetChip('2 බෝතල්', 2, 'bottle'),
                   ] else if (isPackaging) ...[
                     _buildPresetChip('1 $_selectedUnit', 1, _selectedUnit),
                     _buildPresetChip('2 ${_selectedUnit}s', 2, _selectedUnit),
@@ -432,7 +439,11 @@ class _VariableQuantityDialogState extends ConsumerState<VariableQuantityDialog>
                 child: Row(
                   children: [
                     IconButton(
-                      onPressed: () => _stepQuantity(isWeight || isLiquid ? (_selectedUnit == 'g' || _selectedUnit == 'ml' ? -50.0 : -0.5) : -1.0),
+                      onPressed: () => _stepQuantity(
+                        _selectedUnit == 'bottle'
+                            ? -0.25
+                            : (isWeight || isLiquid ? (_selectedUnit == 'g' || _selectedUnit == 'ml' ? -50.0 : -0.5) : -1.0),
+                      ),
                       icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFF10B981), size: 28),
                     ),
                     const SizedBox(width: 8),
@@ -457,7 +468,11 @@ class _VariableQuantityDialogState extends ConsumerState<VariableQuantityDialog>
                     ),
                     const SizedBox(width: 8),
                     IconButton(
-                      onPressed: () => _stepQuantity(isWeight || isLiquid ? (_selectedUnit == 'g' || _selectedUnit == 'ml' ? 50.0 : 0.5) : 1.0),
+                      onPressed: () => _stepQuantity(
+                        _selectedUnit == 'bottle'
+                            ? 0.25
+                            : (isWeight || isLiquid ? (_selectedUnit == 'g' || _selectedUnit == 'ml' ? 50.0 : 0.5) : 1.0),
+                      ),
                       icon: const Icon(Icons.add_circle_outline_rounded, color: Color(0xFF10B981), size: 28),
                     ),
                     const SizedBox(width: 12),

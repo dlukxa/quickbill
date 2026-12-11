@@ -5,7 +5,10 @@ import '../config/theme.dart';
 import '../models/cart_item.dart';
 import '../providers/cart_provider.dart';
 import '../providers/employee_provider.dart';
+import '../providers/preference_provider.dart';
+import '../services/smart_intelligence_service.dart';
 import '../utils/formatters.dart';
+import '../utils/pos_l10n.dart';
 import '../utils/region_utils.dart';
 
 enum DiscountInputMode { percentage, fixedAmount }
@@ -45,7 +48,8 @@ class CartItemDiscountDialog extends ConsumerStatefulWidget {
 
 class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog> {
   late TextEditingController _controller;
-  DiscountInputMode _mode = DiscountInputMode.percentage;
+  DiscountInputMode _mode = DiscountInputMode.fixedAmount;
+  bool _perUnit = false; // false = Total for all items; true = Per 1 unit (multiplied by pricingQuantity)
   String? _errorMessage;
 
   @override
@@ -54,23 +58,33 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
     final item = widget.item;
     final subtotal = item.subtotal;
 
-    if (item.discount > 0 && subtotal > 0) {
-      final pct = (item.discount / subtotal) * 100;
-      // If the discount matches a clean round percentage, default to percentage mode
-      if ((pct - pct.round()).abs() < 0.01) {
-        _mode = DiscountInputMode.percentage;
-        _controller = TextEditingController(text: pct.toInt().toString());
-      } else {
-        _mode = DiscountInputMode.fixedAmount;
+    // Restore exact previous discount mode (Per-Unit Rs., Percentage %, or Total Rs.)
+    if (item.perUnitDiscount != null && item.perUnitDiscount! > 0) {
+      _mode = DiscountInputMode.fixedAmount;
+      _perUnit = true;
+      final v = item.perUnitDiscount!;
+      _controller = TextEditingController(
+        text: v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2),
+      );
+    } else if (item.appliedDiscountPercent != null && item.appliedDiscountPercent! > 0) {
+      _mode = DiscountInputMode.percentage;
+      _perUnit = false;
+      final pct = item.appliedDiscountPercent!;
+      _controller = TextEditingController(
+        text: pct == pct.roundToDouble() ? pct.toInt().toString() : pct.toStringAsFixed(1),
+      );
+    } else {
+      _mode = DiscountInputMode.fixedAmount;
+      _perUnit = false;
+      if (item.discount > 0 && subtotal > 0) {
         _controller = TextEditingController(
           text: item.discount == item.discount.roundToDouble()
               ? item.discount.toInt().toString()
               : item.discount.toStringAsFixed(2),
         );
+      } else {
+        _controller = TextEditingController();
       }
-    } else {
-      _mode = DiscountInputMode.percentage;
-      _controller = TextEditingController();
     }
   }
 
@@ -88,7 +102,10 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
       final pct = _enteredValue.clamp(0.0, 100.0);
       return ((subtotal * (pct / 100.0)) * 100).round() / 100;
     } else {
-      return _enteredValue.clamp(0.0, subtotal);
+      final raw = _perUnit
+          ? (_enteredValue * widget.item.pricingQuantity)
+          : _enteredValue;
+      return ((raw * 100).round() / 100).clamp(0.0, subtotal);
     }
   }
 
@@ -114,10 +131,13 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
             ? (pct == pct.round() ? pct.toInt().toString() : pct.toStringAsFixed(1))
             : '';
       } else {
-        _controller.text = currentDisc > 0
-            ? (currentDisc == currentDisc.roundToDouble()
-                ? currentDisc.toInt().toString()
-                : currentDisc.toStringAsFixed(2))
+        final displayVal = _perUnit && widget.item.pricingQuantity > 0
+            ? (currentDisc / widget.item.pricingQuantity)
+            : currentDisc;
+        _controller.text = displayVal > 0
+            ? (displayVal == displayVal.roundToDouble()
+                ? displayVal.toInt().toString()
+                : displayVal.toStringAsFixed(2))
             : '';
       }
       _errorMessage = null;
@@ -168,8 +188,19 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
       return;
     }
 
+    final double? perUnit =
+        (_mode == DiscountInputMode.fixedAmount && _perUnit && _enteredValue > 0)
+            ? _enteredValue
+            : null;
+    final double? pct =
+        (_mode == DiscountInputMode.percentage && _enteredValue > 0)
+            ? _enteredValue.clamp(0.0, 100.0)
+            : null;
+
     ref.read(cartProvider.notifier).updateItemDiscount(
           discount: discount,
+          perUnitDiscount: perUnit,
+          discountPercent: pct,
           index: widget.itemIndex,
         );
 
@@ -248,7 +279,7 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
             ),
             const SizedBox(height: 18),
 
-            // Mode Selector: [% Percentage] or [Currency Amount]
+            // Mode Selector: [Currency Amount] (default) or [% Percentage]
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
@@ -260,24 +291,90 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
                 children: [
                   Expanded(
                     child: _buildModeTab(
-                      label: 'Percentage (%)',
-                      icon: Icons.percent_rounded,
-                      isActive: _mode == DiscountInputMode.percentage,
-                      onTap: () => _switchMode(DiscountInputMode.percentage),
-                    ),
-                  ),
-                  Expanded(
-                    child: _buildModeTab(
                       label: 'Amount (${globalAppRegion.currencySymbol})',
                       icon: Icons.payments_outlined,
                       isActive: _mode == DiscountInputMode.fixedAmount,
                       onTap: () => _switchMode(DiscountInputMode.fixedAmount),
                     ),
                   ),
+                  Expanded(
+                    child: _buildModeTab(
+                      label: 'Percentage (%)',
+                      icon: Icons.percent_rounded,
+                      isActive: _mode == DiscountInputMode.percentage,
+                      onTap: () => _switchMode(DiscountInputMode.percentage),
+                    ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+
+            // Per-Unit vs Total Scope Toggle (when in Amount mode)
+            if (_mode == DiscountInputMode.fixedAmount) ...[
+              const SizedBox(height: 10),
+              Builder(
+                builder: (context) {
+                  final l10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
+                  final pQty = item.pricingQuantity;
+                  final qtyStr = pQty == pQty.roundToDouble()
+                      ? pQty.toInt().toString()
+                      : pQty.toStringAsFixed(2);
+                  final unitLbl = item.sellingMode == 'pack'
+                      ? (item.selectedUnit ?? 'pack')
+                      : item.productBaseUnit;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: SizedBox(
+                            width: double.infinity,
+                            child: Text(
+                              l10n.isSi ? 'ඔක්කොටම මේ ගාණ (Total)' : 'Total for All',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          selected: !_perUnit,
+                          selectedColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
+                          onSelected: (_) => setState(() {
+                            _perUnit = false;
+                            _errorMessage = null;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: SizedBox(
+                            width: double.infinity,
+                            child: Text(
+                              l10n.isSi
+                                  ? 'එකකට (× $qtyStr $unitLbl)'
+                                  : 'Per 1 $unitLbl (× $qtyStr)',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          selected: _perUnit,
+                          selectedColor: Colors.amber.withValues(alpha: 0.22),
+                          onSelected: (_) => setState(() {
+                            _perUnit = true;
+                            _errorMessage = null;
+                          }),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+            const SizedBox(height: 14),
 
             // Quick Preset Percentage Chips
             Text(
@@ -345,7 +442,11 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
                 color: textColor,
               ),
               decoration: InputDecoration(
-                labelText: _mode == DiscountInputMode.percentage ? 'Discount Percentage' : 'Discount Amount',
+                labelText: _mode == DiscountInputMode.percentage
+                    ? 'Discount Percentage'
+                    : (_perUnit
+                        ? 'Discount Per 1 ${item.sellingMode == 'pack' ? (item.selectedUnit ?? 'pack') : item.productBaseUnit}'
+                        : 'Total Discount Amount'),
                 hintText: _mode == DiscountInputMode.percentage ? 'e.g. 10' : '0.00',
                 prefixIcon: Icon(
                   _mode == DiscountInputMode.percentage ? Icons.percent_rounded : Icons.local_offer_outlined,
@@ -353,6 +454,9 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
                   color: Colors.amber,
                 ),
                 suffixText: _mode == DiscountInputMode.percentage ? '%' : globalAppRegion.currencySymbol,
+                helperText: (_mode == DiscountInputMode.fixedAmount && _perUnit && _enteredValue > 0)
+                    ? '${Formatters.currency(_enteredValue)} × ${item.pricingQuantity == item.pricingQuantity.roundToDouble() ? item.pricingQuantity.toInt() : item.pricingQuantity} = -${Formatters.currency(_calculatedDiscount)}'
+                    : null,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
               ),
@@ -451,6 +555,65 @@ class _CartItemDiscountDialogState extends ConsumerState<CartItemDiscountDialog>
                   ),
                 ],
               ),
+            ),
+
+            // #3 Smart Margin & Loss Guard Warning
+            Builder(
+              builder: (_) {
+                final guard = SmartIntelligenceService.evaluateCartDiscount(
+                  lineSubtotal: item.subtotal,
+                  discountAmount: _calculatedDiscount,
+                  pricingQuantity: item.pricingQuantity,
+                  unitCostPrice: item.product?.costPrice,
+                );
+                if (!guard.hasWarning) return const SizedBox.shrink();
+                final warnColor = guard.isCritical ? Colors.redAccent : Colors.orange;
+                final isSi = ref.watch(settingsProvider).languageCode == 'si';
+                return Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: warnColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: warnColor.withValues(alpha: 0.5)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        guard.isCritical
+                            ? Icons.warning_amber_rounded
+                            : Icons.info_outline_rounded,
+                        color: warnColor,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isSi ? guard.titleSi : guard.titleEn,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: warnColor,
+                              ),
+                            ),
+                            Text(
+                              isSi ? guard.detailSi : guard.detailEn,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 11.5,
+                                color: textColor.withValues(alpha: 0.9),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 20),
 

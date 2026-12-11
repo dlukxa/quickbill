@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -114,6 +113,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
 
   @override
   void dispose() {
+    DesktopAuthService.instance.cancelPendingGoogleSignIn();
     _cleanupSession(_sessionId);
     _pollTimer?.cancel();
     _sessionSub?.cancel();
@@ -411,6 +411,23 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     }
   }
 
+  Future<void> _signInWithGoogle() async {
+    _safeSetState(() {
+      _isActionLoading = true;
+      _actionError = null;
+    });
+
+    try {
+      final creds = await DesktopAuthService.instance.signInWithGoogleBrowser();
+      _completeLinking(creds.shopUid);
+    } catch (e) {
+      _safeSetState(() {
+        _actionError = e.toString().replaceAll('Exception: ', '');
+        _isActionLoading = false;
+      });
+    }
+  }
+
   Future<void> _signInWithEmailPassword() async {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
@@ -425,24 +442,12 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
       _actionError = null;
     });
 
-    if (Firebase.apps.isEmpty) {
-      _safeSetState(() {
-        _actionError = 'Direct cloud login requires online Firebase. Use One-Click Test Mode or enter shop code.';
-        _isActionLoading = false;
-      });
-      return;
-    }
-
     try {
-      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+      final creds = await DesktopAuthService.instance.signInWithEmailPassword(
         email: email,
         password: password,
       );
-      if (cred.user != null) {
-        _completeLinking(cred.user!.uid);
-      } else {
-        throw Exception('Authentication failed');
-      }
+      _completeLinking(creds.shopUid);
     } catch (e) {
       _safeSetState(() {
         _actionError = 'Login failed: ${e.toString().replaceAll('Exception: ', '')}';
@@ -1038,7 +1043,59 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
           ],
         ),
 
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
+
+        // Primary Continue with Google Button
+        SizedBox(
+          width: double.infinity,
+          height: 48,
+          child: ElevatedButton(
+            onPressed: _isActionLoading ? null : _signInWithGoogle,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0F172A),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFFF1F5F9),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    'G',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: const Color(0xFF4285F4),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  _isActionLoading
+                      ? 'Waiting for Google Browser Login...'
+                      : 'Continue with Google (Google ගිණුමෙන්)',
+                  style: GoogleFonts.notoSansSinhala(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
 
         // Store Owner Account Login (Email & Password)
         Container(

@@ -11,7 +11,9 @@ import '../../models/sale.dart';
 import '../../providers/customer_provider.dart';
 import '../../providers/customer_insights_provider.dart';
 import '../../providers/preference_provider.dart';
+import '../../providers/smart_intelligence_provider.dart';
 import '../../services/printing_service.dart';
+import '../../services/smart_intelligence_service.dart';
 import '../../services/sync_service.dart';
 import '../../utils/pos_l10n.dart';
 import '../../utils/region_utils.dart';
@@ -660,23 +662,103 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
                       ],
                     ),
                     const Spacer(),
-                    if (hasDebt)
-                      ElevatedButton.icon(
-                        onPressed: () => _showRecordPaymentDialog(context, customer),
-                        icon: const Icon(Icons.payment_rounded, size: 16, color: Colors.white),
-                        label: Text(
-                          'Settle Debt',
-                          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, color: Colors.white),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => _showAddDebtDialog(context, customer),
+                          icon: const Icon(Icons.add_card_rounded, size: 16, color: Colors.orange),
+                          label: Text(
+                            ref.watch(settingsProvider).languageCode == 'si'
+                                ? '+ ණය එකතු කරන්න'
+                                : '+ Add Debt',
+                            style: GoogleFonts.notoSansSinhala(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                              color: Colors.orange.shade700,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: Colors.orange.withValues(alpha: 0.6)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryGreen,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                      ),
+                        if (hasDebt)
+                          ElevatedButton.icon(
+                            onPressed: () => _showRecordPaymentDialog(context, customer),
+                            icon: const Icon(Icons.payment_rounded, size: 16, color: Colors.white),
+                            label: Text(
+                              ref.watch(settingsProvider).languageCode == 'si'
+                                  ? 'ණය පියවන්න'
+                                  : 'Settle Debt',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                                color: Colors.white,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryGreen,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),
+              if (hasDebt && customer.id != null)
+                Builder(
+                  builder: (_) {
+                    final riskMap = ref.watch(customerCreditRiskMapProvider).valueOrNull;
+                    final risk = riskMap?[customer.id!];
+                    if (risk == null) return const SizedBox.shrink();
+                    final isSi = ref.watch(settingsProvider).languageCode == 'si';
+                    final c = risk.level == CreditRiskLevel.high
+                        ? Colors.redAccent
+                        : (risk.level == CreditRiskLevel.medium
+                            ? Colors.orange
+                            : AppTheme.primaryGreen);
+                    return Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: c.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: c.withValues(alpha: 0.45)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            risk.level == CreditRiskLevel.high
+                                ? Icons.warning_amber_rounded
+                                : (risk.level == CreditRiskLevel.medium
+                                    ? Icons.schedule_rounded
+                                    : Icons.verified_user_rounded),
+                            size: 16,
+                            color: c,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isSi
+                                  ? 'Smart ණය තක්සේරුව: ${risk.badgeSi}'
+                                  : 'Smart Credit Risk: ${risk.badgeEn}',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: c,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               const SizedBox(height: 12),
 
               // Action buttons: Phone / WhatsApp
@@ -700,11 +782,17 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
                           }
                           final settings = ref.read(settingsProvider);
                           if (hasDebt) {
-                            final debtStr =
-                                '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}';
-                            final reminder = settings.languageCode == 'si'
-                                ? 'ආයුබෝවන් ${customer.name} මහත්මයා/මහත්මිය, ${settings.shopName} වෙතින් කාරුණික මතක් කිරීමකි. ඔබගේ ඉතිරි ණය මුදල $debtStr ක් ඇත. ස්තුතියි!'
-                                : 'Hello ${customer.name}, friendly reminder from ${settings.shopName}: your current credit balance is $debtStr. Thank you!';
+                            final riskMap = ref.read(customerCreditRiskMapProvider).valueOrNull;
+                            final risk = (customer.id != null && riskMap != null)
+                                ? riskMap[customer.id!]
+                                : null;
+                            final reminder = SmartIntelligenceService.buildCreditReminderWhatsAppMessage(
+                              customerName: customer.name,
+                              balance: customer.totalDebt,
+                              shopName: settings.shopName.isNotEmpty ? settings.shopName : 'QuickBill Store',
+                              isSi: settings.languageCode == 'si',
+                              daysOverdue: risk?.daysSinceLastPaymentOrDebt ?? 0,
+                            );
                             launchUrl(
                               Uri.parse('https://wa.me/$cleanPhone?text=${Uri.encodeComponent(reminder)}'),
                               mode: LaunchMode.externalApplication,
@@ -821,25 +909,195 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
         }
 
         final payments = snapshot.data!;
+        final isSi = ref.watch(settingsProvider).languageCode == 'si';
         return ListView.separated(
           padding: const EdgeInsets.all(12),
           itemCount: payments.length,
           separatorBuilder: (_, __) => const Divider(height: 1),
           itemBuilder: (context, index) {
             final payment = payments[index];
+            final isDebtAdded = payment.amount < 0;
+            final absAmt = payment.amount.abs();
             return ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              leading: const Icon(Icons.check_circle_rounded, color: AppTheme.primaryGreen, size: 20),
-              title: Text(
-                'Received ${globalAppRegion.currencySymbol} ${payment.amount.toStringAsFixed(2)}',
-                style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.primaryGreen),
+              leading: Icon(
+                isDebtAdded ? Icons.add_circle_rounded : Icons.check_circle_rounded,
+                color: isDebtAdded ? Colors.orange : AppTheme.primaryGreen,
+                size: 20,
               ),
-              subtitle: Text(DateFormat('MMM dd, yyyy • hh:mm a').format(payment.paymentDate), style: const TextStyle(fontSize: 11)),
-              trailing: payment.note != null ? Text(payment.note!, style: const TextStyle(fontSize: 11, color: Colors.grey)) : null,
+              title: Text(
+                isDebtAdded
+                    ? (isSi
+                        ? 'ණය එකතු කළා +${globalAppRegion.currencySymbol} ${absAmt.toStringAsFixed(2)}'
+                        : 'Debt Added +${globalAppRegion.currencySymbol} ${absAmt.toStringAsFixed(2)}')
+                    : (isSi
+                        ? 'ණය ගෙව්වා -${globalAppRegion.currencySymbol} ${absAmt.toStringAsFixed(2)}'
+                        : 'Received ${globalAppRegion.currencySymbol} ${absAmt.toStringAsFixed(2)}'),
+                style: GoogleFonts.notoSansSinhala(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: isDebtAdded ? Colors.orange.shade700 : AppTheme.primaryGreen,
+                ),
+              ),
+              subtitle: Text(
+                DateFormat('MMM dd, yyyy • hh:mm a').format(payment.paymentDate),
+                style: const TextStyle(fontSize: 11),
+              ),
+              trailing: payment.note != null
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        payment.note!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    )
+                  : null,
             );
           },
         );
       },
+    );
+  }
+
+  void _showAddDebtDialog(BuildContext context, Customer customer) {
+    final amountController = TextEditingController();
+    final noteController = TextEditingController();
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final quickReasons = isSi
+        ? ['පරණ පොතේ ණය', 'අතමාරු මුදල', 'රීලෝඩ් / සේවා ණය', 'වෙනත්']
+        : ['Old Notebook Debt', 'Cash Advance', 'Reload / Service', 'Other'];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final entered = double.tryParse(amountController.text.trim()) ?? 0.0;
+          final newTotal = customer.totalDebt + (entered > 0 ? entered : 0.0);
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Row(
+              children: [
+                const Icon(Icons.add_card_rounded, color: Colors.orange),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isSi ? 'වෙනම ණය මුදලක් ඇතුළත් කරන්න' : 'Add Manual Credit Debt',
+                    style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${isSi ? "පාරිභෝගිකයා" : "Customer"}: ${customer.name}',
+                    style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    '${isSi ? "දැනට පවතින ණය" : "Current Debt"}: ${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}',
+                    style: const TextStyle(color: Colors.grey, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: amountController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    autofocus: true,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: InputDecoration(
+                      labelText: isSi
+                          ? 'එකතු කරන ණය මුදල (${globalAppRegion.currencySymbol})'
+                          : 'Debt Amount (${globalAppRegion.currencySymbol})',
+                      prefixIcon: const Icon(Icons.payments_outlined, size: 19),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: quickReasons.map((r) {
+                      return ActionChip(
+                        label: Text(r, style: GoogleFonts.notoSansSinhala(fontSize: 11.5)),
+                        onPressed: () {
+                          noteController.text = r;
+                          setModalState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  SinglishTextField(
+                    controller: noteController,
+                    decoration: InputDecoration(
+                      labelText: isSi ? 'හේතුව / සටහන (විකල්පයි)' : 'Reason / Note (Optional)',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  if (entered > 0) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+                      ),
+                      child: Text(
+                        isSi
+                            ? 'නව මුළු ණය ශේෂය: ${globalAppRegion.currencySymbol} ${newTotal.toStringAsFixed(2)}'
+                            : 'New Total Debt: ${globalAppRegion.currencySymbol} ${newTotal.toStringAsFixed(2)}',
+                        style: GoogleFonts.notoSansSinhala(
+                          fontWeight: FontWeight.w800,
+                          color: Colors.orange.shade800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange.shade700,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: Text(
+                  isSi ? 'ණය එකතු කරන්න' : 'Add Debt',
+                  style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                ),
+                onPressed: () async {
+                  final amt = double.tryParse(amountController.text.trim());
+                  if (amt == null || amt <= 0) return;
+                  await ref.read(customerActionsProvider).addManualDebt(
+                        customerId: customer.id!,
+                        amount: amt,
+                        note: noteController.text.trim().isEmpty ? null : noteController.text.trim(),
+                      );
+                  ref.invalidate(customerCreditRiskMapProvider);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  widget.onUpdated();
+                  setState(() {});
+                },
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 

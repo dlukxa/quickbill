@@ -23,6 +23,7 @@ class _AddCustomerScreenState extends ConsumerState<AddCustomerScreen> {
   late TextEditingController _nameController;
   late TextEditingController _phoneController;
   late TextEditingController _addressController;
+  late TextEditingController _openingDebtController;
   bool _isSubmitting = false;
 
   @override
@@ -31,6 +32,7 @@ class _AddCustomerScreenState extends ConsumerState<AddCustomerScreen> {
     _nameController = TextEditingController(text: widget.customer?.name ?? '');
     _phoneController = TextEditingController(text: widget.customer?.phone ?? '');
     _addressController = TextEditingController(text: widget.customer?.address ?? '');
+    _openingDebtController = TextEditingController();
   }
 
   @override
@@ -38,6 +40,7 @@ class _AddCustomerScreenState extends ConsumerState<AddCustomerScreen> {
     _nameController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
+    _openingDebtController.dispose();
     super.dispose();
   }
 
@@ -64,7 +67,15 @@ class _AddCustomerScreenState extends ConsumerState<AddCustomerScreen> {
         await ref.read(customerActionsProvider).updateCustomer(customer);
         messenger.showSnackBar(SnackBar(content: Text(l10n.customerUpdatedSuccessfully)));
       } else {
-        await ref.read(customerActionsProvider).addCustomer(customer);
+        final newId = await ref.read(customerActionsProvider).addCustomer(customer);
+        final openingDebt = double.tryParse(_openingDebtController.text.trim()) ?? 0.0;
+        if (openingDebt > 0) {
+          await ref.read(customerActionsProvider).addManualDebt(
+                customerId: newId,
+                amount: openingDebt,
+                note: 'ආරම්භක ණය ශේෂය (Opening Debt)',
+              );
+        }
         messenger.showSnackBar(SnackBar(content: Text(l10n.customerAddedSuccessfully)));
       }
 
@@ -125,6 +136,18 @@ class _AddCustomerScreenState extends ConsumerState<AddCustomerScreen> {
                             hintText: l10n.phoneHint,
                           ),
                         ),
+                        if (widget.customer == null) ...[
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: _openingDebtController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'ආරම්භක ණය මුදල / Opening Debt (Optional)',
+                              prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                              hintText: 'e.g. 2500',
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         SinglishTextFormField(
                           controller: _addressController,

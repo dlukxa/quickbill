@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -891,11 +892,27 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                 ),
               ),
 
-              // ── Data Rows Viewport ──
+              // ── Data Rows Viewport (with visible horizontal scrollbar & Shift+Wheel) ──
               Expanded(
-                child: SingleChildScrollView(
+                child: Scrollbar(
                   controller: _bodyHScrollCtrl,
-                  scrollDirection: Axis.horizontal,
+                  thumbVisibility: true,
+                  trackVisibility: true,
+                  interactive: true,
+                  scrollbarOrientation: ScrollbarOrientation.bottom,
+                  child: Listener(
+                    onPointerSignal: (event) {
+                      if (event is PointerScrollEvent &&
+                          HardwareKeyboard.instance.isShiftPressed &&
+                          _bodyHScrollCtrl.hasClients) {
+                        final next = (_bodyHScrollCtrl.offset + event.scrollDelta.dy)
+                            .clamp(0.0, _bodyHScrollCtrl.position.maxScrollExtent);
+                        _bodyHScrollCtrl.jumpTo(next);
+                      }
+                    },
+                    child: SingleChildScrollView(
+                      controller: _bodyHScrollCtrl,
+                      scrollDirection: Axis.horizontal,
                   child: SizedBox(
                     width: totalTableWidth,
                     child: Builder(
@@ -1244,6 +1261,8 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                     );
                       },
                     ),
+                  ),
+                ),
                   ),
                 ),
               ),

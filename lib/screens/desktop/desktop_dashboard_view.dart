@@ -24,6 +24,8 @@ import '../../widgets/inventory/dead_stock_report_dialog.dart';
 import '../../widgets/inventory/expiry_clearance_dialog.dart';
 import '../../widgets/inventory/stock_take_audit_dialog.dart';
 import '../../widgets/pos/shift_close_z_report_dialog.dart';
+import '../../providers/smart_intelligence_provider.dart';
+import '../../widgets/dashboard/smart_intelligence_dashboard_section.dart';
 import '../inventory/expiry_management_screen.dart';
 
 class DesktopDashboardView extends ConsumerStatefulWidget {
@@ -46,6 +48,7 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
     ref.invalidate(todaySalesProvider);
     ref.invalidate(stockExpiryItemsProvider);
     ref.invalidate(shopDashboardPulseProvider);
+    ref.invalidate(smartDashboardBundleProvider);
   }
 
   @override
@@ -142,6 +145,10 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                   ),
                 ],
               ),
+              const SizedBox(height: 20),
+
+              // ── 0. Smart Intelligence Briefing, Run-Out, Expiry & Watchdog ──
+              SmartIntelligenceDashboardSection(onNavigateTo: widget.onNavigateTo),
               const SizedBox(height: 20),
 
               // ── 1. Shopkeeper KPI Row ──

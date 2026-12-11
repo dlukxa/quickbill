@@ -92,7 +92,7 @@ class _CartQuantityEditDialogState extends ConsumerState<CartQuantityEditDialog>
         );
       }
     } else {
-      _isDiscountPercent = true;
+      _isDiscountPercent = false;
       _discountController = TextEditingController();
     }
   }
@@ -425,6 +425,13 @@ class _CartQuantityEditDialogState extends ConsumerState<CartQuantityEditDialog>
                   _buildPresetChip('2 pcs', 2, 'pcs'),
                   _buildPresetChip('6 pcs', 6, 'pcs'),
                   _buildPresetChip('1 Dozen (12)', 1, 'dozen'),
+                ] else if (isPackaging && _selectedUnit == 'bottle') ...[
+                  _buildPresetChip('¼ බෝතලය (කාල)', 0.25, 'bottle'),
+                  _buildPresetChip('½ බෝතලය (භාගය)', 0.5, 'bottle'),
+                  _buildPresetChip('¾ බෝතලය', 0.75, 'bottle'),
+                  _buildPresetChip('1 බෝතලය', 1, 'bottle'),
+                  _buildPresetChip('1.5 බෝතල්', 1.5, 'bottle'),
+                  _buildPresetChip('2 බෝතල්', 2, 'bottle'),
                 ] else if (isPackaging) ...[
                   _buildPresetChip('1 $_selectedUnit', 1, _selectedUnit),
                   _buildPresetChip('2 ${_selectedUnit}s', 2, _selectedUnit),

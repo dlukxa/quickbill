@@ -14,6 +14,7 @@ import '../../utils/pos_l10n.dart';
 import '../../widgets/inventory/barcode_label_print_dialog.dart';
 import '../../widgets/inventory/bulk_stock_adjustment_dialog.dart';
 import '../../widgets/inventory/low_stock_order_dialog.dart';
+import '../../widgets/inventory/smart_reorder_predictor_dialog.dart';
 import '../../widgets/inventory/expiry_clearance_dialog.dart';
 import '../../widgets/inventory/stock_take_audit_dialog.dart';
 import '../../widgets/inventory/dead_stock_report_dialog.dart';
@@ -140,11 +141,8 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
 
     if (confirm == true) {
       final productActions = ref.read(productActionsProvider);
-      for (final p in selected) {
-        if (p.id != null) {
-          await productActions.deleteProduct(p.id!);
-        }
-      }
+      final ids = selected.map((p) => p.id).whereType<int>().toList();
+      await productActions.bulkArchiveProducts(ids);
       setState(() => _selectedProductIds.clear());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -361,12 +359,13 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                       flex: 3,
                       child: Align(
                         alignment: Alignment.centerRight,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_selectedProductIds.isNotEmpty) ...[
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                              if (_selectedProductIds.isNotEmpty)
                                 ElevatedButton.icon(
                                   icon: const Icon(Icons.tune_rounded, size: 16),
                                   label: Text('Bulk Adjust (${_selectedProductIds.length})'),
@@ -383,30 +382,6 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                   ),
                                   onPressed: () => _openBulkAdjust(activeProducts),
                                 ),
-                                const SizedBox(width: 8),
-                              ],
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.price_change_rounded, size: 16),
-                                label: Text(posL10n.pricesAndUnits),
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const ProductPriceManagerScreen(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.archive_outlined, size: 16),
-                                label: Text(posL10n.archived),
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const ArchivedProductsScreen(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
                               OutlinedButton.icon(
                                 icon: Badge(
                                   isLabelVisible: alertCount > 0,
@@ -452,8 +427,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              // Consolidated Inventory Tools dropdown (keeps toolbar clean & uncluttered)
+                              // Consolidated Inventory Tools dropdown (no horizontal scroll!)
                               PopupMenuButton<String>(
                                 tooltip: posL10n.isSi ? 'තොග මෙවලම්' : 'Inventory Tools',
                                 offset: const Offset(0, 42),
@@ -461,6 +435,25 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                 color: isDark ? const Color(0xFF1E293B) : Colors.white,
                                 onSelected: (val) async {
                                   switch (val) {
+                                    case 'smart_reorder':
+                                      await SmartReorderPredictorDialog.show(context);
+                                      break;
+                                    case 'prices_units':
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => const ProductPriceManagerScreen(),
+                                        ),
+                                      );
+                                      break;
+                                    case 'archived':
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => const ArchivedProductsScreen(),
+                                        ),
+                                      );
+                                      break;
                                     case 'audit':
                                       await StockTakeAuditDialog.show(context, activeProducts);
                                       break;
@@ -562,6 +555,56 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                   }
                                 },
                                 itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 'smart_reorder',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.auto_awesome_rounded, size: 18, color: AppTheme.primaryGreen),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi
+                                                ? 'Smart තොග අනාවැකිය (Reorder & Expire)'
+                                                : 'Smart Stock Predictor & Expiry',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const PopupMenuDivider(),
+                                  PopupMenuItem(
+                                    value: 'prices_units',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.price_change_outlined, size: 18, color: Colors.teal),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.pricesAndUnits,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'archived',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.archive_outlined, size: 18, color: Colors.amber),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            posL10n.isSi ? 'සංරක්ෂිත භාණ්ඩ (Archived)' : posL10n.archived,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const PopupMenuDivider(),
                                   PopupMenuItem(
                                     value: 'audit',
                                     child: Row(
@@ -706,10 +749,28 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            '${posL10n.minStockAlertsBtn}${lowStockList.isNotEmpty ? ' (${lowStockList.length})' : ''}',
+                                            posL10n.minStockAlertsBtn,
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+                                        if (lowStockList.isNotEmpty) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF59E0B),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              '${lowStockList.length}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
@@ -726,19 +787,108 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Badge(
-                                        isLabelVisible: lowStockList.isNotEmpty,
-                                        backgroundColor: const Color(0xFFF59E0B),
-                                        label: Text(
-                                          '${lowStockList.length}',
-                                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white),
-                                        ),
-                                        child: const Icon(Icons.handyman_rounded, size: 16),
-                                      ),
+                                      const Icon(Icons.handyman_rounded, size: 16),
                                       const SizedBox(width: 6),
                                       Text(
                                         posL10n.isSi ? 'තොග මෙවලම්' : 'Tools',
                                         style: GoogleFonts.notoSansSinhala(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                      if (lowStockList.isNotEmpty) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF59E0B),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            '${lowStockList.length}',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(width: 2),
+                                      const Icon(Icons.arrow_drop_down_rounded, size: 18),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              // Compact CSV Import/Export dropdown
+                              PopupMenuButton<String>(
+                                tooltip: 'CSV Import / Export',
+                                offset: const Offset(0, 42),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                onSelected: (val) async {
+                                  if (val == 'export') {
+                                    final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
+                                    try {
+                                      await ExportService.instance.exportProducts(branchId);
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Full Inventory CSV (with batches & expiry dates) exported!'),
+                                            backgroundColor: AppTheme.primaryGreen,
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text('Export failed: $e'),
+                                            backgroundColor: Colors.redAccent,
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  } else if (val == 'import') {
+                                    CsvImportWizardSheet.show(context);
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 'export',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.file_download_outlined, size: 18, color: AppTheme.primaryGreen),
+                                        const SizedBox(width: 10),
+                                        Text(posL10n.isSi ? 'Export CSV (තොග බාගන්න)' : 'Export CSV'),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'import',
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.file_upload_outlined, size: 18, color: AppTheme.primaryBlue),
+                                        const SizedBox(width: 10),
+                                        Text(posL10n.isSi ? 'Import CSV (තොග ඇතුළත් කරන්න)' : 'Import CSV'),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.table_chart_outlined, size: 16),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        'CSV',
+                                        style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(width: 2),
                                       const Icon(Icons.arrow_drop_down_rounded, size: 18),
@@ -746,41 +896,6 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.file_download_outlined, size: 16),
-                                label: const Text('Export CSV'),
-                                onPressed: () async {
-                                  final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
-                                  try {
-                                    await ExportService.instance.exportProducts(branchId);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Full Inventory CSV (with batches & expiry dates) exported!'),
-                                          backgroundColor: AppTheme.primaryGreen,
-                                        ),
-                                      );
-                                    }
-                                  } catch (e) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Export failed: $e'),
-                                          backgroundColor: Colors.redAccent,
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.file_upload_outlined, size: 16),
-                                label: const Text('Import CSV'),
-                                onPressed: () => CsvImportWizardSheet.show(context),
-                              ),
-                              const SizedBox(width: 8),
                               ElevatedButton.icon(
                                 icon: const Icon(Icons.add_rounded, size: 18),
                                 label: Text(posL10n.newProduct),
@@ -801,7 +916,6 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 18),

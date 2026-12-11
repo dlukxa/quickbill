@@ -135,9 +135,12 @@ class UnitConversionService {
     return 'count';
   }
 
-  /// Checks whether a unit represents a variable / fractional quantity (like weight, liquid, or length).
+  /// Checks whether a unit represents a variable / fractional quantity
+  /// (weight, liquid, length, or fractional bottles like ½ bottle / ¼ bottle).
   static bool isVariableQuantityUnit(String unit) {
-    final cat = getUnitCategory(unit);
+    final norm = normalizeUnit(unit);
+    if (norm == 'bottle') return true;
+    final cat = getUnitCategory(norm);
     return cat == 'weight' || cat == 'liquid' || cat == 'length';
   }
 
@@ -372,6 +375,9 @@ class UnitConversionService {
       case 'dozen':
         return quantity == 1 ? '1 dozen' : '$numStr dozen';
       case 'bottle':
+        if ((quantity - 0.25).abs() < 0.001) return '¼ bottle';
+        if ((quantity - 0.5).abs() < 0.001) return '½ bottle';
+        if ((quantity - 0.75).abs() < 0.001) return '¾ bottle';
         return quantity == 1 ? '1 bottle' : '$numStr bottles';
       case 'can':
         return quantity == 1 ? '1 can' : '$numStr cans';
@@ -402,7 +408,7 @@ class UnitConversionService {
       if (currentQuantity < 500) return 100.0;
       return 250.0;
     }
-    if (normUnit == 'kg' || normUnit == 'L') {
+    if (normUnit == 'kg' || normUnit == 'L' || normUnit == 'bottle') {
       if (currentQuantity < 1.0) return 0.25;
       return 0.5;
     }
@@ -417,7 +423,7 @@ class UnitConversionService {
       if (currentQuantity <= 500) return 100.0;
       return 250.0;
     }
-    if (normUnit == 'kg' || normUnit == 'L') {
+    if (normUnit == 'kg' || normUnit == 'L' || normUnit == 'bottle') {
       if (currentQuantity <= 1.0) return 0.25;
       return 0.5;
     }

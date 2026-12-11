@@ -81,10 +81,9 @@ class _ZeroStockCleanupDialogState
     setState(() => _isArchiving = true);
     try {
       final actions = ref.read(productActionsProvider);
-      final count = _selectedIds.length;
-      for (final id in _selectedIds) {
-        await actions.deleteProduct(id);
-      }
+      final ids = _selectedIds.toList();
+      final count = ids.length;
+      await actions.bulkArchiveProducts(ids);
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(

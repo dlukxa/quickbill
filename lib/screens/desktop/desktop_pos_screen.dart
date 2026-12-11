@@ -9,7 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/theme.dart';
 import '../../main.dart';
-import '../../services/auth_service.dart';
+import '../../services/desktop_auth_service.dart';
+import '../../services/smart_intelligence_service.dart';
+import '../../providers/smart_intelligence_provider.dart';
+import '../../widgets/settings/firebase_cloud_connect_panel.dart';
 import '../home/home_screen.dart';
 import '../../models/cart_item.dart';
 import '../../models/employee.dart';
@@ -178,6 +181,15 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   Future<void> _ejectCashDrawer({bool isManual = false}) async {
     final settings = ref.read(settingsProvider);
     final res = await CashDrawerService.instance.openCashDrawer(settings, isManual: isManual);
+    if (isManual) {
+      final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
+      final staff = ref.read(currentEmployeeProvider).valueOrNull?.name;
+      SmartIntelligenceService.instance.recordWatchdogEvent(
+        branchId: branchId,
+        type: 'drawer_open',
+        staffName: staff,
+      );
+    }
     if (isManual && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -543,21 +555,25 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
     final char = _keyToChar(event);
     if (char != null) {
-      // Long pause (>250ms) = human typing manually, reset scanner buffer
-      if (_barcodeBuffer.isNotEmpty && timeSinceLast > 250) {
+      // Long pause (>500ms) = new scan or manual typing; reset background scanner buffer
+      if (_barcodeBuffer.isNotEmpty && timeSinceLast > 500) {
         _barcodeBuffer.clear();
       }
       _barcodeBuffer.write(char);
       _lastKeystroke = now;
 
-      // Scanners type very fast (<60ms per char). If >= 4 chars buffered rapidly,
-      // start a completion timer in case scanner emits no Enter suffix.
+      // Never fire premature background auto-submit while the search TextField is focused
+      // (the TextField captures all digits accurately and submits on Enter).
+      // When unfocused, only use a conservative 350ms fallback for scanners without an Enter suffix
+      // so 13-digit EAN-13 / Code128 barcodes are NEVER cut in half mid-scan.
       _scanCompletionTimer?.cancel();
-      if (_barcodeBuffer.length >= 4 && timeSinceLast <= 65) {
-        _scanCompletionTimer = Timer(const Duration(milliseconds: 95), () {
+      if (!_searchFocusNode.hasFocus &&
+          _barcodeBuffer.length >= 6 &&
+          timeSinceLast <= 120) {
+        _scanCompletionTimer = Timer(const Duration(milliseconds: 350), () {
           if (!mounted) return;
           final candidate = _barcodeBuffer.toString().trim();
-          if (candidate.length >= 4) {
+          if (candidate.length >= 6) {
             _barcodeBuffer.clear();
             _lastKeystroke = null;
             _enqueueBarcodeScan(candidate);
@@ -1119,13 +1135,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               builder: (context, setModalState) {
                 final filtered = q.isEmpty
                     ? allProducts.take(50).toList()
-                    : allProducts
-                        .where((p) =>
-                            p.name.toLowerCase().contains(q) ||
-                            (p.nameSinhala?.toLowerCase().contains(q) ?? false) ||
-                            (p.baseBarcode?.toLowerCase().contains(q) ?? false))
-                        .take(50)
-                        .toList();
+                    : SinhalaSearchService.filterAndRank(allProducts, q).take(50).toList();
                 return AlertDialog(
                   backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1148,10 +1158,9 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     height: 400,
                     child: Column(
                       children: [
-                        TextField(
-                          autofocus: true,
-                          onChanged: (v) => setModalState(() => q = v.trim().toLowerCase()),
-                          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                        SinhalaInputField(
+                          initialSinhalaMode: l10n.isSi,
+                          onChanged: (v) => setModalState(() => q = v.trim()),
                           decoration: InputDecoration(
                             hintText: l10n.isSi
                                 ? 'බඩුවේ නම හෝ barcode සොයන්න...'
@@ -1516,6 +1525,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     );
   }
 
+  Timer? _snackAutoDismissTimer;
+
   void _showBarcodeSnack(
     String msg, {
     bool isError = false,
@@ -1523,23 +1534,67 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     VoidCallback? onAction,
   }) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg, style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.w500)),
-      backgroundColor: isError ? Colors.red.shade700 : AppTheme.primaryGreen,
-      duration: Duration(seconds: actionLabel != null ? 5 : 2),
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      action: actionLabel != null && onAction != null
-          ? SnackBarAction(
-              label: actionLabel,
-              textColor: Colors.white,
-              backgroundColor: Colors.white.withValues(alpha: 0.2),
-              onPressed: onAction,
-            )
-          : null,
-    ));
+    _snackAutoDismissTimer?.cancel();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    final dismissAfter = Duration(milliseconds: isError ? 4000 : 2200);
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Expanded(
+              child: Text(
+                msg,
+                style: GoogleFonts.notoSansSinhala(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(width: 10),
+              InkWell(
+                onTap: () {
+                  _snackAutoDismissTimer?.cancel();
+                  messenger.hideCurrentSnackBar();
+                  onAction();
+                },
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    actionLabel,
+                    style: GoogleFonts.inter(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        backgroundColor: isError ? Colors.red.shade700 : AppTheme.primaryGreen,
+        duration: dismissAfter,
+        behavior: SnackBarBehavior.floating,
+        width: 520,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+    // Guarantee auto-dismiss on Windows/Desktop regardless of Flutter's SnackBar persist policy
+    _snackAutoDismissTimer = Timer(dismissAfter, () {
+      if (mounted) {
+        controller.close();
+      }
+    });
   }
 
   @override
@@ -1724,6 +1779,50 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                           ),
                         ),
                       ),
+                      Text(
+                        ' • ',
+                        style: TextStyle(fontSize: 10, color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                      ),
+                      ValueListenableBuilder<TerminalAuthState>(
+                        valueListenable: DesktopAuthService.instance.authStateNotifier,
+                        builder: (context, _, __) {
+                          final connected = DesktopAuthService.instance.isConnected;
+                          final pillColor = connected ? const Color(0xFF10B981) : Colors.orange;
+                          return InkWell(
+                            onTap: () => FirebaseCloudConnectDialog.show(context),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: pillColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: pillColor.withValues(alpha: 0.40)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    connected ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                                    size: 12,
+                                    color: pillColor,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    connected
+                                        ? (l10n.isSi ? 'Cloud Sync' : 'Cloud Sync')
+                                        : (l10n.isSi ? 'Cloud Connect කරන්න' : 'Connect Cloud'),
+                                    style: GoogleFonts.notoSansSinhala(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: pillColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ],
@@ -1739,351 +1838,279 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           ),
           const SizedBox(width: 10),
 
-          // Scrollable middle/right navigation actions
+          // Clean, non-scrolling right-aligned counter actions (no horizontal scroll!)
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              child: Row(
-                children: [
-                  _TopBarButton(
-                    icon: Icons.receipt_long_rounded,
-                    label: l10n.billHistory,
-                    isDark: isDark,
-                    onTap: () => ref.read(desktopNavIndexProvider.notifier).state = 3,
-                  ),
-                  const SizedBox(width: 4),
-
-                  if (canViewReports) ...[
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     _TopBarButton(
-                      icon: Icons.dashboard_rounded,
-                      label: l10n.dashboard,
+                      icon: Icons.point_of_sale_rounded,
+                      label: l10n.openDrawer,
                       isDark: isDark,
-                      onTap: () => ref.read(desktopNavIndexProvider.notifier).state = 1,
+                      onTap: () => _ejectCashDrawer(isManual: true),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 6),
                     _TopBarButton(
-                      icon: Icons.bar_chart_rounded,
-                      label: l10n.reports,
+                      icon: Icons.print_rounded,
+                      label: l10n.isSi ? 'අවසන් බිල' : 'Reprint Last',
                       isDark: isDark,
-                      onTap: () => Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => const ReportsScreen())),
+                      onTap: _reprintLastBill,
                     ),
-                    const SizedBox(width: 4),
-                  ],
-
-                  if (canManageStock) ...[
-                    _TopBarButton(
-                      icon: Icons.add_box_rounded,
-                      label: l10n.addStockF5,
-                      isDark: isDark,
-                      onTap: () => _openAddStockPicker(),
-                    ),
-                    const SizedBox(width: 4),
-                    _TopBarButton(
-                      icon: Icons.add_circle_outline_rounded,
-                      label: l10n.addProductF3,
-                      isDark: isDark,
-                      onTap: () => _openAddProduct(),
-                    ),
-                    const SizedBox(width: 4),
-                    _TopBarButton(
-                      icon: Icons.flash_on_rounded,
-                      label: l10n.customItemF4,
-                      isDark: isDark,
-                      onTap: () => _openQuickCustomItem(),
-                    ),
-                    const SizedBox(width: 4),
-                    _TopBarButton(
-                      icon: Icons.inventory_2_rounded,
-                      label: l10n.stock,
-                      isDark: isDark,
-                      onTap: () => ref.read(desktopNavIndexProvider.notifier).state = 2,
-                    ),
-                    const SizedBox(width: 4),
-                    _TopBarButton(
-                      icon: Icons.price_change_rounded,
-                      label: l10n.pricesAndUnits,
-                      isDark: isDark,
-                      onTap: () => Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => const ProductPriceManagerScreen())),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-
-                  _TopBarButton(
-                    icon: Icons.people_alt_rounded,
-                    label: l10n.customers,
-                    isDark: isDark,
-                    onTap: () => ref.read(desktopNavIndexProvider.notifier).state = 4,
-                  ),
-                  const SizedBox(width: 4),
-
-                  _TopBarButton(
-                    icon: Icons.point_of_sale_rounded,
-                    label: l10n.openDrawer,
-                    isDark: isDark,
-                    onTap: () => _ejectCashDrawer(isManual: true),
-                  ),
-                  const SizedBox(width: 4),
-                  _TopBarButton(
-                    icon: Icons.print_rounded,
-                    label: l10n.isSi ? 'අවසන් බිල' : 'Reprint Last',
-                    isDark: isDark,
-                    onTap: _reprintLastBill,
-                  ),
-                  const SizedBox(width: 4),
-                  // Consolidated Counter Tools dropdown to keep the Top Nav Bar clean & uncluttered
-                  PopupMenuButton<String>(
-                    tooltip: l10n.isSi ? 'කවුන්ටර් මෙවලම්' : 'Counter Tools',
-                    offset: const Offset(0, 42),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    onSelected: (val) {
-                      switch (val) {
-                        case 'cash_in_out':
-                          CashInOutDialog.show(context);
-                          break;
-                        case 'return':
-                          QuickReturnExchangeDialog.show(context);
-                          break;
-                        case 'z_report':
-                          ShiftCloseZReportDialog.show(context);
-                          break;
-                        case 'display':
-                          _showCustomerDisplayDialog();
-                          break;
-                        case 'shortcuts':
-                          KeyboardShortcutsDialog.show(context);
-                          break;
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'cash_in_out',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.swap_vert_rounded, size: 18, color: AppTheme.primaryGreen),
-                            const SizedBox(width: 10),
-                            Text(l10n.isSi ? 'ලාච්චු මුදල් (Cash In/Out)' : 'Cash In / Cash Out'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'return',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.assignment_return_rounded, size: 18, color: Colors.teal),
-                            const SizedBox(width: 10),
-                            Text(l10n.isSi ? 'ආපසු ගැනීම / Return (F8)' : 'Quick Return (F8)'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'z_report',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.summarize_rounded, size: 18, color: Colors.amber),
-                            const SizedBox(width: 10),
-                            Text(l10n.isSi ? 'Z-Report / දවස අවසානය' : 'Day Close Z-Report'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'display',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.monitor_rounded, size: 18, color: AppTheme.primaryBlue),
-                            const SizedBox(width: 10),
-                            Text(l10n.isSi ? '2වෙනි තිරය (Customer Display)' : 'Customer Display (2nd Screen)'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: 'shortcuts',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.keyboard_rounded, size: 18, color: Colors.purpleAccent),
-                            const SizedBox(width: 10),
-                            Text(l10n.isSi ? 'Keyboard Shortcuts (?)' : 'Keyboard Shortcuts'),
-                          ],
-                        ),
-                      ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.handyman_rounded,
-                            size: 15,
-                            color: isDark ? Colors.white70 : const Color(0xFF334155),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final held = ref.watch(heldBillsProvider);
+                        if (held.isEmpty) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: _TopBarButton(
+                            icon: Icons.pause_circle_filled_rounded,
+                            label: l10n.isSi
+                                ? 'නැවැත්වූ (${held.length})'
+                                : 'Held (${held.length})',
+                            isDark: isDark,
+                            accentColor: Colors.amber,
+                            isActive: true,
+                            onTap: _showHeldBillsDialog,
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            l10n.isSi ? 'මෙවලම්' : 'Tools',
-                            style: GoogleFonts.notoSansSinhala(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.arrow_drop_down_rounded,
-                            size: 18,
-                            color: isDark ? Colors.white60 : const Color(0xFF475569),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
-                  ),
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final held = ref.watch(heldBillsProvider);
-                      if (held.isEmpty) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: _TopBarButton(
-                          icon: Icons.pause_circle_filled_rounded,
-                          label: l10n.isSi
-                              ? 'නැවැත්වූ (${held.length})'
-                              : 'Held (${held.length})',
-                          isDark: isDark,
-                          onTap: _showHeldBillsDialog,
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 4),
-
-                  _MoreMenuButton(
-                    employee: employee,
-                    isOwner: isOwner,
-                    canViewReports: canViewReports,
-                    canManageStock: canManageStock,
-                    canManageEmployees: canManageEmployees,
-                    canDeleteBill: canDeleteBill,
-                    modules: modules,
-                    isDark: isDark,
-                  ),
-
-                  const SizedBox(width: 12),
-
-                  if (employee != null) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            isOwner ? Icons.shield_rounded : Icons.person_rounded,
-                            color: isOwner ? Colors.amber : AppTheme.primaryGreen,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(employee.name,
-                              style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF334155))),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-
-                  _TopBarButton(
-                    icon: Icons.add_circle_outline_rounded,
-                    label: l10n.quickItem,
-                    isDark: isDark,
-                    onTap: () => showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => const QuickItemSheet(),
-                    ),
-                  ),
-
-                  if (canManageEmployees) ...[
-                    const SizedBox(width: 4),
-                    _TopBarButton(
-                      icon: _showCashierPanel ? Icons.group_off_rounded : Icons.group_rounded,
-                      label: l10n.cashiers,
-                      isActive: _showCashierPanel,
-                      isDark: isDark,
-                      onTap: () => setState(() => _showCashierPanel = !_showCashierPanel),
-                    ),
-                  ],
-
-                  const SizedBox(width: 4),
-                  _TopBarButton(
-                    icon: isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                    label: isDark ? l10n.lightMode : l10n.darkMode,
-                    isDark: isDark,
-                    onTap: () => ref.read(settingsProvider.notifier).updateDarkMode(!isDark),
-                  ),
-
-                  const SizedBox(width: 4),
-                  _TopBarButton(
-                    icon: Icons.swap_horiz_rounded,
-                    label: l10n.switchUser,
-                    isDark: isDark,
-                    onTap: () => ref.read(currentEmployeeProvider.notifier).logout(),
-                  ),
-
-                  const SizedBox(width: 4),
-                  _TopBarButton(
-                    icon: Icons.logout_rounded,
-                    label: 'Exit Shop',
-                    isDark: isDark,
-                    onTap: () async {
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('Disconnect POS Terminal'),
-                          content: const Text(
-                            'Are you sure you want to disconnect this terminal from the shop? '
-                            'You will return to the shop pairing screen.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('Cancel'),
-                            ),
-                            ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('Disconnect'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirm == true) {
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.remove('desktop_shop_uid');
-                        await prefs.remove('active_shop_uid');
-                        await prefs.remove('current_employee_id');
-                        await ref.read(currentEmployeeProvider.notifier).logout();
-                        await AuthService.instance.signOut();
-                        if (context.mounted) {
-                          RestartWidget.restartApp(context);
+                    const SizedBox(width: 6),
+                    // Consolidated Counter Tools dropdown to keep the Top Nav Bar clean & uncluttered
+                    PopupMenuButton<String>(
+                      tooltip: l10n.isSi ? 'කවුන්ටර් මෙවලම්' : 'Counter Tools',
+                      offset: const Offset(0, 42),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                      onSelected: (val) {
+                        switch (val) {
+                          case 'cash_in_out':
+                            CashInOutDialog.show(context);
+                            break;
+                          case 'return':
+                            QuickReturnExchangeDialog.show(context);
+                            break;
+                          case 'z_report':
+                            ShiftCloseZReportDialog.show(context);
+                            break;
+                          case 'display':
+                            _showCustomerDisplayDialog();
+                            break;
+                          case 'add_stock':
+                            _openAddStockPicker();
+                            break;
+                          case 'quick_item':
+                            showModalBottomSheet(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => const QuickItemSheet(),
+                            );
+                            break;
+                          case 'shortcuts':
+                            KeyboardShortcutsDialog.show(context);
+                            break;
                         }
-                      }
-                    },
-                  ),
-                ],
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'cash_in_out',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.swap_vert_rounded, size: 18, color: AppTheme.primaryGreen),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? 'ලාච්චු මුදල් (Cash In/Out)' : 'Cash In / Cash Out'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'return',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.assignment_return_rounded, size: 18, color: Colors.teal),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? 'ආපසු ගැනීම / Return (F8)' : 'Quick Return (F8)'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'z_report',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.summarize_rounded, size: 18, color: Colors.amber),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? 'Z-Report / දවස අවසානය' : 'Day Close Z-Report'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'display',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.monitor_rounded, size: 18, color: AppTheme.primaryBlue),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? '2වෙනි තිරය (Customer Display)' : 'Customer Display (2nd Screen)'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        if (canManageStock)
+                          PopupMenuItem(
+                            value: 'add_stock',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.add_box_rounded, size: 18, color: Colors.orangeAccent),
+                                const SizedBox(width: 10),
+                                Text(l10n.addStockF5),
+                              ],
+                            ),
+                          ),
+                        PopupMenuItem(
+                          value: 'quick_item',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.add_circle_outline_rounded, size: 18, color: Colors.cyan),
+                              const SizedBox(width: 10),
+                              Text(l10n.quickItem),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'shortcuts',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.keyboard_rounded, size: 18, color: Colors.purpleAccent),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? 'Keyboard Shortcuts (?)' : 'Keyboard Shortcuts'),
+                            ],
+                          ),
+                        ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.handyman_rounded,
+                              size: 16,
+                              color: isDark ? Colors.white70 : const Color(0xFF334155),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              l10n.isSi ? 'මෙවලම්' : 'Tools',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 18,
+                              color: isDark ? Colors.white60 : const Color(0xFF475569),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+
+                    _MoreMenuButton(
+                      employee: employee,
+                      isOwner: isOwner,
+                      canViewReports: canViewReports,
+                      canManageStock: canManageStock,
+                      canManageEmployees: canManageEmployees,
+                      canDeleteBill: canDeleteBill,
+                      modules: modules,
+                      isDark: isDark,
+                    ),
+
+                    const SizedBox(width: 10),
+                    Container(height: 24, width: 1, color: borderColor),
+                    const SizedBox(width: 10),
+
+                    if (employee != null) ...[
+                      Container(
+                        constraints: const BoxConstraints(maxWidth: 140),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isOwner ? Icons.shield_rounded : Icons.person_rounded,
+                              color: isOwner ? Colors.amber : AppTheme.primaryGreen,
+                              size: 15,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                employee.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+
+                    if (canManageEmployees) ...[
+                      _TopBarIconButton(
+                        icon: _showCashierPanel ? Icons.group_off_rounded : Icons.group_rounded,
+                        tooltip: l10n.cashiers,
+                        isActive: _showCashierPanel,
+                        isDark: isDark,
+                        onTap: () => setState(() => _showCashierPanel = !_showCashierPanel),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+
+                    _TopBarIconButton(
+                      icon: isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                      tooltip: isDark ? l10n.lightMode : l10n.darkMode,
+                      isDark: isDark,
+                      onTap: () => ref.read(settingsProvider.notifier).updateDarkMode(!isDark),
+                    ),
+                    const SizedBox(width: 5),
+
+                    _TopBarIconButton(
+                      icon: Icons.swap_horiz_rounded,
+                      tooltip: l10n.switchUser,
+                      isDark: isDark,
+                      onTap: () => ref.read(currentEmployeeProvider.notifier).logout(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2481,46 +2508,47 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               return Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      InkWell(
-                        onTap: () => _openQuickPinPicker(allProds.where((p) => !p.deleted).toList()),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.06)
-                                : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 112),
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        InkWell(
+                          onTap: () => _openQuickPinPicker(allProds.where((p) => !p.deleted).toList()),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.06)
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.push_pin_outlined, size: 13, color: Color(0xFF10B981)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  l10n.isSi ? '+ ඉක්මන් බඩු' : '+ Quick Pin',
+                                  style: GoogleFonts.notoSansSinhala(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.push_pin_outlined, size: 13, color: Color(0xFF10B981)),
-                              const SizedBox(width: 4),
-                              Text(
-                                l10n.isSi ? '+ ඉක්මන් බඩු' : '+ Quick Pin',
-                                style: GoogleFonts.notoSansSinhala(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark ? Colors.white70 : const Color(0xFF334155),
-                                ),
-                              ),
-                            ],
-                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      for (final p in pinnedProducts)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: InkWell(
+                        for (final p in pinnedProducts)
+                          InkWell(
                             onTap: () => _onProductSelected(p, isDark),
                             borderRadius: BorderRadius.circular(8),
                             child: Container(
@@ -2558,8 +2586,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -3324,15 +3352,52 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            selectedCustomer?.name ?? l10n.attachCustomer,
-                            style: GoogleFonts.notoSansSinhala(
-                              fontSize: 13,
-                              fontWeight: selectedCustomer != null ? FontWeight.w600 : FontWeight.w400,
-                              color: textColor,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  selectedCustomer?.name ?? l10n.attachCustomer,
+                                  style: GoogleFonts.notoSansSinhala(
+                                    fontSize: 13,
+                                    fontWeight: selectedCustomer != null ? FontWeight.w600 : FontWeight.w400,
+                                    color: textColor,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (selectedCustomer?.id != null && selectedCustomer!.totalDebt > 0) ...[
+                                const SizedBox(width: 6),
+                                Builder(
+                                  builder: (_) {
+                                    final riskMap = ref.watch(customerCreditRiskMapProvider).valueOrNull;
+                                    final risk = riskMap?[selectedCustomer.id!];
+                                    if (risk == null) return const SizedBox.shrink();
+                                    final badgeColor = risk.level == CreditRiskLevel.high
+                                        ? Colors.redAccent
+                                        : (risk.level == CreditRiskLevel.medium
+                                            ? Colors.orange
+                                            : AppTheme.primaryGreen);
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: badgeColor.withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: badgeColor.withValues(alpha: 0.5)),
+                                      ),
+                                      child: Text(
+                                        l10n.isSi ? risk.badgeSi : risk.badgeEn,
+                                        style: GoogleFonts.notoSansSinhala(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: badgeColor,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                         if (selectedCustomer != null)
@@ -3372,6 +3437,81 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     ),
                   ),
           ),
+          // #2 Smart Frequently Bought Together (1-Click POS Upsell Strip)
+          if (cart.isNotEmpty)
+            Consumer(
+              builder: (context, ref, _) {
+                final ids = cart
+                    .map((c) => c.product?.id)
+                    .whereType<int>()
+                    .toSet()
+                    .toList()
+                  ..sort();
+                if (ids.isEmpty) return const SizedBox.shrink();
+                final upsells = ref
+                        .watch(cartUpsellSuggestionsProvider(ids.join(',')))
+                        .valueOrNull ??
+                    const <SmartUpsellSuggestion>[];
+                if (upsells.isEmpty) return const SizedBox.shrink();
+                final allProducts = ref.watch(productsProvider).valueOrNull ?? const <Product>[];
+
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryGreen.withValues(alpha: isDark ? 0.08 : 0.06),
+                    border: Border(top: BorderSide(color: borderColor)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.isSi ? '💡 එකට ගන්න බඩු (1-Click):' : '💡 Frequently Bought Together:',
+                        style: GoogleFonts.notoSansSinhala(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryGreen,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: upsells.map((sug) {
+                          return InkWell(
+                            onTap: () {
+                              final match = allProducts.where((p) => p.id == sug.productId).firstOrNull;
+                              if (match != null) {
+                                ref.read(cartProvider.notifier).addProduct(match);
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: AppTheme.primaryGreen.withValues(alpha: 0.4),
+                                ),
+                              ),
+                              child: Text(
+                                '+ ${sug.displayName}',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -3638,6 +3778,58 @@ class _TopBarButton extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBarIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool isActive;
+  final bool isDark;
+  final Color? accentColor;
+
+  const _TopBarIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.isActive = false,
+    this.isDark = true,
+    this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveAccent = accentColor ?? (isActive ? const Color(0xFF3B82F6) : const Color(0xFF10B981));
+    final bg = isActive
+        ? effectiveAccent.withValues(alpha: 0.18)
+        : (isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9));
+    final fg = isActive
+        ? effectiveAccent
+        : (accentColor ?? (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF334155)));
+    final border = isActive
+        ? effectiveAccent.withValues(alpha: 0.6)
+        : (isDark ? Colors.white10 : const Color(0xFFE2E8F0));
+
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border),
+          ),
+          child: Icon(icon, size: 17, color: fg),
         ),
       ),
     );
@@ -5255,6 +5447,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
 
       // Clear cart & customer
       _saleCompleted = true;
+      SmartIntelligenceService.instance.invalidateBasketCache();
       ref.read(cartProvider.notifier).clear();
       ref.read(selectedCustomerProvider.notifier).state = null;
 
@@ -6063,6 +6256,13 @@ Future<bool> _showClearCartConfirmationDialog(
       );
       if (!authorized) return false;
     }
+    final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
+    final staff = ref.read(currentEmployeeProvider).valueOrNull?.name;
+    SmartIntelligenceService.instance.recordWatchdogEvent(
+      branchId: branchId,
+      type: 'cart_clear',
+      staffName: staff,
+    );
     ref.read(cartProvider.notifier).clear();
     ref.read(selectedCustomerProvider.notifier).state = null;
     if (popParentOnConfirm && context.mounted) {
@@ -6120,13 +6320,17 @@ void _showPostSaleDialog(
         itemType: c.itemType,
         serviceId: c.serviceId,
         productName: c.itemName,
-        quantity: c.quantity,
+        quantity: c.baseQuantity,
         unitPrice: c.itemPrice,
         total: c.total,
         costPrice: (c.itemType == 'product' && !c.isQuickItem) ? (c.product?.costPrice ?? 0.0) : 0.0,
         batchId: c.batchId,
         batchNumber: c.batchNumber,
         discount: c.discount,
+        soldUnit: c.itemUnit,
+        soldQuantity: c.quantity,
+        sellingMode: c.sellingMode,
+        packSize: c.packSize,
         taxStatus: t?.taxStatus ?? c.taxStatus,
         taxRate: t?.taxRate ?? 0.0,
         taxAmount: t?.taxAmount ?? 0.0,

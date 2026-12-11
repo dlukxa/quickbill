@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:io';
 import 'config/theme.dart';
@@ -159,6 +160,7 @@ class QuickBillApp extends ConsumerWidget {
       return MaterialApp(
         title: 'QuickBill POS — Desktop',
         debugShowCheckedModeBanner: false,
+        scrollBehavior: const DesktopMouseScrollBehavior(),
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
@@ -211,4 +213,20 @@ class QuickBillApp extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Enables mouse click-and-drag scrolling (especially horizontal scrollviews &
+/// tables) across Windows/macOS/Linux Desktop so standard mouse users can scroll
+/// sideways effortlessly everywhere in the app.
+class DesktopMouseScrollBehavior extends MaterialScrollBehavior {
+  const DesktopMouseScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
 }

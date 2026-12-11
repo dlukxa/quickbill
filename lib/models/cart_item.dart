@@ -21,7 +21,9 @@ class CartItem {
   final int? batchId; // Batch ID if from a specific batch
   final String? batchNumber; // Batch number for display
   final double? batchStock; // Available stock in this batch
-  double discount; // Discount amount for this item
+  double discount; // Total line discount amount for this item
+  final double? perUnitDiscount; // Non-null when cashier chose "Per Unit (× Qty)" discount
+  final double? appliedDiscountPercent; // Non-null when cashier chose "% Percentage" discount
 
   CartItem({
     this.product,
@@ -41,6 +43,8 @@ class CartItem {
     this.batchNumber,
     this.batchStock,
     this.discount = 0.0,
+    this.perUnitDiscount,
+    this.appliedDiscountPercent,
   }) : assert(
           (isQuickItem && customItemName != null && customItemPrice != null) ||
           (!isQuickItem && itemType == 'product' && product != null) ||
@@ -112,9 +116,12 @@ class CartItem {
     return product!.price;
   }
   
-  // Formatted display quantity (e.g. "500g", "1.5kg", "1 pack", "2 packs", "1 piece", "2 pieces")
+  // Formatted display quantity (e.g. "500g", "1.5kg", "½ bottle", "¼ bottle", "1 pack", "2 pieces")
   String get formattedQuantity {
-    if (sellingMode == 'pack' || itemUnit == 'pack' || itemUnit == 'box' || itemUnit == 'bottle') {
+    if (itemUnit == 'bottle') {
+      return UnitConversionService.formatNaturalQuantity(quantity, 'bottle');
+    }
+    if (sellingMode == 'pack' || itemUnit == 'pack' || itemUnit == 'box') {
       final u = selectedUnit ?? itemUnit;
       final numStr = quantity == quantity.roundToDouble() ? quantity.toInt().toString() : quantity.toString();
       return quantity == 1 ? '1 $u' : '$numStr ${u}s';
@@ -225,6 +232,10 @@ class CartItem {
     String? batchNumber,
     double? batchStock,
     double? discount,
+    double? perUnitDiscount,
+    bool clearPerUnitDiscount = false,
+    double? appliedDiscountPercent,
+    bool clearAppliedDiscountPercent = false,
   }) {
     return CartItem(
       product: product ?? this.product,
@@ -244,6 +255,10 @@ class CartItem {
       batchNumber: batchNumber ?? this.batchNumber,
       batchStock: batchStock ?? this.batchStock,
       discount: discount ?? this.discount,
+      perUnitDiscount: clearPerUnitDiscount ? null : (perUnitDiscount ?? this.perUnitDiscount),
+      appliedDiscountPercent: clearAppliedDiscountPercent
+          ? null
+          : (appliedDiscountPercent ?? this.appliedDiscountPercent),
     );
   }
 

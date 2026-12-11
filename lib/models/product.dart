@@ -20,6 +20,7 @@ class Product {
   final String type;  // 'product', 'service', 'package'
   final String? imageUrl;
   final bool trackBatches;  // Enable batch tracking
+  final DateTime? productionDate; // Direct manufacture/production date for simple products
   final DateTime? expiryDate; // Direct expiry date for simple products (or earliest active batch)
   final String? taxStatus; // 'taxable', 'zero_rated', 'exempt', null = exempt (not opted in to VAT)
   final double? customTaxRate; // Custom VAT rate override if applicable (null inherits store VAT)
@@ -62,6 +63,7 @@ class Product {
     this.type = 'product',
     this.imageUrl,
     this.trackBatches = false,
+    this.productionDate,
     this.expiryDate,
     this.taxStatus = 'exempt',
     this.customTaxRate,
@@ -236,6 +238,7 @@ class Product {
       'type': type,
       'image_url': imageUrl,
       'track_batches': trackBatches ? 1 : 0,
+      'production_date': productionDate?.toIso8601String(),
       'expiry_date': expiryDate?.toIso8601String(),
       'tax_status': taxStatus,
       'custom_tax_rate': customTaxRate,
@@ -279,6 +282,9 @@ class Product {
       type: map['type'] as String? ?? 'product',
       imageUrl: map['image_url'] as String?,
       trackBatches: (map['track_batches'] as int? ?? 0) == 1,
+      productionDate: map['production_date'] != null
+          ? DateTime.tryParse(map['production_date'] as String)
+          : null,
       expiryDate: map['expiry_date'] != null
           ? DateTime.tryParse(map['expiry_date'] as String)
           : null,
@@ -325,6 +331,7 @@ class Product {
       'type': type,
       'image_url': imageUrl,
       'track_batches': trackBatches,
+      'production_date': productionDate?.toIso8601String(),
       'expiry_date': expiryDate?.toIso8601String(),
       'tax_status': taxStatus,
       'custom_tax_rate': customTaxRate,
@@ -361,7 +368,10 @@ class Product {
     String? type,
     String? imageUrl,
     bool? trackBatches,
+    DateTime? productionDate,
+    bool clearProductionDate = false,
     DateTime? expiryDate,
+    bool clearExpiryDate = false,
     String? taxStatus,
     double? customTaxRate,
     int? supplierId,
@@ -398,7 +408,8 @@ class Product {
       type: type ?? this.type,
       imageUrl: imageUrl ?? this.imageUrl,
       trackBatches: trackBatches ?? this.trackBatches,
-      expiryDate: expiryDate ?? this.expiryDate,
+      productionDate: clearProductionDate ? null : (productionDate ?? this.productionDate),
+      expiryDate: clearExpiryDate ? null : (expiryDate ?? this.expiryDate),
       taxStatus: taxStatus ?? this.taxStatus,
       customTaxRate: customTaxRate ?? this.customTaxRate,
       supplierId: supplierId ?? this.supplierId,

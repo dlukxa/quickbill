@@ -205,6 +205,7 @@ class PosBarcodeService {
         } catch (_) {}
       }
       for (final p in products) {
+        if (p.deleted) continue;
         if (p.baseBarcode?.trim() == lookupBarcode || p.barcode?.trim() == lookupBarcode) {
           foundProduct = p;
           break;
@@ -214,6 +215,7 @@ class PosBarcodeService {
         final id = int.tryParse(lookupBarcode);
         if (id != null) {
           for (final p in products) {
+            if (p.deleted) continue;
             if (p.id == id) {
               foundProduct = p;
               break;
@@ -223,8 +225,8 @@ class PosBarcodeService {
       }
     }
 
-    // 3. Product Not Found
-    if (foundProduct == null) {
+    // 3. Product Not Found (or archived/deleted)
+    if (foundProduct == null || foundProduct.deleted) {
       _playAlert(playSound);
       return BarcodeScanResult.notFound(clean);
     }

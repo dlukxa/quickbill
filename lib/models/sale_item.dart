@@ -47,6 +47,29 @@ class SaleItem {
     this.taxableAmount = 0.0,
   });
 
+  /// Quantity in the exact pricing unit corresponding to [unitPrice]:
+  /// - Pack mode: number of packs (`soldQuantity ?? quantity`), because `unitPrice` is per pack.
+  /// - Loose/direct mode: base `quantity` (e.g. `0.5` kg for `500g`), because `unitPrice` is per base unit.
+  double get pricingQuantity =>
+      sellingMode == 'pack' ? (soldQuantity ?? quantity) : quantity;
+
+  /// Piece count contribution for receipt "Pcs:" summary
+  /// (e.g. 500g of sugar or ½ bottle counts as 1 item, not 500 or 0.5 pieces).
+  double get receiptPieceCount {
+    final u = (soldUnit ?? '').toLowerCase();
+    if (u == 'g' ||
+        u == 'kg' ||
+        u == 'ml' ||
+        u == 'l' ||
+        sellingMode == 'weight' ||
+        sellingMode == 'liquid') {
+      return 1.0;
+    }
+    final q = soldQuantity ?? quantity;
+    if (q > 0 && q < 1) return 1.0;
+    return q;
+  }
+
   /// Formatted quantity display for receipts and invoices.
   /// Example: "500g", "1.5kg", "1 pack", "2 packs", "10 pcs"
   String get formattedQuantity {

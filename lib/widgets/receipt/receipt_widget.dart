@@ -441,12 +441,14 @@ class ReceiptWidget extends StatelessWidget {
         : '';
     final fullQty = '$qtyStr$unitStr';
 
-    // Pricing calculation
+    // Pricing calculation using pricingQuantity (e.g. 500g -> 0.5 kg) so Our Price & Savings are exact
+    final pricingQty = item.pricingQuantity;
     final stdUnitPrice = item.unitPrice > 0
         ? item.unitPrice
-        : (qty > 0 ? (item.total + item.discount) / qty : item.total);
-    final ourUnitPrice = qty > 0 ? item.total / qty : item.total;
-    final savings = (stdUnitPrice * qty) - item.total;
+        : (pricingQty > 0 ? (item.total + item.discount) / pricingQty : item.total);
+    final ourUnitPrice = pricingQty > 0 ? item.total / pricingQty : item.total;
+    final rawSavings = (stdUnitPrice * pricingQty) - item.total;
+    final savings = rawSavings > 0.01 ? rawSavings : 0.0;
 
     String taxTag = '';
     if (isTaxInvoice || isVatActive) {
@@ -662,13 +664,13 @@ class ReceiptWidget extends StatelessWidget {
 
   // ─── 4. SUMMARY & TOTALS ───
   Widget _buildSummary(ReceiptL10n l10n) {
-    double totalPcs = items.fold(0.0, (sum, i) => sum + (i.soldQuantity ?? i.quantity));
+    double totalPcs = items.fold(0.0, (sum, i) => sum + i.receiptPieceCount);
     final pcsStr = totalPcs == totalPcs.roundToDouble()
         ? totalPcs.toInt().toString()
         : totalPcs.toStringAsFixed(2);
 
     final totalItemDiscounts = items.fold(0.0, (sum, item) {
-      final qty = item.soldQuantity ?? item.quantity;
+      final qty = item.pricingQuantity;
       final stdUnitPrice = item.unitPrice > 0
           ? item.unitPrice
           : (qty > 0 ? (item.total + item.discount) / qty : item.total);
@@ -679,7 +681,7 @@ class ReceiptWidget extends StatelessWidget {
     final totalDiscount = totalItemDiscounts + sale.discount;
 
     final grossStandardTotal = items.fold(0.0, (sum, item) {
-      final qty = item.soldQuantity ?? item.quantity;
+      final qty = item.pricingQuantity;
       final stdUnitPrice = item.unitPrice > 0
           ? item.unitPrice
           : (qty > 0 ? (item.total + item.discount) / qty : item.total);

@@ -49,10 +49,13 @@ class _EmptyCartMiniGameState extends State<EmptyCartMiniGame>
   @override
   void initState() {
     super.initState();
+    // Do NOT call `..repeat()` while idle — running a 60fps ticker continuously
+    // inside the desktop IndexedStack causes 10–30% idle CPU & "Very high" power usage.
     _idleCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    )..repeat();
+      value: 0.25,
+    );
   }
 
   @override

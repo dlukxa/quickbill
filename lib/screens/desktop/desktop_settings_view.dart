@@ -18,7 +18,8 @@ import '../../services/export_service.dart';
 import '../../services/local_media_storage_service.dart';
 import '../../services/printing_service.dart';
 import '../../services/pos_sound_service.dart';
-import '../../services/sync_service.dart';
+import '../../widgets/settings/logo_crop_dialog.dart';
+import '../../widgets/settings/firebase_cloud_connect_panel.dart';
 import '../../services/windows_update_service.dart';
 import '../../widgets/update_dialog.dart';
 import '../../widgets/inventory/min_stock_settings_dialog.dart';
@@ -65,8 +66,6 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
   late TextEditingController _printerIpCtrl;
   late TextEditingController _printerPortCtrl;
 
-  bool _isSyncing = false;
-  String? _syncMessage;
   bool _isCheckingUpdate = false;
 
   @override
@@ -336,13 +335,20 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                               );
                               if (result != null && result.files.single.path != null) {
                                 final sourceFile = File(result.files.single.path!);
+                                if (!context.mounted) return;
+                                final croppedFile = await LogoCropDialog.show(
+                                  context,
+                                  sourceFile,
+                                  isSi: settings.languageCode == 'si',
+                                );
+                                if (croppedFile == null) return;
                                 try {
                                   final savedPath = await LocalMediaStorageService.instance
-                                      .saveLocalImagePermanently(sourceFile, customPrefix: 'shop_logo');
+                                      .saveLocalImagePermanently(croppedFile, customPrefix: 'shop_logo');
                                   await notifier.updateShopLogo(savedPath);
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Store logo updated successfully!')),
+                                      const SnackBar(content: Text('Store logo cropped & updated successfully!')),
                                     );
                                   }
                                 } catch (e) {
@@ -362,6 +368,34 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             ),
                           ),
+                          if (settings.shopLogoUrl != null &&
+                              settings.shopLogoUrl!.isNotEmpty &&
+                              !settings.shopLogoUrl!.startsWith('http') &&
+                              File(settings.shopLogoUrl!).existsSync())
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final existingFile = File(settings.shopLogoUrl!);
+                                final croppedFile = await LogoCropDialog.show(
+                                  context,
+                                  existingFile,
+                                  isSi: settings.languageCode == 'si',
+                                );
+                                if (croppedFile == null) return;
+                                final savedPath = await LocalMediaStorageService.instance
+                                    .saveLocalImagePermanently(croppedFile, customPrefix: 'shop_logo');
+                                await notifier.updateShopLogo(savedPath);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Store logo cropped & saved!')),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.crop_rounded, size: 18),
+                              label: Text(settings.languageCode == 'si' ? 'Logo Crop කරන්න' : 'Crop Logo'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                            ),
                           if (settings.shopLogoUrl != null && settings.shopLogoUrl!.isNotEmpty)
                             OutlinedButton.icon(
                               onPressed: () async {
@@ -1571,46 +1605,7 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
           _buildTabHeader('Cloud Sync & Data Exports', 'Real-time synchronization across devices and offline database backups'),
           const SizedBox(height: 24),
           _buildCard(cardBg, borderColor, [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryGreen.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.cloud_done_rounded, color: AppTheme.primaryGreen, size: 28),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cloud Sync Status: Active',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'Multi-device 2-way sync with Google Cloud Firestore',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 13, color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _isSyncing ? null : _triggerManualSync,
-                  icon: _isSyncing
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.sync_rounded, color: Colors.white),
-                  label: Text(_isSyncing ? 'Syncing...' : 'Sync Now', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryGreen),
-                ),
-              ],
-            ),
-            if (_syncMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(_syncMessage!, style: const TextStyle(color: AppTheme.primaryGreen, fontWeight: FontWeight.w600)),
-            ],
+            const FirebaseCloudConnectPanel(),
             const SizedBox(height: 24),
             const Divider(),
             const SizedBox(height: 16),
@@ -1677,22 +1672,6 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
         ],
       ),
     );
-  }
-
-  Future<void> _triggerManualSync() async {
-    setState(() {
-      _isSyncing = true;
-      _syncMessage = null;
-    });
-
-    try {
-      await ref.read(syncServiceProvider).syncEssentialData();
-      setState(() => _syncMessage = 'Sync completed successfully!');
-    } catch (e) {
-      setState(() => _syncMessage = 'Sync error: $e');
-    } finally {
-      setState(() => _isSyncing = false);
-    }
   }
 
   // ==========================================

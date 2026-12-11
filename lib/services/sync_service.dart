@@ -21,6 +21,7 @@ import 'stock_alert_service.dart';
 import 'local_media_storage_service.dart';
 import 'sync_gateway.dart';
 import 'desktop_auth_service.dart';
+import 'desktop_cloud_sync_service.dart';
 import '../providers/product_provider.dart';
 import '../providers/sale_provider.dart';
 import '../providers/customer_provider.dart';
@@ -146,7 +147,10 @@ bool _isDisposed = false;
 
   void startSync() {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-      startDesktopSync();
+      if (desktopSyncEnabled) {
+        startDesktopSync();
+      }
+      startDesktopRestSync();
       return;
     }
     if (mobileSyncEngineEnabled) {
@@ -235,7 +239,17 @@ bool _isDisposed = false;
   }
 
   Future<void> pushSettings(AppSettings settings) async {
-    if (Platform.isWindows || Platform.isLinux || _firestore == null) return;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      if (DesktopAuthService.instance.isConnected) {
+        try {
+          await DesktopCloudSyncService.instance.pushShopSettings(settings.toMap());
+        } catch (e) {
+          debugPrint('Desktop pushSettings error: $e');
+        }
+      }
+      return;
+    }
+    if (_firestore == null) return;
     final user = AuthService.instance.currentUser;
     if (user == null) return;
     
@@ -261,8 +275,115 @@ bool _isDisposed = false;
   void stopSync() {
     _syncTimer?.cancel();
     _pullTimer?.cancel();
+    _desktopRestTimer?.cancel();
+    _desktopRestTimer = null;
     stopDesktopSync();
     stopMobileSyncEngine();
+  }
+
+  Timer? _desktopRestTimer;
+
+  /// Starts periodic 2-way Firestore REST sync on Windows, macOS, and Linux
+  /// whenever [DesktopAuthService.instance.isConnected] is true.
+  void startDesktopRestSync() {
+    _desktopRestTimer?.cancel();
+    if (!DesktopAuthService.instance.isConnected) return;
+
+    _desktopRestTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      final autoSyncEnabled = _safeRead(settingsProvider)?.autoSync ?? true;
+      if (autoSyncEnabled) {
+        runDesktopRestSync();
+      }
+    });
+
+    Future.delayed(const Duration(seconds: 4), () {
+      if (!_isDisposed && DesktopAuthService.instance.isConnected) {
+        runDesktopRestSync();
+      }
+    });
+  }
+
+  /// Runs a 2-way Firestore REST sync on Desktop (pushes pending local queue
+  /// first, then pulls remote changes) and refreshes UI providers.
+  Future<DesktopSyncResult?> runDesktopRestSync({
+    bool forceFullPull = false,
+    void Function(String status, double progress)? onProgress,
+  }) async {
+    if (!DesktopAuthService.instance.isConnected) return null;
+    if (!await _hasInternetAccess()) {
+      _updateObservability(SyncStatusState.offline);
+      return null;
+    }
+
+    _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.syncing;
+    _updateObservability(SyncStatusState.syncing);
+
+    try {
+      final res = await DesktopCloudSyncService.instance.syncTwoWay(
+        forceFullPull: forceFullPull,
+        onProgress: onProgress,
+        onRemoteSettings: (remoteMap) async {
+          await _safeRead(settingsProvider.notifier)?.updateFromMap(remoteMap);
+        },
+      );
+      _lastDesktopSync = res.completedAt;
+      _safeRead(lastSyncTimeProvider.notifier)?.state = res.completedAt;
+      _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.idle;
+      _updateObservability(SyncStatusState.synced);
+
+      if (res.downloadedCount > 0) {
+        refreshAllDataProviders();
+      }
+      return res;
+    } catch (e) {
+      debugPrint('Desktop REST sync error: $e');
+      _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.error;
+      _updateObservability(SyncStatusState.failed);
+      rethrow;
+    }
+  }
+
+  /// Uploads 100% of existing local SQLite data to the signed-in Firebase
+  /// account without losing or overwriting any local records, then pulls
+  /// any cloud-only records and starts automatic 2-way sync.
+  Future<DesktopSyncResult> uploadAllLocalToDesktopCloud({
+    void Function(String status, double progress)? onProgress,
+  }) async {
+    _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.syncing;
+    _updateObservability(SyncStatusState.syncing);
+
+    try {
+      final settingsMap = _safeRead(settingsProvider)?.toMap();
+      final res = await DesktopCloudSyncService.instance.uploadAllLocalDataAndConnect(
+        localSettingsMap: settingsMap,
+        onProgress: onProgress,
+      );
+      _lastDesktopSync = res.completedAt;
+      _safeRead(lastSyncTimeProvider.notifier)?.state = res.completedAt;
+      _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.idle;
+      _updateObservability(SyncStatusState.synced);
+
+      refreshAllDataProviders();
+      startDesktopRestSync();
+      return res;
+    } catch (e) {
+      _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.error;
+      _updateObservability(SyncStatusState.failed);
+      rethrow;
+    }
+  }
+
+  /// Invalidates all local SQLite Riverpod providers after a cloud pull.
+  void refreshAllDataProviders() {
+    _safeInvalidate(productsProvider);
+    _safeInvalidate(customersProvider);
+    _safeInvalidate(employeeListProvider);
+    _safeInvalidate(salesProvider);
+    _safeInvalidate(suppliersProvider);
+    _safeInvalidate(purchasesProvider);
+    _safeInvalidate(expenseListProvider);
+    _safeInvalidate(discountsProvider);
+    _safeRead(branchProvider.notifier)?.refreshBranches();
   }
 
   void startMobileSyncEngine() {
@@ -573,7 +694,20 @@ bool _isDisposed = false;
   }
 
   Future<void> pushLocalChanges({bool isManual = false, Function(String status, double progress)? onProgress}) async {
-    if (Platform.isWindows || Platform.isLinux || _firestore == null) return;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      if (DesktopAuthService.instance.isConnected) {
+        if (!isManual && !(_safeRead(settingsProvider)?.autoSync ?? true)) {
+          return;
+        }
+        try {
+          await runDesktopRestSync(onProgress: onProgress);
+        } catch (e) {
+          debugPrint('Desktop pushLocalChanges error: $e');
+        }
+      }
+      return;
+    }
+    if (_firestore == null) return;
     if (_isSyncing || _ref == null) return;
     
     final user = AuthService.instance.currentUser;
@@ -720,9 +854,24 @@ bool _isDisposed = false;
   }
 
   Future<void> syncEssentialData() async {
-    if (Platform.isWindows || Platform.isLinux || _firestore == null) return;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      if (DesktopAuthService.instance.isConnected) {
+        try {
+          await runDesktopRestSync();
+        } catch (e) {
+          debugPrint('Desktop syncEssentialData error: $e');
+        }
+      }
+      return;
+    }
+    if (_firestore == null) return;
     if (_ref == null) return;
-    
+
+    // Must have an active Firebase Auth session before reading shop-scoped
+    // Firestore collections (otherwise Firestore rejects with permission-denied).
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+
     final shopUid = await AuthService.instance.getShopUid();
     if (shopUid == null) return;
 
@@ -740,7 +889,7 @@ bool _isDisposed = false;
     // Pull branches and employees (critical for Profile Picker). Branches MUST come first due to foreign key constraints on employees.
     try {
       final db = await DatabaseService.instance.database;
-      final collections = ['branches', 'employees', 'categories', 'products', 'customers'];
+      final collections = ['branches', 'employees', 'products', 'customers'];
       for (var collection in collections) {
          final querySnapshot = await _firestore
             .collection('users')

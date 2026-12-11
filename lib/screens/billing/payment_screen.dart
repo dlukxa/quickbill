@@ -592,13 +592,17 @@ class _SuccessDialogState extends ConsumerState<_SuccessDialog> {
         itemType: c.itemType,
         serviceId: c.serviceId,
         productName: c.itemName,
-        quantity: c.quantity, 
+        quantity: c.baseQuantity, 
         unitPrice: c.itemPrice, 
         total: c.total,
         costPrice: (c.itemType == 'product' && !c.isQuickItem) ? (c.product!.costPrice ?? 0.0) : 0.0,
         batchId: c.batchId, 
         batchNumber: c.batchNumber, 
         discount: c.discount,
+        soldUnit: c.itemUnit,
+        soldQuantity: c.quantity,
+        sellingMode: c.sellingMode,
+        packSize: c.packSize,
         taxStatus: c.taxStatus,
       )).toList();
 

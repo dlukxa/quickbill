@@ -383,13 +383,13 @@ class PdfService {
     String totalPieces(List<SaleItem> itemsList) {
       double sum = 0;
       for (final i in itemsList) {
-        sum += (i.soldQuantity ?? i.quantity);
+        sum += i.receiptPieceCount;
       }
       return sum == sum.roundToDouble() ? sum.toInt().toString() : sum.toStringAsFixed(1);
     }
 
-    // Accurate calculation helpers
-    double itemQty(SaleItem item) => item.soldQuantity ?? item.quantity;
+    // Accurate calculation helpers using pricingQuantity (e.g. 500g -> 0.5 kg)
+    double itemQty(SaleItem item) => item.pricingQuantity;
 
     double itemStdPrice(SaleItem item) {
       final q = itemQty(item);

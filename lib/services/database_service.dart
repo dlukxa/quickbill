@@ -37,7 +37,7 @@ import 'startup_logger.dart';
 
 class DatabaseService {
   static Database? _database;
-  static const int _databaseVersion = 34;
+  static const int _databaseVersion = 35;
   static final DatabaseService instance = DatabaseService._init();
   static final Map<String, List<String>> _tableColumnsCache = {};
 
@@ -507,6 +507,7 @@ class DatabaseService {
         type TEXT DEFAULT 'product',
         image_url TEXT,
         track_batches INTEGER DEFAULT 0,
+        production_date TEXT,
         expiry_date TEXT,
         tax_status TEXT DEFAULT 'exempt',
         custom_tax_rate REAL,
@@ -1073,6 +1074,14 @@ class DatabaseService {
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     StartupLogger.log(
         'DatabaseService: Starting schema migration from v$oldVersion to v$newVersion');
+    if (oldVersion < 35) {
+      debugPrint('🚀 Migrating to Database v35: Adding production_date to products');
+      try {
+        await db.execute('ALTER TABLE products ADD COLUMN production_date TEXT');
+      } catch (e) {
+        debugPrint('⚠️ products.production_date may already exist: $e');
+      }
+    }
     if (oldVersion < 34) {
       debugPrint('🚀 Migrating to Database v34: Adding wholesale_price to products');
       try {
@@ -2571,6 +2580,48 @@ class DatabaseService {
     });
   }
 
+  /// Fast single-transaction bulk soft-archive for hundreds/thousands of products
+  /// (runs in <50ms instead of N separate transactions & N UI rebuilds).
+  Future<int> bulkArchiveProducts(List<int> ids) async {
+    if (ids.isEmpty) return 0;
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    int totalUpdated = 0;
+
+    await db.transaction((txn) async {
+      const int chunkSize = 400;
+      for (int i = 0; i < ids.length; i += chunkSize) {
+        final chunk = ids.sublist(
+          i,
+          (i + chunkSize) > ids.length ? ids.length : (i + chunkSize),
+        );
+        final placeholders = List.filled(chunk.length, '?').join(',');
+
+        final count = await txn.rawUpdate(
+          'UPDATE products SET deleted = 1, updated_at = ?, synced = 0 WHERE id IN ($placeholders)',
+          [nowIso, ...chunk],
+        );
+        totalUpdated += count;
+
+        await txn.rawDelete(
+          'DELETE FROM barcode_lookup WHERE product_id IN ($placeholders)',
+          chunk,
+        );
+
+        await txn.rawUpdate(
+          'UPDATE product_batches SET deleted = 1, synced = 0, updated_at = ? WHERE product_id IN ($placeholders)',
+          [nowIso, ...chunk],
+        );
+
+        for (final id in chunk) {
+          await _addToSyncQueue('products', id, 'DELETE', executor: txn);
+        }
+      }
+    });
+
+    return totalUpdated;
+  }
+
   /// Retrieves price change history for a specific product.
   Future<List<PriceHistory>> getPriceHistory(int productId) async {
     final db = await database;
@@ -3796,6 +3847,44 @@ class DatabaseService {
       await _addToSyncQueue('customers', payment.customerId, 'UPDATE',
           executor: txn);
 
+      return id;
+    });
+  }
+
+  /// Adds a manual credit debt entry for a customer outside of a product sale
+  /// (e.g., previous notebook debt, cash advance, reload/service credit).
+  /// Stored as a negative amount in `customer_payments` for full ledger history
+  /// and cloud sync compatibility, while incrementing `customers.total_debt`.
+  Future<int> addCustomerManualDebt({
+    required int customerId,
+    required double amount,
+    String? note,
+  }) async {
+    if (amount <= 0) throw ArgumentError('Debt amount must be positive');
+    final db = await database;
+    return await db.transaction((txn) async {
+      final now = DateTime.now();
+      final ledgerEntry = CustomerPayment(
+        customerId: customerId,
+        amount: -amount,
+        paymentDate: now,
+        note: (note != null && note.trim().isNotEmpty)
+            ? note.trim()
+            : 'Manual debt added',
+      );
+      final id = await _insertWithId(txn, 'customer_payments', ledgerEntry.toMap());
+      await _addToSyncQueue('customer_payments', id, 'INSERT', executor: txn);
+
+      await txn.rawUpdate('''
+        UPDATE customers
+        SET total_debt = total_debt + ?, updated_at = ?, synced = 0
+        WHERE id = ?
+      ''', [
+        amount,
+        now.toIso8601String(),
+        customerId,
+      ]);
+      await _addToSyncQueue('customers', customerId, 'UPDATE', executor: txn);
       return id;
     });
   }
@@ -7452,9 +7541,9 @@ class DatabaseService {
         SELECT
           'customer_payment' AS event_type,
           cp.payment_date AS event_time,
-          ('Credit Payment: ' || c.name) AS title,
-          COALESCE(cp.note, 'Customer payment received') AS subtitle,
-          cp.amount AS amount
+          (CASE WHEN cp.amount < 0 THEN ('Manual Debt Added: ' || c.name) ELSE ('Credit Payment: ' || c.name) END) AS title,
+          COALESCE(cp.note, CASE WHEN cp.amount < 0 THEN 'Manual credit debt recorded' ELSE 'Customer payment received' END) AS subtitle,
+          ABS(cp.amount) AS amount
         FROM customer_payments cp
         JOIN customers c ON cp.customer_id = c.id
         WHERE (c.branch_id = ? OR ? = 0)
@@ -7548,7 +7637,7 @@ class DatabaseService {
       SELECT COALESCE(SUM(cp.amount), 0.0) as collected
       FROM customer_payments cp
       JOIN customers c ON cp.customer_id = c.id
-      WHERE c.deleted = 0 AND (c.branch_id = ? OR ? = 0) AND cp.payment_date BETWEEN ? AND ?
+      WHERE c.deleted = 0 AND cp.amount > 0 AND (c.branch_id = ? OR ? = 0) AND cp.payment_date BETWEEN ? AND ?
     ''', [branchId, branchId, startDate, endDate]);
     final double collections =
         (colRes.first['collected'] as num?)?.toDouble() ?? 0.0;

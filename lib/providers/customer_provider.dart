@@ -55,6 +55,19 @@ class CustomerActions {
     _ref.read(customersProvider.notifier).refresh();
   }
 
+  Future<void> addManualDebt({
+    required int customerId,
+    required double amount,
+    String? note,
+  }) async {
+    await DatabaseService.instance.addCustomerManualDebt(
+      customerId: customerId,
+      amount: amount,
+      note: note,
+    );
+    _ref.read(customersProvider.notifier).refresh();
+  }
+
   Future<List<CustomerPayment>> getPayments(int customerId) async {
     return await DatabaseService.instance.getCustomerPayments(customerId);
   }

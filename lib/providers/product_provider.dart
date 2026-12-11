@@ -5,6 +5,7 @@ import '../services/database_service.dart';
 import 'preference_provider.dart';
 import 'employee_provider.dart';
 import 'branch_provider.dart';
+import 'pinned_products_provider.dart';
 
 // Database service provider
 final databaseServiceProvider = Provider<DatabaseService>((ref) {
@@ -140,8 +141,34 @@ class ProductActions {
   Future<void> deleteProduct(int productId) async {
     final db = ref.read(databaseServiceProvider);
     await db.deleteProduct(productId);
+    // Remove from Quick Pin bar if pinned
+    final pinned = ref.read(pinnedProductsProvider);
+    if (pinned.contains(productId)) {
+      await ref.read(pinnedProductsProvider.notifier).togglePin(productId);
+    }
     ref.invalidate(productsProvider);
     ref.invalidate(archivedProductsProvider);
+    ref.invalidate(searchProductsProvider);
+    ref.invalidate(lowStockProductsProvider);
+    ref.invalidate(productByIdProvider(productId));
+  }
+
+  Future<int> bulkArchiveProducts(List<int> productIds) async {
+    if (productIds.isEmpty) return 0;
+    final db = ref.read(databaseServiceProvider);
+    final archivedCount = await db.bulkArchiveProducts(productIds);
+    // Unpin any archived items in one pass
+    final pinned = ref.read(pinnedProductsProvider);
+    final idSet = productIds.toSet();
+    for (final pid in pinned.where(idSet.contains).toList()) {
+      await ref.read(pinnedProductsProvider.notifier).togglePin(pid);
+    }
+    // Single provider invalidation at the end — zero UI freeze!
+    ref.invalidate(productsProvider);
+    ref.invalidate(archivedProductsProvider);
+    ref.invalidate(searchProductsProvider);
+    ref.invalidate(lowStockProductsProvider);
+    return archivedCount;
   }
 
   Future<void> restoreProduct(int productId) async {

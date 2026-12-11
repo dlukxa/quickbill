@@ -38,6 +38,7 @@ import '../../widgets/sinhala_input_field.dart';
 import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
 import '../../utils/category_search_util.dart';
 import '../../utils/pos_l10n.dart';
+import '../../services/smart_intelligence_service.dart';
 
 class AddProductScreen extends ConsumerStatefulWidget {
   final Product? product;
@@ -127,6 +128,17 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       _productType = widget.product!.type;
       _selectedUnit = widget.product!.unit;
       _trackBatches = widget.product!.trackBatches;
+      _mfgDate = widget.product!.productionDate;
+      _expDate = widget.product!.expiryDate;
+      if (widget.product!.id != null) {
+        final existingDiscount = ref
+            .read(discountsProvider.notifier)
+            .getActiveDiscountSync(widget.product!.id!);
+        if (existingDiscount != null) {
+          _discountController.text = existingDiscount.discountValue.toString();
+          _discountType = existingDiscount.discountType;
+        }
+      }
       _selectedSupplierId = widget.product!.supplierId;
       _imagePath = widget.product!.imageUrl;
       _taxStatus = widget.product!.taxStatus ?? 'exempt';
@@ -171,6 +183,10 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     _minStockController.dispose();
     _categorySearchController.dispose();
     _customTaxRateController.dispose();
+    _discountController.dispose();
+    _packSizeController.dispose();
+    _packPriceController.dispose();
+    _packCostPriceController.dispose();
     super.dispose();
   }
 
@@ -292,6 +308,70 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       final parsedMinStock = double.tryParse(_minStockController.text.trim()) ?? 10.0;
       final parsedCustomTax = _customTaxRateController.text.trim().isEmpty ? null : double.tryParse(_customTaxRateController.text.trim());
 
+      // #3 Smart Price & Margin Guard before saving (prevents accidental below-cost or typo prices)
+      final priceGuard = SmartIntelligenceService.evaluateProductPricing(
+        sellingPrice: parsedPrice,
+        costPrice: parsedCost,
+        wholesalePrice: parsedWholesale,
+        previousPrice: widget.product?.price,
+      );
+      if (priceGuard.hasWarning && mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: priceGuard.isCritical ? Colors.redAccent : Colors.orange,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isSi ? priceGuard.titleSi : priceGuard.titleEn,
+                    style: GoogleFonts.notoSansSinhala(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: Text(
+              isSi ? priceGuard.detailSi : priceGuard.detailEn,
+              style: GoogleFonts.notoSansSinhala(fontSize: 13.5),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(
+                  isSi ? 'ආපසු ගිහින් මිල හදන්න' : 'Go Back & Fix Price',
+                  style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: priceGuard.isCritical ? Colors.redAccent : Colors.orange,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(
+                  isSi ? 'කෙසේ හෝ Save කරන්න' : 'Save Anyway',
+                  style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true) {
+          if (mounted) setState(() => _isSubmitting = false);
+          return;
+        }
+      }
+
+      int? savedProductId;
       if (widget.product != null) {
         // Update existing product
         final updatedProduct = widget.product!.copyWith(
@@ -310,6 +390,10 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           unit: _selectedUnit,
           type: _productType,
           trackBatches: _trackBatches,
+          productionDate: _mfgDate,
+          clearProductionDate: _mfgDate == null,
+          expiryDate: _expDate,
+          clearExpiryDate: _expDate == null,
           supplierId: _selectedSupplierId,
           imageUrl: finalImageUrl,
           allowLoose: _allowLoose,
@@ -323,6 +407,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           customTaxRate: parsedCustomTax,
         );
         await ref.read(productActionsProvider).updateProduct(updatedProduct);
+        savedProductId = updatedProduct.id;
       } else {
         // Add new product
         final product = Product(
@@ -341,6 +426,8 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           unit: _selectedUnit,
           type: _productType,
           trackBatches: _trackBatches,
+          productionDate: _mfgDate,
+          expiryDate: _expDate,
           supplierId: _selectedSupplierId,
           imageUrl: finalImageUrl,
           allowLoose: _allowLoose,
@@ -353,7 +440,34 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           taxStatus: _taxStatus,
           customTaxRate: parsedCustomTax,
         );
-        await ref.read(productActionsProvider).addProduct(product);
+        savedProductId = await ref.read(productActionsProvider).addProduct(product);
+      }
+
+      // Persist optional Product Discount automatically on Save/Update (for both new & edited products)
+      if (savedProductId != null && !_trackBatches) {
+        final discVal = double.tryParse(_discountController.text.trim()) ?? 0.0;
+        final discNotifier = ref.read(discountsProvider.notifier);
+        final existingDisc = discNotifier.getActiveDiscountSync(savedProductId);
+        if (discVal <= 0) {
+          if (existingDisc?.id != null) {
+            await discNotifier.deleteDiscount(existingDisc!.id!);
+          }
+        } else {
+          final d = Discount(
+            id: existingDisc?.id,
+            productId: savedProductId,
+            discountValue: discVal,
+            discountType: _discountType,
+            startDate: DateTime.now().subtract(const Duration(hours: 1)),
+            endDate: DateTime.now().add(const Duration(days: 365)),
+            isActive: true,
+          );
+          if (existingDisc != null) {
+            await discNotifier.updateDiscount(d);
+          } else {
+            await discNotifier.addDiscount(d);
+          }
+        }
       }
  
       if (mounted) {

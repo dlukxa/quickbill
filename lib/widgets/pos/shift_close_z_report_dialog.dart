@@ -512,56 +512,61 @@ class _ShiftCloseZReportDialogState
                       ],
                       const SizedBox(height: 20),
 
-                      Row(
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: Text(l10n.cancel, style: TextStyle(color: textSecondary)),
-                          ),
-                          const Spacer(),
-                          OutlinedButton.icon(
-                            onPressed: _sendOwnerWhatsAppSummary,
-                            icon: const Icon(Icons.chat_rounded, size: 16, color: Color(0xFF25D366)),
-                            label: Text(
-                              l10n.isSi ? 'මුදලාලිට WhatsApp' : 'WhatsApp Owner',
-                              style: GoogleFonts.notoSansSinhala(
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF25D366),
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: Text(l10n.cancel, style: TextStyle(color: textSecondary)),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _sendOwnerWhatsAppSummary,
+                              icon: const Icon(Icons.chat_rounded, size: 16, color: Color(0xFF25D366)),
+                              label: Text(
+                                l10n.isSi ? 'මුදලාලිට WhatsApp' : 'WhatsApp Owner',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF25D366),
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(color: const Color(0xFF25D366).withValues(alpha: 0.6)),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
                             ),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: const Color(0xFF25D366).withValues(alpha: 0.6)),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton.icon(
-                            onPressed: _isPrinting ? null : _printZReport,
-                            icon: _isPrinting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.print_rounded, size: 18),
-                            label: Text(
-                              l10n.isSi ? 'Z-Report Print කරන්න' : 'Print Z-Report',
-                              style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primaryGreen,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
+                            ElevatedButton.icon(
+                              onPressed: _isPrinting ? null : _printZReport,
+                              icon: _isPrinting
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.print_rounded, size: 18),
+                              label: Text(
+                                l10n.isSi ? 'Z-Report Print කරන්න' : 'Print Z-Report',
+                                style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryGreen,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
