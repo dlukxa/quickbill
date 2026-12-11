@@ -133,11 +133,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     super.initState();
     _loadViewPreferences();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _searchFocusNode.requestFocus();
-      }
-    });
   }
 
   Future<void> _loadViewPreferences() async {
@@ -668,7 +663,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           _searchController.clear();
           setState(() => _searchQuery = '');
         }
-        _searchFocusNode.requestFocus();
+        // Keep search bar unfocused unless explicitly tapped by user,
+        // so consecutive barcode scans never spill into the search box.
+        if (_searchFocusNode.hasFocus) {
+          _searchFocusNode.unfocus();
+        }
       }
     }
   }
@@ -869,7 +868,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     customCtrl.dispose();
     if (selected != null && mounted) {
       setState(() => _scanMultiplier = selected);
-      _searchFocusNode.requestFocus();
     }
   }
 
@@ -886,7 +884,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       ref.read(cartProvider.notifier).state = List<CartItem>.from(resumed.items);
       ref.read(selectedCustomerProvider.notifier).state = resumed.customer;
     }
-    _searchFocusNode.requestFocus();
   }
 
   Future<void> _confirmDeleteHeldBill(HeldBill bill) async {
@@ -945,7 +942,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         );
     ref.read(cartProvider.notifier).clear();
     ref.read(selectedCustomerProvider.notifier).state = null;
-    _searchFocusNode.requestFocus();
   }
 
   Future<void> _showHeldBillsDialog() async {
@@ -5487,14 +5483,33 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     final inputBorder = isDark ? BorderSide.none : const BorderSide(color: Color(0xFFCBD5E1));
     final isCredit = _paymentMethod == 'credit';
 
-    return Dialog(
-      backgroundColor: dialogBg,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: SizedBox(
-        width: 520,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
+    void tryCompleteWithEnter() {
+      if (_isProcessing) return;
+      if (isCredit && widget.customer == null) return;
+      if (_paymentMethod == 'cash' && _cashPaid < _netTotal) return;
+      _cashDrawerDebounce?.cancel();
+      _triggerCashDrawerOnAmountSelected();
+      _processSale();
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter): tryCompleteWithEnter,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): tryCompleteWithEnter,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!_isProcessing) Navigator.pop(context);
+        },
+      },
+      child: Focus(
+        autofocus: false,
+        child: Dialog(
+          backgroundColor: dialogBg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: SizedBox(
+            width: 520,
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -5634,6 +5649,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   setState(() {});
                   _pushCustomerDisplayUpdate();
                 },
+                onSubmitted: (_) => tryCompleteWithEnter(),
                 style: GoogleFonts.inter(color: inputTextColor, fontSize: 15),
                 decoration: InputDecoration(
                   labelText: 'Discount Amount (Optional)',
@@ -5899,10 +5915,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                       });
                     }
                   },
-                  onSubmitted: (_) {
-                    _cashDrawerDebounce?.cancel();
-                    _triggerCashDrawerOnAmountSelected();
-                  },
+                  onSubmitted: (_) => tryCompleteWithEnter(),
                   style: GoogleFonts.inter(color: inputTextColor, fontSize: 18, fontWeight: FontWeight.bold),
                   decoration: InputDecoration(
                     labelText: PosL10n.of(ref.watch(settingsProvider).languageCode).cashPaid,
@@ -6053,11 +6066,14 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
               const SizedBox(height: 24),
               Row(
                 children: [
-                  TextButton(
+                  TextButton.icon(
                     onPressed: () => Navigator.pop(context),
-                    child: Text(
-                      PosL10n.of(ref.watch(settingsProvider).languageCode).cancel,
-                      style: GoogleFonts.notoSansSinhala(color: inputHintColor),
+                    icon: Icon(Icons.arrow_back_rounded, size: 16, color: inputHintColor),
+                    label: Text(
+                      PosL10n.of(ref.watch(settingsProvider).languageCode).isSi
+                          ? 'ආපසු (Back)'
+                          : 'Back',
+                      style: GoogleFonts.notoSansSinhala(color: inputHintColor, fontWeight: FontWeight.w600),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -6100,7 +6116,9 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   ),
                 ],
               ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -6354,7 +6372,15 @@ void _showPostSaleDialog(
   showDialog(
     context: context,
     barrierDismissible: true,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter): () => Navigator.of(ctx, rootNavigator: true).pop(),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): () => Navigator.of(ctx, rootNavigator: true).pop(),
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(ctx, rootNavigator: true).pop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: AlertDialog(
       backgroundColor: dialogBg,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       actionsAlignment: MainAxisAlignment.center,
@@ -6576,18 +6602,26 @@ void _showPostSaleDialog(
                 label: const Text('SMS'),
                 onPressed: () => ShareService.instance.shareViaSMS(sale, buildSaleItems(), settings),
               ),
-            ElevatedButton(
+            ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.primaryBlue,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(),
-              child: const Text('Done (New Sale)'),
+              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              label: Text(
+                settings.languageCode == 'si'
+                    ? 'ආපසු POS වෙත (Enter)'
+                    : 'Back to POS (Enter)',
+                style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         ),
       ],
+        ),
+      ),
     ),
   );
 }
