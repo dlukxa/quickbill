@@ -634,34 +634,46 @@ class _QuickAddBatchDialogState extends ConsumerState<QuickAddBatchDialog> {
       if (existingBatches.isEmpty && widget.product.stock > 0) {
         final initialBatch = ProductBatch(
           productId: widget.product.id!,
-          batchNumber: 'INITIAL-${widget.product.id}',
+          batchNumber: 'OLD-${widget.product.id}',
           barcode: widget.product.baseBarcode ?? '',
           purchasePrice: widget.product.costPrice ?? 0,
           sellingPrice: widget.product.price,
           stock: widget.product.stock,
-          purchaseDate: DateTime.now(),
+          initialStock: widget.product.stock,
+          productionDate: widget.product.productionDate,
+          expiryDate: widget.product.expiryDate,
+          purchaseDate: widget.product.createdAt,
           branchId: widget.product.branchId,
         );
         await ref.read(batchActionsProvider).addBatch(initialBatch);
       }
 
+      final batchNo = _batchNoController.text.trim().isEmpty
+          ? 'B-${DateTime.now().millisecondsSinceEpoch}'
+          : _batchNoController.text.trim();
       final batch = ProductBatch(
         productId: widget.product.id!,
-        batchNumber: _batchNoController.text.trim().isEmpty
-            ? 'B-${DateTime.now().millisecondsSinceEpoch}'
-            : _batchNoController.text.trim(),
+        batchNumber: batchNo,
         barcode: widget.defaultBarcode.isEmpty
             ? (widget.product.baseBarcode ?? '')
             : widget.defaultBarcode,
         purchasePrice: cost,
         sellingPrice: price,
         stock: qty,
+        initialStock: qty,
         productionDate: _mfgDate,
         expiryDate: _expDate,
         purchaseDate: DateTime.now(),
         branchId: widget.product.branchId,
       );
       await ref.read(batchActionsProvider).addBatch(batch);
+
+      // Ensure trackBatches is enabled on the product so POS shows both old & new batches
+      if (!widget.product.trackBatches) {
+        await ref.read(productActionsProvider).updateProduct(
+              widget.product.copyWith(trackBatches: true),
+            );
+      }
       if (mounted) Navigator.of(context).pop(true);
     } finally {
       if (mounted) setState(() => _saving = false);

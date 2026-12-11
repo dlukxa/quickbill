@@ -275,69 +275,13 @@ class PosBarcodeService {
         return _addBatchToCart(p, eligible.first, quantity, clean, ref, playSound);
       }
 
-      // Multiple eligible batches: if selling prices differ, require explicit selection
-      if (BatchAllocationService.hasDistinctSellingPrices(p, eligible)) {
-        return BarcodeScanResult.batchSelectionRequired(
-          product: p,
-          batches: eligible,
-          barcode: clean,
-        );
-      }
-
-      // Same selling price across batches: auto-allocate via FEFO
-      final isPackOnly =
-          p.allowPack && !p.allowLoose && p.packPrice != null && p.packPrice! > 0;
-      final packBaseSize = isPackOnly
-          ? UnitConversionService.convertToBaseQuantity(
-              p.packSize ?? 1.0,
-              p.packSizeUnit,
-              p.baseUnit,
-            )
-          : 1.0;
-      final allocation = BatchAllocationService.allocate(
+      // Multiple eligible batches (old + new): always show Batch Selection Sheet
+      // so the cashier can see and pick between the old batch and the new batch,
+      // even when both batches share the same selling price.
+      return BarcodeScanResult.batchSelectionRequired(
         product: p,
         batches: eligible,
-        requestedBaseQuantity: isPackOnly ? (quantity * packBaseSize) : quantity,
-      );
-      if (!allocation.isSufficient) {
-        _playAlert(playSound);
-        return BarcodeScanResult.outOfStock(product: p, barcode: clean);
-      }
-
-      if (isPackOnly) {
-        final effectivePackUnit =
-            p.packUnit.isNotEmpty ? p.packUnit : 'pack';
-        ref.read(cartProvider.notifier).addProduct(
-          p,
-          quantity: quantity,
-          unit: effectivePackUnit,
-          sellingMode: 'pack',
-          packSize: p.packSize,
-          packSizeUnit: p.packSizeUnit,
-          customPrice: p.packPrice,
-          batch: allocation.allocations.length == 1
-              ? allocation.allocations.first.batch
-              : null,
-        );
-      } else {
-        for (final line in allocation.allocations) {
-          ref.read(cartProvider.notifier).addProduct(
-            p,
-            quantity: line.quantity,
-            customPrice: line.unitPrice,
-            batch: line.batch,
-          );
-        }
-      }
-      _playSuccess(playSound);
-      final firstLine = allocation.allocations.first;
-      return BarcodeScanResult.success(
-        product: p,
-        batch: firstLine.batch,
         barcode: clean,
-        quantityAdded: quantity,
-        totalQuantityInCart: quantity,
-        priceDisplay: Formatters.currency(isPackOnly ? p.packPrice! : firstLine.unitPrice),
       );
     }
 

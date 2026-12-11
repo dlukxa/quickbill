@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
 import '../../providers/preference_provider.dart';
@@ -111,59 +112,79 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSinhala = widget.settings.languageCode == 'si';
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 780),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E2630) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (!_isPrinting) _handlePrint();
+        },
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): () {
+          if (!_isPrinting) _handlePrint();
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 520, maxHeight: 780),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1E2630) : Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.25),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
             ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Dialog Header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  const Icon(Icons.receipt_long_rounded, color: AppTheme.primaryGreen, size: 24),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Receipt Preview (${widget.sale.billNumber})',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.tune_rounded, size: 20),
-                    tooltip: 'Receipt Print & Paper Settings',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ReceiptPrintSettingsScreen(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Dialog Header
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                        tooltip: isSinhala ? 'ආපසු (Esc)' : 'Back (Esc)',
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      const Icon(Icons.receipt_long_rounded, color: AppTheme.primaryGreen, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Receipt Preview (${widget.sale.billNumber})',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      );
-                    },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.tune_rounded, size: 20),
+                        tooltip: 'Receipt Print & Paper Settings',
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ReceiptPrintSettingsScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        tooltip: isSinhala ? 'වසන්න (Esc)' : 'Close (Esc)',
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
+                ),
             const Divider(height: 1),
 
             // Controls toolbar (Paper size, language, template)
@@ -287,13 +308,17 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
               child: Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
+                    child: OutlinedButton.icon(
                       onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back_rounded, size: 18),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      child: const Text('Close'),
+                      label: Text(
+                        isSinhala ? 'ආපසු (Esc)' : 'Back (Esc)',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -310,8 +335,10 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           : const Icon(Icons.print_rounded, size: 20),
                       label: Text(
                         _isPrinting
-                            ? 'Printing...'
-                            : 'Print Receipt ($_paperSize)',
+                            ? (isSinhala ? 'මුද්‍රණය වෙමින්...' : 'Printing...')
+                            : (isSinhala
+                                ? 'බිල Print කරන්න ($_paperSize)'
+                                : 'Print Receipt ($_paperSize)'),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                       ),
                       style: ElevatedButton.styleFrom(
@@ -326,6 +353,8 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
               ),
             ),
           ],
+        ),
+      ),
         ),
       ),
     );

@@ -2681,6 +2681,122 @@ class DatabaseService {
 
   // ==================== SALE OPERATIONS ====================
 
+  /// Atomically reverts a just-completed sale so the cashier can go back
+  /// from the post-sale print/receipt screen to edit items or payment without
+  /// leaving duplicate sales or corrupted stock/credit balances.
+  Future<bool> revertSaleForEdit(int saleId) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+
+    return await db.transaction((txn) async {
+      final salesRows = await txn.query(
+        'sales',
+        where: 'id = ? AND deleted = 0',
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (salesRows.isEmpty) return false;
+
+      final saleRow = salesRows.first;
+      final branchId = (saleRow['branch_id'] as int?) ?? 1;
+      final paymentMethod = (saleRow['payment_method'] as String?) ?? 'cash';
+      final customerId = saleRow['customer_id'] as int?;
+      final saleTotal = (saleRow['total'] as num?)?.toDouble() ?? 0.0;
+
+      // 1. Soft-delete the sale
+      await txn.update(
+        'sales',
+        {'deleted': 1, 'synced': 0},
+        where: 'id = ?',
+        whereArgs: [saleId],
+      );
+      await _addToSyncQueue('sales', saleId, 'DELETE', executor: txn);
+
+      // 2. Revert customer credit debt if sale was on credit
+      if (paymentMethod == 'credit' && customerId != null && saleTotal > 0) {
+        await txn.rawUpdate('''
+          UPDATE customers
+          SET total_debt = CASE WHEN total_debt >= ? THEN total_debt - ? ELSE 0 END,
+              updated_at = ?,
+              synced = 0
+          WHERE id = ?
+        ''', [saleTotal, saleTotal, nowIso, customerId]);
+        await _addToSyncQueue('customers', customerId, 'UPDATE', executor: txn);
+      }
+
+      // 3. Restore batch & product stock from sale_items
+      final items = await txn.query(
+        'sale_items',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+
+      for (final item in items) {
+        final productId = (item['product_id'] as int?) ?? 0;
+        final itemType = (item['item_type'] as String?) ?? 'product';
+        if (productId == 0 || productId == 999999999 || itemType == 'service') {
+          continue;
+        }
+        final qty = (item['quantity'] as num?)?.toDouble() ?? 0.0;
+        if (qty <= 0) continue;
+
+        final batchId = item['batch_id'] as int?;
+        if (batchId != null) {
+          await txn.rawUpdate(
+            'UPDATE product_batches SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
+            [qty, nowIso, batchId],
+          );
+          await _addToSyncQueue('product_batches', batchId, 'UPDATE',
+              executor: txn);
+          final bhId = await _insertWithId(txn, 'batch_stock_history', {
+            'branch_id': branchId,
+            'batch_id': batchId,
+            'product_id': productId,
+            'quantity_change': qty,
+            'type': 'edit_revert',
+            'reference_id': saleId,
+            'notes': 'Reverted Sale #$saleId for editing',
+            'created_at': nowIso,
+          });
+          await _addToSyncQueue('batch_stock_history', bhId, 'INSERT',
+              executor: txn);
+        } else {
+          final prodRows = await txn.query(
+            'products',
+            columns: ['type', 'track_batches'],
+            where: 'id = ?',
+            whereArgs: [productId],
+            limit: 1,
+          );
+          if (prodRows.isNotEmpty) {
+            final pType = (prodRows.first['type'] as String?) ?? 'product';
+            if (pType == 'product') {
+              await txn.rawUpdate(
+                'UPDATE products SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
+                [qty, nowIso, productId],
+              );
+              await _addToSyncQueue('products', productId, 'UPDATE',
+                  executor: txn);
+              final shId = await _insertWithId(txn, 'stock_history', {
+                'branch_id': branchId,
+                'product_id': productId,
+                'quantity_change': qty,
+                'type': 'edit_revert',
+                'reference_id': saleId,
+                'notes': 'Reverted Sale #$saleId for editing',
+                'created_at': nowIso,
+              });
+              await _addToSyncQueue('stock_history', shId, 'INSERT',
+                  executor: txn);
+            }
+          }
+        }
+      }
+
+      return true;
+    });
+  }
+
   Future<int> insertSale(Sale sale, List<CartItem> cartItems) async {
     final db = await database;
 
@@ -4714,7 +4830,16 @@ class DatabaseService {
       if (qtyToReceive <= 0) continue;
 
       final prodRows = await txn.query('products',
-          columns: ['base_barcode', 'price', 'track_batches'],
+          columns: [
+            'base_barcode',
+            'price',
+            'cost_price',
+            'stock',
+            'track_batches',
+            'production_date',
+            'expiry_date',
+            'created_at',
+          ],
           where: 'id = ?',
           whereArgs: [item.productId],
           limit: 1);
@@ -4723,16 +4848,65 @@ class DatabaseService {
       final double? prodPrice = prodRows.isNotEmpty
           ? (prodRows.first['price'] as num?)?.toDouble()
           : null;
+      final double? prodCost = prodRows.isNotEmpty
+          ? (prodRows.first['cost_price'] as num?)?.toDouble()
+          : null;
+      final double prevStock = prodRows.isNotEmpty
+          ? (prodRows.first['stock'] as num?)?.toDouble() ?? 0.0
+          : 0.0;
+      final bool hasBatchInput =
+          item.batchNumber != null && item.batchNumber!.trim().isNotEmpty;
 
-      // 1. Update product stock
-      await txn.rawUpdate(
-          'UPDATE products SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
-          [qtyToReceive, nowIso, item.productId]);
+      // 1. Update product stock (and enable track_batches when a batch is received)
+      if (hasBatchInput) {
+        await txn.rawUpdate(
+            'UPDATE products SET stock = stock + ?, track_batches = 1, updated_at = ?, synced = 0 WHERE id = ?',
+            [qtyToReceive, nowIso, item.productId]);
+      } else {
+        await txn.rawUpdate(
+            'UPDATE products SET stock = stock + ?, updated_at = ?, synced = 0 WHERE id = ?',
+            [qtyToReceive, nowIso, item.productId]);
+      }
       await _addToSyncQueue('products', item.productId, 'UPDATE',
           executor: txn);
 
       // 2. Create or update batch if batch info provided
-      if (item.batchNumber != null && item.batchNumber!.trim().isNotEmpty) {
+      if (hasBatchInput) {
+        // Preserve existing non-batch stock as an Old Batch so both old & new batches appear
+        final existingAnyBatches = await txn.query(
+          'product_batches',
+          columns: ['id'],
+          where: 'branch_id = ? AND product_id = ? AND deleted = 0',
+          whereArgs: [purchase.branchId, item.productId],
+          limit: 1,
+        );
+        if (existingAnyBatches.isEmpty && prevStock > 0) {
+          final oldBatchNum = 'OLD-${item.productId}';
+          final oldBarcode = (prodBarcode != null && prodBarcode.trim().isNotEmpty)
+              ? prodBarcode.trim()
+              : oldBatchNum;
+          final oldBatchId = await _insertWithId(txn, 'product_batches', {
+            'branch_id': purchase.branchId,
+            'product_id': item.productId,
+            'batch_number': oldBatchNum,
+            'barcode': oldBarcode,
+            'stock': prevStock,
+            'initial_stock': prevStock,
+            'purchase_date': prodRows.first['created_at'] as String? ?? nowIso,
+            'purchase_price': prodCost ?? 0.0,
+            'selling_price': prodPrice ?? 0.0,
+            'production_date': prodRows.first['production_date'] as String?,
+            'expiry_date': prodRows.first['expiry_date'] as String?,
+            'notes': 'Previous stock converted to Old Batch',
+            'created_at': prodRows.first['created_at'] as String? ?? nowIso,
+            'updated_at': nowIso,
+            'synced': 0,
+            'deleted': 0,
+          });
+          await _addToSyncQueue('product_batches', oldBatchId, 'INSERT',
+              executor: txn);
+        }
+
         final batchNum = item.batchNumber!.trim();
         final List<Map<String, dynamic>> existingBatch = await txn.query(
             'product_batches',

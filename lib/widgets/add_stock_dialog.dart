@@ -178,14 +178,44 @@ class _AddStockDialogState extends ConsumerState<AddStockDialog> {
       }
 
       final newCost = double.tryParse(_costController.text.trim());
-      final shouldCreateBatch = (_enableBatchTracking || p.trackBatches || _batchNumberController.text.trim().isNotEmpty) && _expiryDate != null;
+      final shouldCreateBatch = _enableBatchTracking ||
+          p.trackBatches ||
+          _batchNumberController.text.trim().isNotEmpty ||
+          _expiryDate != null;
 
       if (shouldCreateBatch) {
+        // Preserve any existing non-batch stock as an initial ("Old") batch
+        // so both the old batch and the new batch appear side-by-side.
+        final existingBatches =
+            await DatabaseService.instance.getProductBatches(p.id!);
+        if (existingBatches.isEmpty && p.stock > 0) {
+          final oldBatch = ProductBatch(
+            branchId: p.branchId,
+            productId: p.id!,
+            batchNumber: 'OLD-${p.id}',
+            barcode: (p.baseBarcode != null && p.baseBarcode!.trim().isNotEmpty)
+                ? p.baseBarcode!.trim()
+                : '${p.id}-OLD',
+            stock: p.stock,
+            initialStock: p.stock,
+            productionDate: p.productionDate,
+            expiryDate: p.expiryDate,
+            purchaseDate: p.createdAt,
+            purchasePrice: p.costPrice ?? 0,
+            sellingPrice: p.price,
+            supplierName: p.supplierId?.toString(),
+            notes: 'Previous stock converted to Old Batch',
+          );
+          await DatabaseService.instance.addProductBatch(oldBatch);
+        }
+
         final batchNo = _batchNumberController.text.trim().isNotEmpty
             ? _batchNumberController.text.trim()
             : ProductBatch.generateBatchNumber('BAT', DateTime.now());
 
-        final uniqueBarcode = '${p.baseBarcode ?? p.id}-$batchNo';
+        final uniqueBarcode = (p.baseBarcode != null && p.baseBarcode!.trim().isNotEmpty)
+            ? '${p.baseBarcode!.trim()}-$batchNo'
+            : '${p.id}-$batchNo';
 
         final newBatch = ProductBatch(
           branchId: p.branchId,
@@ -197,6 +227,7 @@ class _AddStockDialogState extends ConsumerState<AddStockDialog> {
           expiryDate: _expiryDate,
           purchaseDate: _purchaseDate,
           purchasePrice: newCost ?? p.costPrice,
+          sellingPrice: p.price,
           supplierName: _selectedSupplierId?.toString(),
           notes: noteText,
         );
@@ -215,7 +246,7 @@ class _AddStockDialogState extends ConsumerState<AddStockDialog> {
           trackBatches: true,
           costPrice: newCost ?? p.costPrice,
           supplierId: _selectedSupplierId ?? p.supplierId,
-          expiryDate: _expiryDate,
+          expiryDate: _expiryDate ?? p.expiryDate,
         );
         await ref.read(productActionsProvider).updateProduct(updatedProduct);
       } else {

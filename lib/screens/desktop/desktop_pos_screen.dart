@@ -3514,6 +3514,69 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 border: Border(top: BorderSide(color: borderColor))),
             child: Column(
               children: [
+                if (cart.isNotEmpty) ...[
+                  Builder(
+                    builder: (_) {
+                      double totalPcs = 0.0;
+                      for (final c in cart) {
+                        final u = c.itemUnit.toLowerCase();
+                        if (u == 'g' ||
+                            u == 'kg' ||
+                            u == 'ml' ||
+                            u == 'l' ||
+                            c.sellingMode == 'weight' ||
+                            c.sellingMode == 'liquid') {
+                          totalPcs += 1.0;
+                        } else if (c.quantity > 0 && c.quantity < 1) {
+                          totalPcs += 1.0;
+                        } else {
+                          totalPcs += c.quantity;
+                        }
+                      }
+                      final pcsStr = totalPcs == totalPcs.roundToDouble()
+                          ? totalPcs.toInt().toString()
+                          : totalPcs.toStringAsFixed(2);
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              l10n.isSi
+                                  ? 'වර්ග ගණන: ${cart.length}'
+                                  : 'Items: ${cart.length}',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: isDark ? Colors.white70 : const Color(0xFF334155),
+                              ),
+                            ),
+                            Text(
+                              l10n.isSi
+                                  ? 'කෑලි (Pcs): $pcsStr'
+                                  : 'Pcs: $pcsStr',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.primaryGreen,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
                 _TotalRow(
                     label: l10n.subtotal,
                     value: Formatters.currency(grossSubtotal),
@@ -6602,6 +6665,59 @@ void _showPostSaleDialog(
                 label: const Text('SMS'),
                 onPressed: () => ShareService.instance.shareViaSMS(sale, buildSaleItems(), settings),
               ),
+            if (sale.id != null && cartItems.isNotEmpty)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFF59E0B),
+                  side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.undo_rounded, size: 18),
+                label: Text(
+                  settings.languageCode == 'si'
+                      ? 'ආපසු බිලට (වෙනස් කරන්න)'
+                      : 'Back to Bill (Edit)',
+                  style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                ),
+                onPressed: () async {
+                  try {
+                    final container = ProviderScope.containerOf(ctx, listen: false);
+                    final reverted = await DatabaseService.instance.revertSaleForEdit(sale.id!);
+                    if (!reverted) {
+                      if (ctx.mounted) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(
+                            content: Text('මෙම බිල ආපසු ගත නොහැකි විය.'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    container.read(cartProvider.notifier).restoreItems(cartItems);
+                    container.read(selectedCustomerProvider.notifier).state = customer;
+                    container.invalidate(salesProvider);
+                    container.invalidate(todaySalesProvider);
+                    container.invalidate(todayStatsProvider);
+                    container.invalidate(productsProvider);
+                    container.invalidate(lowStockProductsProvider);
+                    container.invalidate(customersProvider);
+                    if (ctx.mounted) {
+                      Navigator.of(ctx, rootNavigator: true).pop();
+                    }
+                  } catch (e) {
+                    debugPrint('Error reverting sale for edit: $e');
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(
+                          content: Text('බිල ආපසු ගැනීමේ දෝෂයක්: $e'),
+                          backgroundColor: AppTheme.errorRed,
+                        ),
+                      );
+                    }
+                  }
+                },
+              ),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.primaryBlue,
@@ -6612,8 +6728,8 @@ void _showPostSaleDialog(
               icon: const Icon(Icons.arrow_back_rounded, size: 18),
               label: Text(
                 settings.languageCode == 'si'
-                    ? 'ආපසු POS වෙත (Enter)'
-                    : 'Back to POS (Enter)',
+                    ? 'අලුත් බිලක් (Enter)'
+                    : 'New Bill (Enter)',
                 style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
               ),
             ),

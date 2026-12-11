@@ -90,12 +90,12 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Select Batch',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 22,
+                      'කාණ්ඩය තෝරන්න (Select Batch)',
+                      style: GoogleFonts.notoSansSinhala(
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                         color: textColor,
-                        letterSpacing: -0.5,
+                        letterSpacing: -0.3,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -189,7 +189,31 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                     final expiresSoon = batch.expiresSoon;
                     final isRecommended = !isExpired && batches.indexWhere((b) => !b.isExpired && b.stock > 0) == index;
                     final effectivePrice = batch.sellingPrice ?? widget.product.price;
-                    
+
+                    // Determine Old vs New badge when multiple batches exist
+                    String? ageBadgeText;
+                    Color ageBadgeColor = AppTheme.primaryBlue;
+                    if (batches.length > 1) {
+                      final sortedByAge = [...batches]
+                        ..sort((a, b) {
+                          final aDate = a.purchaseDate ?? a.createdAt;
+                          final bDate = b.purchaseDate ?? b.createdAt;
+                          final cmp = aDate.compareTo(bDate);
+                          return cmp != 0 ? cmp : (a.id ?? 0).compareTo(b.id ?? 0);
+                        });
+                      final isOldest = sortedByAge.first.id == batch.id ||
+                          batch.batchNumber.startsWith('OLD-') ||
+                          batch.batchNumber.startsWith('INITIAL-');
+                      final isNewest = sortedByAge.last.id == batch.id && !isOldest;
+                      if (isOldest) {
+                        ageBadgeText = 'පරණ (Old)';
+                        ageBadgeColor = const Color(0xFFD97706); // Amber
+                      } else if (isNewest) {
+                        ageBadgeText = 'අලුත් (New)';
+                        ageBadgeColor = const Color(0xFF0EA5E9); // Sky Blue
+                      }
+                    }
+
                     Color statusColor = AppTheme.primaryGreen;
                     String statusText = 'Active';
                     if (isExpired) {
@@ -288,22 +312,41 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                                           ),
                                         ),
                                       ),
-                                      if (isRecommended)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            'Recommended (FEFO)',
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w800,
-                                              color: AppTheme.primaryBlue,
+                                        if (ageBadgeText != null)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: ageBadgeColor.withValues(alpha: 0.14),
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: ageBadgeColor.withValues(alpha: 0.35),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              ageBadgeText,
+                                              style: GoogleFonts.notoSansSinhala(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: ageBadgeColor,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                        if (isRecommended)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              'පළමුව විකුණන්න (FEFO)',
+                                              style: GoogleFonts.notoSansSinhala(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppTheme.primaryBlue,
+                                              ),
+                                            ),
+                                          ),
                                     ],
                                   ),
                                   const SizedBox(height: 4),

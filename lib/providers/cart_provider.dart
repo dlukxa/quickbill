@@ -400,6 +400,11 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     state = [];
   }
 
+  // Restore previously saved cart items (e.g. when reverting a just-completed sale to edit)
+  void restoreItems(List<CartItem> items) {
+    state = List<CartItem>.from(items);
+  }
+
   // Check if cart is empty
   bool get isEmpty => state.isEmpty;
   
