@@ -96,8 +96,8 @@ jobs:
       - name: Upload Windows Setup Installer
         uses: actions/upload-artifact@v4
         with:
-          name: QuickBill-Setup-1.1.3
-          path: build\windows_installer\QuickBill-Setup-1.1.3.exe
+          name: QuickBill-Setup-Installer
+          path: build/windows_installer/QuickBill-Setup-*.exe
 
       - name: Upload Windows Portable Zip
         uses: actions/upload-artifact@v4
@@ -109,22 +109,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.3' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.3 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.6' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.6 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release v1.1.3
+            ## QuickBill POS Windows Desktop Release v1.1.6
 
             ### ✨ What's New:
-            - **Fast `Enter`-Key Checkout**: Press `Enter` anywhere in the Payment/Checkout dialog (after typing cash or selecting a quick amount) to complete the sale immediately.
-            - **Clear Back Navigation**: Added explicit `← ආපසු (Back)` button in Checkout (`Esc`) and `← ආපසු POS වෙත (Enter)` button after completing a sale (`Enter` / `Esc`) to jump straight back to a new bill.
-            - **Clean Consecutive Barcode Scanning**: Removed automatic focus stealing on the POS Search bar — consecutive barcode scans go straight into the cart without dropping digits into the Search input unless you explicitly click Search or press `F2`.
-            - Includes all v1.1.2 features (Google Sign-In Cloud Sync, 7 Offline Smart Intelligence Features, Manual Customer Debt, Fractional Bottles, and accurate loose-weight billing).
+            - **Native Win32 FFI Cash Drawer (`winspool.drv` + `kernel32.dll`)**: Instant cash drawer opening on checkout cash amount selection & Cash In/Out, with Thermal Printer Auto-Detection (avoiding virtual PDF printers), `StartPagePrinter`/`EndPagePrinter` + `XPS_PASS` v4 driver support, and USB COM Trigger Box (`AUTO / COM1–COM9`) support in Desktop Settings.
+            - **Pinterest-Style Masonry Quick Pin Board**: Responsive 2–4 column waterfall layout for category-grouped Quick Items with **Drag & Drop** (and 1-tap swap) group reordering saved automatically.
+            - **Batch & Cart Enhancements**: Old + New batch preservation and clear selection badges, Excel View batch stock count fix, Cart item/pcs count summary, Back-to-Bill rollback on Sale Completed, and `Esc`/`Enter` shortcuts in Receipt Preview.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.1.3.exe`
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.6.exe`
             - **Portable Archive**: `quickbill_windows_x64.zip`
           files: |
-            build/windows_installer/QuickBill-Setup-1.1.3.exe
+            build/windows_installer/QuickBill-Setup-*.exe
             quickbill_windows_x64.zip
           draft: false
           prerelease: false
