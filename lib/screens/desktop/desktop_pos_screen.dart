@@ -115,6 +115,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   String _viewMode = 'grid'; // 'grid' | 'list'
   int _gridColumns = 5; // 3, 4, 5, 6
   int _listColumns = 1; // 1, 2
+  List<String> _quickPinCategoryOrder = [];
+  String? _selectedSwapCategory;
 
   // ─── Barcode Scanner (Keyboard Capture & Sequential Queue) ────────────────
   // USB/BT scanners send keystrokes very fast then press Enter or Tab.
@@ -142,6 +144,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         _viewMode = prefs.getString('desktop_pos_view_mode') ?? 'grid';
         _gridColumns = prefs.getInt('desktop_pos_grid_columns') ?? 5;
         _listColumns = prefs.getInt('desktop_pos_list_columns') ?? 1;
+        _quickPinCategoryOrder =
+            prefs.getStringList('desktop_quick_pin_category_order') ?? [];
       });
     }
   }
@@ -2727,8 +2731,65 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     return null;
   }
 
-  /// Category-grouped Quick Pin section that expands naturally downward
-  /// inside the unified POS CustomScrollView (no cramped inner scroll box).
+  Future<void> _saveQuickPinCategoryOrder(List<String> order) async {
+    setState(() {
+      _quickPinCategoryOrder = order;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('desktop_quick_pin_category_order', order);
+  }
+
+  void _handleCategoryHeaderTap(List<String> displayedOrder, String tappedCat) {
+    if (_selectedSwapCategory == null) {
+      setState(() => _selectedSwapCategory = tappedCat);
+      return;
+    }
+    if (_selectedSwapCategory == tappedCat) {
+      setState(() => _selectedSwapCategory = null);
+      return;
+    }
+    final nextOrder = List<String>.from(displayedOrder);
+    final idxA = nextOrder.indexOf(_selectedSwapCategory!);
+    final idxB = nextOrder.indexOf(tappedCat);
+    if (idxA != -1 && idxB != -1) {
+      final tmp = nextOrder[idxA];
+      nextOrder[idxA] = nextOrder[idxB];
+      nextOrder[idxB] = tmp;
+      _saveQuickPinCategoryOrder(nextOrder);
+    }
+    setState(() => _selectedSwapCategory = null);
+  }
+
+  void _nudgeQuickPinCategory(List<String> displayedOrder, String cat, int delta) {
+    final nextOrder = List<String>.from(displayedOrder);
+    final idx = nextOrder.indexOf(cat);
+    final targetIdx = idx + delta;
+    if (idx == -1 || targetIdx < 0 || targetIdx >= nextOrder.length) return;
+    final item = nextOrder.removeAt(idx);
+    nextOrder.insert(targetIdx, item);
+    _saveQuickPinCategoryOrder(nextOrder);
+  }
+
+  void _reorderQuickPinCategory(
+    List<String> displayedOrder,
+    String draggedCat,
+    String targetCat,
+  ) {
+    if (draggedCat == targetCat) return;
+    final nextOrder = List<String>.from(displayedOrder);
+    final fromIdx = nextOrder.indexOf(draggedCat);
+    final toIdx = nextOrder.indexOf(targetCat);
+    if (fromIdx == -1 || toIdx == -1) return;
+    final moved = nextOrder.removeAt(fromIdx);
+    nextOrder.insert(toIdx, moved);
+    setState(() => _selectedSwapCategory = null);
+    _saveQuickPinCategoryOrder(nextOrder);
+  }
+
+  /// Pinterest-style Masonry Waterfall Quick Pin Cluster Board inside the
+  /// unified POS CustomScrollView. Categories pack tightly into responsive
+  /// columns with zero wasted vertical gaps, with Drag & Drop + Tap-to-Swap
+  /// reordering persisted across restarts.
   Widget _buildQuickPinsSection(List<Product> allProds, bool isDark, PosL10n l10n) {
     return Consumer(
       builder: (context, ref, _) {
@@ -2747,8 +2808,14 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           grouped.putIfAbsent(rawCat, () => []).add(p);
         }
 
+        // Respect saved custom tile order, then sort any new categories alphabetically
         final sortedCategories = grouped.keys.toList()
           ..sort((a, b) {
+            final idxA = _quickPinCategoryOrder.indexOf(a);
+            final idxB = _quickPinCategoryOrder.indexOf(b);
+            if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
+            if (idxA != -1) return -1;
+            if (idxB != -1) return 1;
             if (a == 'Other') return 1;
             if (b == 'Other') return -1;
             return context
@@ -2759,186 +2826,442 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header row: label + "+ Quick Pin" button
+              // Slim top toolbar: Quick Items count + "+ Quick Pin" + Swap hint
               Row(
                 children: [
-                  const Icon(Icons.push_pin_rounded, size: 14, color: Color(0xFF10B981)),
-                  const SizedBox(width: 6),
-                  Text(
-                    l10n.isSi ? 'ඉක්මන් බඩු' : 'Quick Items',
-                    style: GoogleFonts.notoSansSinhala(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white70 : const Color(0xFF334155),
-                    ),
-                  ),
-                  if (pinnedProducts.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${pinnedProducts.length}',
-                        style: GoogleFonts.inter(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFF10B981),
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 10),
                   InkWell(
                     onTap: () => _openQuickPinPicker(allProds.where((p) => !p.deleted).toList()),
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : const Color(0xFFF1F5F9),
+                        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                          color: const Color(0xFF10B981).withValues(alpha: 0.45),
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.add_rounded, size: 13, color: Color(0xFF10B981)),
-                          const SizedBox(width: 3),
+                          const Icon(Icons.push_pin_rounded, size: 12.5, color: Color(0xFF10B981)),
+                          const SizedBox(width: 4),
                           Text(
-                            l10n.isSi ? 'ඉක්මන් බඩු තෝරන්න' : 'Manage Quick Pins',
+                            l10n.isSi ? '+ ඉක්මන් බඩු' : '+ Quick Pin',
                             style: GoogleFonts.notoSansSinhala(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: isDark ? Colors.white70 : const Color(0xFF334155),
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
                             ),
                           ),
+                          if (pinnedProducts.isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${pinnedProducts.length}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF10B981),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ),
-                ],
-              ),
-              if (sortedCategories.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (int idx = 0; idx < sortedCategories.length; idx++) ...[
-                      Builder(
-                        builder: (_) {
-                          final rawCat = sortedCategories[idx];
-                          final catItems = grouped[rawCat]!;
-                          final catColor = CategoryIconUtil.getColorForCategory(rawCat);
-                          final catLabel = rawCat == 'Other'
-                              ? (l10n.isSi ? 'වෙනත්' : 'Other')
-                              : context.getLocalizedCategory(rawCat);
-
-                          return Container(
-                            margin: EdgeInsets.only(bottom: idx == sortedCategories.length - 1 ? 0 : 8),
-                            padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? catColor.withValues(alpha: 0.06)
-                                  : catColor.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: catColor.withValues(alpha: isDark ? 0.24 : 0.22),
+                  if (sortedCategories.length > 1) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _selectedSwapCategory != null
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                                ),
                               ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: catColor,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      catLabel,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.swap_horiz_rounded, size: 13, color: Color(0xFFF59E0B)),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      l10n.isSi
+                                          ? 'තැන මාරු කිරීමට අනිත් Group එක tap කරන්න (හෝ Drag & Drop)'
+                                          : 'Tap another group to swap (or Drag & Drop)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: GoogleFonts.notoSansSinhala(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        color: catColor,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '(${catItems.length})',
-                                      style: GoogleFonts.inter(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w700,
-                                        color: catColor.withValues(alpha: 0.75),
+                                        color: const Color(0xFFF59E0B),
                                       ),
                                     ),
-                                  ],
+                                  ),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    onTap: () => setState(() => _selectedSwapCategory = null),
+                                    child: const Icon(Icons.close_rounded, size: 13, color: Color(0xFFF59E0B)),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Text(
+                              l10n.isSi
+                                  ? 'Group මාතෘකාව Drag & Drop කර තැන් මාරු කරන්න'
+                                  : 'Drag & drop group headers to arrange',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 10.5,
+                                color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
+                              ),
+                            ),
+                    ),
+                  ],
+                ],
+              ),
+
+              if (sortedCategories.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                // Pinterest-Style Masonry Waterfall Layout (shortest-column packing)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxW = constraints.maxWidth;
+                    int colCount;
+                    if (maxW >= 960) {
+                      colCount = 4;
+                    } else if (maxW >= 660) {
+                      colCount = 3;
+                    } else if (maxW >= 400) {
+                      colCount = 2;
+                    } else {
+                      colCount = 1;
+                    }
+                    if (sortedCategories.length < colCount) {
+                      colCount = sortedCategories.length;
+                    }
+
+                    // Distribute category clusters into columns using shortest-column-first
+                    final columns = List.generate(colCount, (_) => <int>[]);
+                    final colHeights = List<double>.filled(colCount, 0.0);
+
+                    for (int i = 0; i < sortedCategories.length; i++) {
+                      int shortestCol = 0;
+                      for (int c = 1; c < colCount; c++) {
+                        if (colHeights[c] < colHeights[shortestCol]) {
+                          shortestCol = c;
+                        }
+                      }
+                      columns[shortestCol].add(i);
+                      final itemCount = grouped[sortedCategories[i]]!.length;
+                      // Estimated card height: header (28) + rows of compact items
+                      colHeights[shortestCol] += 34.0 + (itemCount * 28.0);
+                    }
+
+                    Widget buildClusterTile(int catIdx) {
+                      final rawCat = sortedCategories[catIdx];
+                      final catItems = grouped[rawCat]!;
+                      final catColor = CategoryIconUtil.getColorForCategory(rawCat);
+                      final catIcon = CategoryIconUtil.getIconForCategory(rawCat);
+                      final catLabel = rawCat == 'Other'
+                          ? (l10n.isSi ? 'වෙනත්' : 'Other')
+                          : context.getLocalizedCategory(rawCat);
+                      final isSelectedForSwap = _selectedSwapCategory == rawCat;
+                      final isSwapTarget = _selectedSwapCategory != null && !isSelectedForSwap;
+
+                      Widget buildHeaderBar({bool isDraggingFeedback = false}) {
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: isSelectedForSwap || isDraggingFeedback
+                                ? const Color(0xFFF59E0B).withValues(alpha: 0.22)
+                                : catColor.withValues(alpha: isDark ? 0.18 : 0.12),
+                            borderRadius: isDraggingFeedback
+                                ? BorderRadius.circular(9)
+                                : const BorderRadius.vertical(top: Radius.circular(9)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                catIcon,
+                                size: 12.5,
+                                color: isSelectedForSwap ? const Color(0xFFF59E0B) : catColor,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  catLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.notoSansSinhala(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isSelectedForSwap ? const Color(0xFFF59E0B) : catColor,
+                                  ),
                                 ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final p in catItems)
-                                      InkWell(
-                                        onTap: () => _onProductSelected(p, isDark),
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                          decoration: BoxDecoration(
-                                            color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color: catColor.withValues(alpha: isDark ? 0.40 : 0.35),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+                                decoration: BoxDecoration(
+                                  color: (isSelectedForSwap ? const Color(0xFFF59E0B) : catColor)
+                                      .withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${catItems.length}',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isSelectedForSwap ? const Color(0xFFF59E0B) : catColor,
+                                  ),
+                                ),
+                              ),
+                              if (sortedCategories.length > 1 && !isDraggingFeedback) ...[
+                                const SizedBox(width: 4),
+                                if (isSelectedForSwap) ...[
+                                  if (catIdx > 0)
+                                    InkWell(
+                                      onTap: () => _nudgeQuickPinCategory(sortedCategories, rawCat, -1),
+                                      child: const Icon(Icons.chevron_left_rounded, size: 15, color: Color(0xFFF59E0B)),
+                                    ),
+                                  if (catIdx < sortedCategories.length - 1)
+                                    InkWell(
+                                      onTap: () => _nudgeQuickPinCategory(sortedCategories, rawCat, 1),
+                                      child: const Icon(Icons.chevron_right_rounded, size: 15, color: Color(0xFFF59E0B)),
+                                    ),
+                                ] else
+                                  Icon(
+                                    isSwapTarget ? Icons.swap_horiz_rounded : Icons.drag_indicator_rounded,
+                                    size: 13,
+                                    color: (isSwapTarget ? const Color(0xFF10B981) : catColor)
+                                        .withValues(alpha: 0.8),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: DragTarget<String>(
+                          onWillAcceptWithDetails: (details) => details.data != rawCat,
+                          onAcceptWithDetails: (details) =>
+                              _reorderQuickPinCategory(sortedCategories, details.data, rawCat),
+                          builder: (context, candidateData, rejectedData) {
+                            final isDragHovering = candidateData.isNotEmpty;
+
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF182234) : Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isDragHovering
+                                      ? const Color(0xFF10B981)
+                                      : isSelectedForSwap
+                                          ? const Color(0xFFF59E0B)
+                                          : isSwapTarget
+                                              ? const Color(0xFF10B981).withValues(alpha: 0.75)
+                                              : catColor.withValues(alpha: isDark ? 0.36 : 0.28),
+                                  width: (isDragHovering || isSelectedForSwap) ? 2.0 : 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: (isDragHovering
+                                            ? const Color(0xFF10B981)
+                                            : isSelectedForSwap
+                                                ? const Color(0xFFF59E0B)
+                                                : Colors.black)
+                                        .withValues(
+                                      alpha: (isDragHovering || isSelectedForSwap)
+                                          ? 0.26
+                                          : (isDark ? 0.20 : 0.05),
+                                    ),
+                                    blurRadius: (isDragHovering || isSelectedForSwap) ? 10 : 5,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // Draggable + Tappable Masonry Card Header
+                                  Tooltip(
+                                    message: sortedCategories.length > 1
+                                        ? (l10n.isSi
+                                            ? 'ඇදගෙන ගිහින් තැන මාරු කරන්න (Drag & Drop) හෝ tap කරන්න'
+                                            : 'Drag & drop or tap to reorder group')
+                                        : catLabel,
+                                    waitDuration: const Duration(milliseconds: 500),
+                                    child: sortedCategories.length > 1
+                                        ? Draggable<String>(
+                                            data: rawCat,
+                                            feedback: Material(
+                                              color: Colors.transparent,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                decoration: BoxDecoration(
+                                                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                                  borderRadius: BorderRadius.circular(9),
+                                                  border: Border.all(color: const Color(0xFFF59E0B), width: 1.8),
+                                                  boxShadow: [
+                                                    BoxShadow(
+                                                      color: Colors.black.withValues(alpha: 0.35),
+                                                      blurRadius: 12,
+                                                      offset: const Offset(0, 4),
+                                                    ),
+                                                  ],
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(catIcon, size: 14, color: catColor),
+                                                    const SizedBox(width: 5),
+                                                    Text(
+                                                      '$catLabel (${catItems.length})',
+                                                      style: GoogleFonts.notoSansSinhala(
+                                                        fontSize: 11.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                p.sinhalaOrName,
-                                                style: GoogleFonts.notoSansSinhala(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                                ),
+                                            childWhenDragging: Opacity(
+                                              opacity: 0.4,
+                                              child: buildHeaderBar(),
+                                            ),
+                                            child: MouseRegion(
+                                              cursor: SystemMouseCursors.grab,
+                                              child: InkWell(
+                                                onTap: () => _handleCategoryHeaderTap(sortedCategories, rawCat),
+                                                borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
+                                                child: buildHeaderBar(),
                                               ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                Formatters.currencySimple(p.price),
-                                                style: GoogleFonts.inter(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: const Color(0xFF10B981),
+                                            ),
+                                          )
+                                        : buildHeaderBar(),
+                                  ),
+
+                                  // Compact 1-tap Product Mini-Rows inside the Pinterest Card
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(5, 4, 5, 5),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (int idx = 0; idx < catItems.length; idx++)
+                                          Builder(
+                                            builder: (_) {
+                                              final p = catItems[idx];
+                                              return Padding(
+                                                padding: EdgeInsets.only(
+                                                  bottom: idx == catItems.length - 1 ? 0 : 3.5,
                                                 ),
-                                              ),
-                                            ],
+                                                child: Tooltip(
+                                                  message: '${p.sinhalaOrName} • ${Formatters.currency(p.price)}',
+                                                  waitDuration: const Duration(milliseconds: 500),
+                                                  child: InkWell(
+                                                    onTap: () => _onProductSelected(p, isDark),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    child: Container(
+                                                      padding: const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 4.5,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: isDark
+                                                            ? const Color(0xFF0F172A)
+                                                            : const Color(0xFFF8FAFC),
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(
+                                                          color: isDark
+                                                              ? Colors.white.withValues(alpha: 0.07)
+                                                              : const Color(0xFFE2E8F0),
+                                                        ),
+                                                      ),
+                                                      child: Row(
+                                                        children: [
+                                                          Expanded(
+                                                            child: Text(
+                                                              p.sinhalaOrName,
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: GoogleFonts.notoSansSinhala(
+                                                                fontSize: 10.8,
+                                                                fontWeight: FontWeight.w700,
+                                                                color: isDark
+                                                                    ? Colors.white
+                                                                    : const Color(0xFF0F172A),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(width: 6),
+                                                          Text(
+                                                            Formatters.currencySimple(p.price),
+                                                            style: GoogleFonts.inter(
+                                                              fontSize: 10.2,
+                                                              fontWeight: FontWeight.w800,
+                                                              color: const Color(0xFF10B981),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            },
                                           ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                    }
+
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (int c = 0; c < colCount; c++) ...[
+                          if (c > 0) const SizedBox(width: 7),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final catIdx in columns[c]) buildClusterTile(catIdx),
                               ],
                             ),
-                          );
-                        },
-                      ),
-                    ],
-                  ],
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ],
@@ -5512,14 +5835,21 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
   double get _cashPaid => double.tryParse(_cashController.text.replaceAll(',', '')) ?? 0;
   double get _change => _cashPaid - _netTotal;
 
-  void _triggerCashDrawerOnAmountSelected() {
+  void _triggerCashDrawerOnAmountSelected({bool allowPartialTap = false}) {
     if (_paymentMethod != 'cash' || _drawerOpenedForSale) return;
-    if (_netTotal <= 0 || _cashPaid < _netTotal) return;
+    if (_netTotal <= 0) return;
+    if (!allowPartialTap && _cashPaid < _netTotal) return;
+    if (allowPartialTap && _cashPaid <= 0) return;
     final settings = ref.read(settingsProvider);
     if (settings.autoOpenCashDrawerOnSaleComplete ||
         settings.autoOpenCashDrawerOnCashStart) {
       _drawerOpenedForSale = true;
-      CashDrawerService.instance.openCashDrawer(settings);
+      CashDrawerService.instance.openCashDrawer(settings).then((res) {
+        // If kick failed (e.g. printer momentarily asleep), allow retry on sale completion
+        if (!res.success && mounted) {
+          _drawerOpenedForSale = false;
+        }
+      });
     }
   }
 
@@ -5531,7 +5861,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     _pushCustomerDisplayUpdate();
     // Open the cash drawer immediately when the cashier selects the cash given amount
     // (at most once per sale; _drawerOpenedForSale prevents double-opening on completion).
-    _triggerCashDrawerOnAmountSelected();
+    _triggerCashDrawerOnAmountSelected(allowPartialTap: true);
   }
 
   Future<void> _processSale() async {
@@ -5652,12 +5982,14 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
         );
       }
 
-      // Eject cash drawer upon completing cash sale if enabled and not already opened for this checkout
+      // Eject cash drawer upon completing cash sale if enabled and not already opened for this checkout.
+      // Awaited so the RAW drawer pulse enters the printer queue BEFORE any auto-print receipt PDF job.
       if (_paymentMethod == 'cash' &&
-          settings.autoOpenCashDrawerOnSaleComplete &&
+          (settings.autoOpenCashDrawerOnSaleComplete ||
+              settings.autoOpenCashDrawerOnCashStart) &&
           !_drawerOpenedForSale) {
         _drawerOpenedForSale = true;
-        CashDrawerService.instance.openCashDrawer(settings);
+        await CashDrawerService.instance.openCashDrawer(settings);
       }
 
       // Clear cart & customer

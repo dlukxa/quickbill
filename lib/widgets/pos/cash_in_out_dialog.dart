@@ -7,6 +7,7 @@ import '../../providers/branch_provider.dart';
 import '../../providers/employee_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../services/cash_drawer_log_service.dart';
+import '../../services/cash_drawer_service.dart';
 import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
 import '../sinhala_input_field.dart';
@@ -81,6 +82,7 @@ class _CashInOutDialogState extends ConsumerState<CashInOutDialog> {
     final branchId = ref.read(currentBranchIdProvider);
     final staff = ref.read(currentEmployeeProvider).value?.name;
 
+    final settings = ref.read(settingsProvider);
     await CashDrawerLogService.instance.addMovement(
       branchId: branchId,
       type: _type,
@@ -88,6 +90,8 @@ class _CashInOutDialogState extends ConsumerState<CashInOutDialog> {
       reason: reason,
       staffName: staff,
     );
+    // Automatically pop open the physical cash drawer so the cashier can take out / put in cash
+    CashDrawerService.instance.openCashDrawer(settings, isManual: true);
     _amountCtrl.clear();
     _reasonCtrl.clear();
     await _loadLog();

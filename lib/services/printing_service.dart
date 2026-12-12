@@ -13,6 +13,7 @@ import '../utils/region_utils.dart';
 import '../utils/formatters.dart';
 import '../providers/preference_provider.dart';
 import 'pdf_service.dart';
+import 'cash_drawer_service.dart';
 import 'sinhala_search_service.dart';
 import 'receipt_image_generator.dart';
 import 'receipt_raster_converter.dart';
@@ -165,10 +166,57 @@ class PrintingService {
     final target = selectedPrinterName?.trim().toLowerCase() ?? '';
     if (target.isNotEmpty) {
       for (final p in printers) {
+        if ((p.name.trim().toLowerCase() == target ||
+                p.url.trim().toLowerCase() == target) &&
+            p.isAvailable) {
+          return p;
+        }
+      }
+      for (final p in printers) {
         if (p.name.trim().toLowerCase() == target ||
             p.url.trim().toLowerCase() == target) {
           return p;
         }
+      }
+      // Handle Windows USB port copy suffix e.g. "POS-80C" -> "POS-80C (copy 1)"
+      final targetBase = target
+          .replaceAll(RegExp(r'\s*\(copy\s*\d+\)\s*$', caseSensitive: false), '')
+          .trim();
+      if (targetBase.isNotEmpty) {
+        for (final p in printers) {
+          final base = p.name
+              .trim()
+              .toLowerCase()
+              .replaceAll(RegExp(r'\s*\(copy\s*\d+\)\s*$', caseSensitive: false), '')
+              .trim();
+          if (base == targetBase && p.isAvailable) return p;
+        }
+      }
+    }
+
+    // Prefer installed thermal POS printers over virtual PDF/OneNote printers
+    for (final p in printers) {
+      if (p.isDefault &&
+          p.isAvailable &&
+          CashDrawerService.looksLikeThermalPrinter(p.name)) {
+        return p;
+      }
+    }
+    for (final p in printers) {
+      if (p.isAvailable && CashDrawerService.looksLikeThermalPrinter(p.name)) {
+        return p;
+      }
+    }
+    for (final p in printers) {
+      if (p.isDefault &&
+          p.isAvailable &&
+          !CashDrawerService.isVirtualPrinterName(p.name)) {
+        return p;
+      }
+    }
+    for (final p in printers) {
+      if (p.isAvailable && !CashDrawerService.isVirtualPrinterName(p.name)) {
+        return p;
       }
     }
 

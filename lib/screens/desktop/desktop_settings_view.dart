@@ -1078,6 +1078,90 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
             const Divider(),
             const SizedBox(height: 16),
 
+            // Cash Drawer Hardware Connection Mode (Printer RJ11 vs USB Trigger COM Port)
+            Text(
+              settings.languageCode == 'si'
+                  ? 'මුදල් ලාච්චුව සම්බන්ධ කර ඇති ආකාරය (Cash Drawer Connection)'
+                  : 'Cash Drawer Hardware Connection',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String>(
+                    value: settings.cashDrawerTriggerType == 'com_port' ? 'com_port' : 'printer',
+                    decoration: InputDecoration(
+                      labelText: settings.languageCode == 'si'
+                          ? 'Cash Box Trigger ක්‍රමය'
+                          : 'Cash Drawer Trigger Method',
+                      border: const OutlineInputBorder(),
+                      helperText: settings.cashDrawerTriggerType == 'com_port'
+                          ? 'Direct USB Cash Drawer Trigger Adapter (BT-100U / Serial COM)'
+                          : 'RJ11/RJ12 cable plugged into back of Thermal Receipt Printer (DK port)',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'printer',
+                        child: Text('Thermal Printer RJ11/DK Port (Recommended)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'com_port',
+                        child: Text('Direct USB Trigger Box (COM Port / BT-100U)'),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) notifier.updateCashDrawerTriggerType(val);
+                    },
+                  ),
+                ),
+                if (settings.cashDrawerTriggerType == 'com_port') ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<String>(
+                      value: const [
+                        'AUTO',
+                        'COM1',
+                        'COM2',
+                        'COM3',
+                        'COM4',
+                        'COM5',
+                        'COM6',
+                        'COM7',
+                        'COM8',
+                        'COM9',
+                      ].contains(settings.cashDrawerComPort.toUpperCase())
+                          ? settings.cashDrawerComPort.toUpperCase()
+                          : 'AUTO',
+                      decoration: const InputDecoration(
+                        labelText: 'USB COM Port',
+                        border: OutlineInputBorder(),
+                        helperText: 'AUTO scans active COM ports',
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'AUTO', child: Text('AUTO (Auto-Detect)')),
+                        DropdownMenuItem(value: 'COM1', child: Text('COM1')),
+                        DropdownMenuItem(value: 'COM2', child: Text('COM2')),
+                        DropdownMenuItem(value: 'COM3', child: Text('COM3')),
+                        DropdownMenuItem(value: 'COM4', child: Text('COM4')),
+                        DropdownMenuItem(value: 'COM5', child: Text('COM5')),
+                        DropdownMenuItem(value: 'COM6', child: Text('COM6')),
+                        DropdownMenuItem(value: 'COM7', child: Text('COM7')),
+                        DropdownMenuItem(value: 'COM8', child: Text('COM8')),
+                        DropdownMenuItem(value: 'COM9', child: Text('COM9')),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) notifier.updateCashDrawerComPort(val);
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 16),
+
             // Automation toggles
             SwitchListTile(
               title: const Text('Auto-Print Receipt on Sale Complete', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -1188,7 +1272,7 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text(res.success ? 'Cash drawer command sent!' : res.message),
+                            content: Text(res.message),
                             backgroundColor: res.success ? AppTheme.primaryGreen : Colors.red,
                           ),
                         );

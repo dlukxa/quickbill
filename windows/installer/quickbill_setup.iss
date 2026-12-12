@@ -1,6 +1,6 @@
 ; QuickBill POS - Inno Setup Installer Script
 #define MyAppName "QuickBill POS"
-#define MyAppVersion "1.1.5"
+#define MyAppVersion "1.1.6"
 #define MyAppPublisher "QuickBill POS Solutions"
 #define MyAppURL "https://quickbill.lk"
 #define MyAppExeName "quickbill.exe"
@@ -17,7 +17,7 @@ DefaultDirName={autopf}\{#MyAppName}
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 OutputDir=..\..\build\windows_installer
-OutputBaseFilename=QuickBill-Setup-1.1.5
+OutputBaseFilename=QuickBill-Setup-1.1.6
 SetupIconFile=app_icon.ico
 WizardSmallImageFile=wizard_small.bmp
 WizardImageFile=wizard_large.bmp
