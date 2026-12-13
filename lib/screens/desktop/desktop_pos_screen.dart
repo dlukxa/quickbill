@@ -2499,9 +2499,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
             child: productsAsync.when(
               data: (products) {
                 final nonDeleted = products.where((p) => p.deleted != true).toList();
+                // Hide 0-stock products from POS screen (still visible in Inventory)
+                final posInStock = nonDeleted
+                    .where((p) => p.type != 'product' || p.calculatedStock > 0)
+                    .toList();
                 final filtered = _searchQuery.isEmpty
-                    ? nonDeleted
-                    : SinhalaSearchService.filterAndRank(nonDeleted, _searchQuery);
+                    ? posInStock
+                    : SinhalaSearchService.filterAndRank(posInStock, _searchQuery);
 
                 if (filtered.isEmpty) {
                   if (nonDeleted.isEmpty) {
@@ -2616,7 +2620,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 }
 
                 final Widget quickPinsSliver = SliverToBoxAdapter(
-                  child: _buildQuickPinsSection(nonDeleted, isDark, l10n),
+                  child: _buildQuickPinsSection(posInStock, isDark, l10n),
                 );
 
                 if (_viewMode == 'list') {
@@ -5746,7 +5750,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     _invoiceType = settings.vatInvoiceMode;
     final initialBreakdown = _getTaxBreakdown();
     _initialCartBreakdown = initialBreakdown;
-    _cashController.text = initialBreakdown.grandTotal.toStringAsFixed(0);
+    _cashController.text = _formatExactAmount(initialBreakdown.grandTotal);
     if (widget.customer?.id != null) {
       LoyaltyPointsService.instance.getPoints(widget.customer!.id!).then((pts) {
         if (mounted) setState(() => _customerLoyaltyPoints = pts);
@@ -5830,15 +5834,27 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     );
   }
 
+  String _formatExactAmount(double amount) {
+    final rounded = (amount * 100).round() / 100.0;
+    if (rounded == rounded.roundToDouble()) {
+      return rounded.toInt().toString();
+    }
+    return rounded.toStringAsFixed(2);
+  }
+
   double get _discount => double.tryParse(_discountController.text.replaceAll(',', '')) ?? 0;
-  double get _netTotal => _getTaxBreakdown().grandTotal;
+  double get _netTotal => (_getTaxBreakdown().grandTotal * 100).round() / 100.0;
   double get _cashPaid => double.tryParse(_cashController.text.replaceAll(',', '')) ?? 0;
-  double get _change => _cashPaid - _netTotal;
+  bool get _isCashSufficient => _cashPaid + 0.009 >= _netTotal;
+  double get _change {
+    final diff = _cashPaid - _netTotal;
+    return diff < 0.009 ? 0.0 : diff;
+  }
 
   void _triggerCashDrawerOnAmountSelected({bool allowPartialTap = false}) {
     if (_paymentMethod != 'cash' || _drawerOpenedForSale) return;
     if (_netTotal <= 0) return;
-    if (!allowPartialTap && _cashPaid < _netTotal) return;
+    if (!allowPartialTap && !_isCashSufficient) return;
     if (allowPartialTap && _cashPaid <= 0) return;
     final settings = ref.read(settingsProvider);
     if (settings.autoOpenCashDrawerOnSaleComplete ||
@@ -5856,7 +5872,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
   void _setAmount(double amount) {
     _cashDrawerDebounce?.cancel();
     setState(() {
-      _cashController.text = amount.toStringAsFixed(0);
+      _cashController.text = _formatExactAmount(amount);
     });
     _pushCustomerDisplayUpdate();
     // Open the cash drawer immediately when the cashier selects the cash given amount
@@ -5876,7 +5892,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
       return;
     }
 
-    if (_paymentMethod == 'cash' && _cashPaid < _netTotal && !isCredit) {
+    if (_paymentMethod == 'cash' && !_isCashSufficient && !isCredit) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Cash paid is less than the net total'),
@@ -6037,7 +6053,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     void tryCompleteWithEnter() {
       if (_isProcessing) return;
       if (isCredit && widget.customer == null) return;
-      if (_paymentMethod == 'cash' && _cashPaid < _netTotal) return;
+      if (_paymentMethod == 'cash' && !_isCashSufficient) return;
       _cashDrawerDebounce?.cancel();
       _triggerCashDrawerOnAmountSelected();
       _processSale();
@@ -6195,7 +6211,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
               // Discount Input
               TextField(
                 controller: _discountController,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) {
                   setState(() {});
                   _pushCustomerDisplayUpdate();
@@ -6454,13 +6470,13 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                 const SizedBox(height: 16),
                 TextField(
                   controller: _cashController,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   autofocus: true,
                   onChanged: (_) {
                     setState(() {});
                     _pushCustomerDisplayUpdate();
                     _cashDrawerDebounce?.cancel();
-                    if (_cashPaid >= _netTotal && _netTotal > 0 && !_drawerOpenedForSale) {
+                    if (_isCashSufficient && _netTotal > 0 && !_drawerOpenedForSale) {
                       _cashDrawerDebounce = Timer(const Duration(milliseconds: 350), () {
                         if (mounted) _triggerCashDrawerOnAmountSelected();
                       });
@@ -6548,7 +6564,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   children: [
                     _QuickAmtChip(
                       label: 'Exact',
-                      isSelected: _cashPaid == _netTotal,
+                      isSelected: (_cashPaid - _netTotal).abs() < 0.01,
                       onTap: () => _setAmount(_netTotal),
                       isDark: isDark,
                     ),
@@ -6569,7 +6585,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   ],
                 ),
                 const SizedBox(height: 12),
-                if (_cashPaid >= _netTotal && _cashPaid > 0)
+                if (_isCashSufficient && (_cashPaid > 0 || _netTotal <= 0))
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
@@ -6591,7 +6607,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                       ],
                     ),
                   )
-                else if (_cashPaid < _netTotal)
+                else if (!_isCashSufficient)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
