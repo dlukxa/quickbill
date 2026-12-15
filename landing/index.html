@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickBill POS — Interactive Editorial Story | ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම</title>
+  <meta name="description" content="තත්පර 3න් බිල් දාන්න. Internet නැතුවත් වැඩ කරන, Light & Dark Mode, සිංහල/English බිල්, Thermal Printer, Cash Drawer, GRN, Returns, තොග සහ ණය පාලනය සහිත QuickBill POS.">
+  <link rel="icon" type="image/png" href="logo.png?v=2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="skip">මුල් අන්තර්ගතයට යන්න</a>
+
+  <header class="site-header">
+    <div class="scroll-progress" aria-hidden="true"></div>
+    <div class="container header-inner">
+      <a class="site-logo" href="#top">
+        <img src="logo.png?v=2" alt="QuickBill POS" width="36" height="36" fetchpriority="high">
+        <span class="logo-text">
+          <strong>QuickBill</strong>
+          <small>EDITORIAL • v1.1.8</small>
+        </span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+          <span data-i18n="nav_menu">මෙනුව</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#story" data-i18n="nav_story">දවසේ කතාව</a></li>
+          <li><a href="#modules" data-i18n="nav_modules">F1–F12 පහසුකම්</a></li>
+          <li><a href="#screenshots" data-i18n="nav_screens">තිර දසුන්</a></li>
+          <li><a href="#faq" data-i18n="nav_faq">ප්‍රශ්න</a></li>
+          <li class="nav-actions">
+            <button type="button" id="theme-toggle" class="btn-ghost" aria-label="Theme මාරු කරන්න" aria-pressed="false">☀️ Light</button>
+            <button type="button" id="lang-toggle" class="btn-ghost" aria-pressed="false">EN / සිං</button>
+            <a class="btn-primary btn-sm" href="https://github.com/dlukxa/quickbill/releases/latest" target="_blank" rel="noopener" data-i18n="nav_download">Download</a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ACT I: Editorial Opening Curtain -->
+    <section id="top" class="hero">
+      <div class="hero-grid-bg" aria-hidden="true"></div>
+      <div class="container hero-editorial">
+        <div class="hero-header">
+          <div class="editorial-kicker">
+            <span class="dot" aria-hidden="true"></span>
+            <span data-i18n="hero_badge">ISSUE 01 • ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම නිමවූ POS පද්ධතිය</span>
+          </div>
+
+          <h1 data-i18n="hero_title">
+            කඩේ කවුන්ටරය —<br>
+            <span class="gradient-text">තත්පර 3ක වේගයෙන්.</span>
+          </h1>
+
+          <p class="hero-lead" data-i18n="hero_sub">
+            සිංහලෙන්ම පහසුවෙන් භාවිතා කළ හැකි, <strong>Internet නැතුවත් වැඩ කරන</strong> Windows සහ Mobile POS පද්ධතිය.
+            Light &amp; Dark Modes දෙකම, 58mm/80mm සිංහල බිල්, Cash Drawer, Excel තොග, GRN සහ සජීවී ලාභය එකම තැනක.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn-primary btn-lg" href="https://github.com/dlukxa/quickbill/releases/latest" target="_blank" rel="noopener">
+              <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span data-i18n="hero_cta_dl">Windows Setup v1.1.8 Download</span>
+            </a>
+            <a class="btn-whatsapp btn-lg" href="https://wa.me/94740136429?text=QuickBill%20POS%20%E0%B6%9C%E0%B7%90%E0%B6%B1%20%E0%B7%80%E0%B7%92%E0%B7%83%E0%B7%8A%E0%B6%AD%E0%B6%BB%20%E0%B6%AF%E0%B7%90%E0%B6%B1%E0%B6%9C%E0%B6%B1%E0%B7%8A%E0%B6%B1%20%E0%B6%94%E0%B6%B1%E0%B7%9A" target="_blank" rel="noopener">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+              </svg>
+              <span data-i18n="hero_cta_wa">WhatsApp (+94 74 013 6429)</span>
+            </a>
+            <a class="btn-ghost btn-lg-ghost" href="#story" data-i18n="hero_cta_story">කතාව කියවන්න ↓</a>
+          </div>
+        </div>
+
+        <!-- Scroll-Tilting Interactive POS Stage -->
+        <div class="hero-stage-perspective">
+          <div class="ambient-glow" aria-hidden="true"></div>
+          <aside class="pos-preview-card hero-tilt-card" aria-label="QuickBill POS සජීවී පෙරදසුන">
+            <div class="pos-window-bar">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="window-title" data-i18n="demo_bar">QuickBill POS • අත්හදා බලන්න (Click කරන්න)</span>
+              <span class="status-pill" data-i18n="demo_status">සූදානම්</span>
+            </div>
+
+            <div class="pos-demo-grid">
+              <div class="demo-left">
+                <div class="demo-section-label" data-i18n="demo_quick_label">⚡ ඉක්මන් භාණ්ඩ (Click කර බිලට දාන්න)</div>
+                <div class="demo-quick-grid">
+                  <button type="button" class="demo-item-btn" data-name="සීනි (Sugar 1kg)" data-price="240">
+                    <span class="item-name">සීනි 1kg</span>
+                    <span class="item-price">Rs. 240</span>
+                  </button>
+                  <button type="button" class="demo-item-btn" data-name="පරිප්පු 500g" data-price="180">
+                    <span class="item-name">පරිප්පු 500g</span>
+                    <span class="item-price">Rs. 180</span>
+                  </button>
+                  <button type="button" class="demo-item-btn" data-name="කිරි පැකට්" data-price="120">
+                    <span class="item-name">කිරි පැකට්</span>
+                    <span class="item-price">Rs. 120</span>
+                  </button>
+                  <button type="button" class="demo-item-btn" data-name="බිස්කට් පැකට්" data-price="50">
+                    <span class="item-name">බිස්කට් පැකට්</span>
+                    <span class="item-price">Rs. 50</span>
+                  </button>
+                </div>
+
+                <div class="demo-cash-row">
+                  <span class="demo-cash-label" data-i18n="demo_cash_in">ගෙවූ මුදල:</span>
+                  <div class="demo-cash-chips">
+                    <button type="button" class="cash-chip" data-cash="500">Rs. 500</button>
+                    <button type="button" class="cash-chip" data-cash="1000">Rs. 1,000</button>
+                    <button type="button" class="cash-chip" data-cash="exact" data-i18n="demo_exact">Exact</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="demo-right">
+                <div class="demo-bill-box">
+                  <div class="demo-bill-header">
+                    <span data-i18n="demo_bill_title">🧾 වත්මන් බිල</span>
+                    <button type="button" id="demo-clear" class="demo-clear-btn" data-i18n="demo_clear">මකන්න</button>
+                  </div>
+                  <ul id="demo-cart-list" class="demo-cart-list"></ul>
+                  <div class="demo-total-row">
+                    <span data-i18n="demo_total">මුළු එකතුව</span>
+                    <strong id="demo-total-amount">Rs. 420.00</strong>
+                  </div>
+                </div>
+
+                <div id="demo-change-banner" class="demo-change-banner" aria-live="polite">
+                  <span data-i18n="demo_balance">ඉතිරි මුදල (Balance):</span>
+                  <strong id="demo-change-amount">Rs. 80.00</strong>
+                </div>
+
+                <button type="button" id="demo-print-btn" class="demo-print-btn" data-i18n="demo_print">
+                  🖨️ බිල Print කර ලාච්චුව අරින්න (F12)
+                </button>
+                <p id="demo-toast" class="demo-toast" aria-live="polite" hidden></p>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Kinetic Editorial Ticker (with WCAG Pause/Play Control) -->
+    <section class="ticker-bar" aria-label="QuickBill ප්‍රධාන හැකියාවන්">
+      <button type="button" id="ticker-toggle" class="ticker-pause-btn" aria-label="චලනය නවත්වන්න">
+        <span class="pause-label">⏸</span>
+      </button>
+      <div class="ticker-track" id="ticker-track">
+        <div class="ticker-content">
+          <span>100% OFFLINE SQLITE</span><i>•</i>
+          <span>LIGHT &amp; DARK MODES</span><i>•</i>
+          <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
+          <span>RJ11 AUTO CASH DRAWER</span><i>•</i>
+          <span>SINGLISH SEARCH (SEENI → සීනි)</span><i>•</i>
+          <span>EXCEL BATCH &amp; EXPIRY CONTROL</span><i>•</i>
+          <span>SUPPLIERS &amp; GRN</span><i>•</i>
+          <span>RETURNS &amp; REFUNDS</span><i>•</i>
+          <span>TODAY VS YESTERDAY PROFIT</span><i>•</i>
+          <span>CLOUD SYNC (PC + PHONE)</span><i>•</i>
+        </div>
+        <div class="ticker-content" aria-hidden="true">
+          <span>100% OFFLINE SQLITE</span><i>•</i>
+          <span>LIGHT &amp; DARK MODES</span><i>•</i>
+          <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
+          <span>RJ11 AUTO CASH DRAWER</span><i>•</i>
+          <span>SINGLISH SEARCH (SEENI → සීනි)</span><i>•</i>
+          <span>EXCEL BATCH &amp; EXPIRY CONTROL</span><i>•</i>
+          <span>SUPPLIERS &amp; GRN</span><i>•</i>
+          <span>RETURNS &amp; REFUNDS</span><i>•</i>
+          <span>TODAY VS YESTERDAY PROFIT</span><i>•</i>
+          <span>CLOUD SYNC (PC + PHONE)</span><i>•</i>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT II: 5-Chapter Cinematic Scrollytelling -->
+    <section id="story" class="section story-section">
+      <div class="container">
+        <div class="editorial-section-head">
+          <span class="mono-tag" data-i18n="story_eyebrow">CHAPTERS 01 — 05 • කඩේ දවසේ කතාව</span>
+          <h2 data-i18n="story_title">උදේ කඩේ අරින වෙලාවේ සිට රෑ වහන තුරුම</h2>
+          <p class="section-desc" data-i18n="story_desc">
+            පහළට Scroll කරන විට ඔබේ වෙළඳසැලේ සෑම පියවරක්ම QuickBill සමඟ වෙනස් වන ආකාරය සජීවීව බලන්න.
+          </p>
+        </div>
+
+        <div class="story-layout">
+          <div id="story-steps" class="story-steps">
+            <article class="story-step is-active" data-step="0" data-src="screenshots/inventory-screen.jpg" data-shortcut="F3 / F8" data-badge-si="01 / 05 • උදේ 7:00 — තොග & Batch" data-badge-en="01 / 05 • 7:00 AM — Stock & Batch" data-kpi-si="📦 අඩු තොග & Expiry කලින්ම පෙන්වයි" data-kpi-en="📦 Early Low-Stock & Expiry Alerts">
+              <div class="story-chapter-meta">
+                <span class="mono-num">01</span>
+                <span class="story-time" data-i18n="st_t1">🌅 උදේ 7:00 — කඩේ අරින වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h1">Excel වගේ තොග සහ අලුත් Batch පරීක්ෂාව</h3>
+              <p data-i18n="st_p1">අඩු වූ භාණ්ඩ සහ කල් ඉකුත් වෙන්න ළඟ භාණ්ඩ උදෙන්ම පෙන්වයි. අලුත් තොග ආවම Excel sheet එකක් මෙන් inline edit කර පරණ සහ අලුත් Batch වෙනම පාලනය කරන්න.</p>
+            </article>
+
+            <article class="story-step" data-step="1" data-src="screenshots/pos-screen.jpg" data-shortcut="F1 / F4" data-badge-si="02 / 05 • උදේ 10:30 — වේගවත් බිල්" data-badge-en="02 / 05 • 10:30 AM — Fast Billing" data-kpi-si="⚡ සාමාන්‍ය බිල් කාලය: තත්පර 2.8" data-kpi-en="⚡ Avg Billing Speed: 2.8 Seconds">
+              <div class="story-chapter-meta">
+                <span class="mono-num">02</span>
+                <span class="story-time" data-i18n="st_t2">⚡ උදේ 10:30 — කාර්යබහුලම වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h2">පෝලිමක් නැතුව තත්පර 3න් බිල් දාන්න</h3>
+              <p data-i18n="st_p2">Barcode scan කළ සැණින් හෝ Drag-Drop Quick Pins tap කර ටොපි, අයිස්ක්‍රීම් පවා ක්ෂණිකව බිලට දාන්න. Singlish ("seeni") Search, Hold Bills සහ සිල්ලර/තොග මිල මාරු කිරීමද ඇත.</p>
+            </article>
+
+            <article class="story-step" data-step="2" data-src="screenshots/checkout-screen.jpg" data-shortcut="F12 / F9" data-badge-si="03 / 05 • දවල් 1:00 — ගෙවීම් & ලාච්චුව" data-badge-en="03 / 05 • 1:00 PM — Cash & Drawer" data-kpi-si="🔓 Cash Drawer ස්වයංක්‍රීයව ඇරේ" data-kpi-en="🔓 Auto Cash Drawer Trigger">
+              <div class="story-chapter-meta">
+                <span class="mono-num">03</span>
+                <span class="story-time" data-i18n="st_t3">💵 දවල් 1:00 — ගෙවීම් සහ Cash Drawer</span>
+              </div>
+              <h3 data-i18n="st_h3">ඉතිරි මුදල වරදින්නේ නෑ — ලාච්චුව ඉබේම ඇරේ</h3>
+              <p data-i18n="st_p3">Rs.5, 10, 20, 50, 100 හෝ Rs.500 / Rs.1,000 / Exact button එක ඔබපු ගමන් ඉතිරි මුදල පෙන්වා සිංහල 58mm/80mm බිල print වෙනකොටම Cash Drawer එක ඇරේ.</p>
+            </article>
+
+            <article class="story-step" data-step="3" data-src="screenshots/analytics-screen.jpg" data-shortcut="F4 / F6" data-badge-si="04 / 05 • සවස 4:30 — GRN, Returns & ලාභ" data-badge-en="04 / 05 • 4:30 PM — GRN & Returns" data-kpi-si="🔄 Returns, GRN & Category Margins" data-kpi-en="🔄 Returns, GRN & Category Margins">
+              <div class="story-chapter-meta">
+                <span class="mono-num">04</span>
+                <span class="story-time" data-i18n="st_t4">🔄 සවස 4:30 — සැපයුම්කරුවන් සහ ආපසු ගැනීම්</span>
+              </div>
+              <h3 data-i18n="st_h4">GRN, ණය පොත සහ Return නිවැරදිව</h3>
+              <p data-i18n="st_p4">සැපයුම්කරුවන්ගෙන් බඩු ගත්තම GRN හරහා තොග update වේ. පාරිභෝගික ණය ගනුදෙනු සහ Return/Refunds පිළිවෙලට සටහන් වන අතර Category ලාභයද පෙන්වයි.</p>
+            </article>
+
+            <article class="story-step" data-step="4" data-src="screenshots/dashboard-screen.jpg" data-shortcut="F2 / F12" data-badge-si="05 / 05 • රෑ 9:00 — දවසේ ලාභය" data-badge-en="05 / 05 • 9:00 PM — Daily Profit" data-kpi-si="📊 WhatsApp එකට Report Copy කරන්න" data-kpi-en="📊 1-Click WhatsApp Daily Summary">
+              <div class="story-chapter-meta">
+                <span class="mono-num">05</span>
+                <span class="story-time" data-i18n="st_t5">🌙 රෑ 9:00 — කඩේ වහන වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h5">අද vs ඊයේ ලාභය සහ Cashier Watchdog</h3>
+              <p data-i18n="st_p5">දවසේ මුළු ආදායම, දළ ලාභය, වියදම් අඩු වූ පසු Cash in Drawer මුදල සහ Watchdog ආරක්ෂක ඇඟවීම් බලා WhatsApp එකට Report එක Copy කරගන්න.</p>
+            </article>
+          </div>
+
+          <div class="story-stage-wrap">
+            <div class="ambient-glow stage-glow" aria-hidden="true"></div>
+            <div class="story-stage">
+              <div class="frame-chrome">
+                <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span id="story-stage-badge" class="story-stage-badge">01 / 05 • උදේ 7:00 — තොග &amp; Batch</span>
+                <span id="story-shortcut-pill" class="shortcut-pill">F3 / F8</span>
+              </div>
+              <div class="story-img-container">
+                <img
+                  id="story-stage-img"
+                  src="screenshots/inventory-screen.jpg"
+                  alt="QuickBill POS දවසේ කතාව"
+                  width="1280"
+                  height="800"
+                  loading="lazy"
+                >
+                <div id="story-kpi-pill" class="story-kpi-pill">📦 අඩු තොග &amp; Expiry කලින්ම පෙන්වයි</div>
+              </div>
+              <div class="story-progress-dots" aria-hidden="true">
+                <span class="is-active"></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT III: Editorial F1-F12 Complete Feature Index -->
+    <section id="modules" class="section">
+      <div class="container">
+        <div class="editorial-section-head">
+          <span class="mono-tag" data-i18n="mod_eyebrow">COMPLETE SYSTEM • F1 සිට F12 දක්වා</span>
+          <h2 data-i18n="mod_heading">කඩේ සම්පූර්ණ පාලනය එකම App එකක</h2>
+          <p class="section-desc" data-i18n="mod_sub">
+            Light &amp; Dark Modes දෙකෙන්ම, Windows PC සහ Phone දෙකෙන්ම වැඩ කරන QuickBill POS හි සියලුම Modules.
+          </p>
+        </div>
+
+        <div class="editorial-index">
+          <article class="index-row reveal-row">
+            <span class="mod-key">F1</span>
+            <h3 data-i18n="m1_t">POS බිල්පත් &amp; Drag-Drop Quick Pins</h3>
+            <p data-i18n="m1_d">සිල්ලර/තොග මිල මාරු කිරීම, Hold Bills, Custom Item (F4), Scan Multiplier (`5*`), Missing Items සටහන සහ 2-Column Responsive Cart.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F2</span>
+            <h3 data-i18n="m2_t">Smart Dashboard &amp; වාර්තා</h3>
+            <p data-i18n="m2_d">අද vs ඊයේ Deep-Dive, P&amp;L Statement, Z-Report, Peak Hours, Staff Sales, Category Intelligence සහ VAT / Tax Audit.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F3</span>
+            <h3 data-i18n="m3_t">Excel තොග &amp; Barcode Print</h3>
+            <p data-i18n="m3_d">Excel වගේ inline edit, CSV Import/Export, Barcode Label Print, New Stock vs Count Correction සහ Stock History.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F4</span>
+            <h3 data-i18n="m4_t">ඉන්වොයිස් &amp; ආපසු ගැනීම් (Returns)</h3>
+            <p data-i18n="m4_d">පැරණි බිල් සෙවීම, WhatsApp බිල් යැවීම, සහ භාණ්ඩ Return / Refund නිවැරදිව තොගයට එක් කිරීම.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F5</span>
+            <h3 data-i18n="m5_t">පාරිභෝගිකයන් &amp; ණය පොත</h3>
+            <p data-i18n="m5_d">ණය ගනුදෙනු, කොටස් ගෙවීම් (Partial Payments), Credit Risk Alerts සහ Loyalty ඉතිහාසය.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F6</span>
+            <h3 data-i18n="m6_t">සැපයුම්කරුවන් &amp; GRN</h3>
+            <p data-i18n="m6_d">Supplier ගිණුම්, Purchase Orders (GRN) හරහා ස්වයංක්‍රීය තොග සහ Batch යාවත්කාලීන කිරීම.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F7</span>
+            <h3 data-i18n="m7_t">වියදම් කළමනාකරණය</h3>
+            <p data-i18n="m7_d">කඩේ දෛනික වියදම් සටහන් කිරීම සහ Cash in Drawer ගණනයෙන් ස්වයංක්‍රීයව අඩු කිරීම.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F8</span>
+            <h3 data-i18n="m8_t">Batches &amp; Expiry Clearance</h3>
+            <p data-i18n="m8_d">එකම භාණ්ඩයේ පරණ/අලුත් මිල Batch වෙනම පාලනය සහ කල් ඉකුත් වන භාණ්ඩ වලට Discount යෝජනා.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F12</span>
+            <h3 data-i18n="m9_t">සිදුවීම් Timeline &amp; Watchdog</h3>
+            <p data-i18n="m9_d">සෑම බිලක්ම, මිල වෙනසක්ම සහ ලාච්චුව ඇරීමක්ම Timeline එකේ සටහන් වේ — click කර බිලට යන්න.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">F10</span>
+            <h3 data-i18n="m10_t">Light &amp; Dark Mode, Staff &amp; Hardware</h3>
+            <p data-i18n="m10_d">Light/Dark Themes, Multi-Branch, Cashier Permissions, Customer Display සහ Bluetooth/USB/LAN Printers.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Real App Screenshots Showcase -->
+    <section id="screenshots" class="section section-alt">
+      <div class="container">
+        <div class="editorial-section-head">
+          <span class="mono-tag" data-i18n="scr_eyebrow">GALLERY • සැබෑ මෘදුකාංග තිර දසුන්</span>
+          <h2 data-i18n="scr_title">ඔබේ කඩේ පරිගණකයේ දිස්වෙන ආකාරය බලන්න</h2>
+          <p class="section-desc" data-i18n="scr_desc">
+            සිංහලෙන්ම පැහැදිලිව, Light &amp; Dark Mode දෙකෙන්ම කැෂියර්ට පහසුවෙන් පාවිච්චි කළ හැකි ලෙස සකසා ඇත.
+          </p>
+        </div>
+
+        <div class="showcase-shell">
+          <div class="showcase-tabs" role="tablist" aria-label="QuickBill POS තිර දසුන්">
+            <button type="button" class="showcase-tab is-active" role="tab" aria-selected="true" data-src="screenshots/pos-screen.jpg" data-caption-si="⚡ POS බිල්පත් තිරය — Quick Pins, Singlish/සිංහල Search සහ වත්මන් බිල එකම තැනක" data-caption-en="⚡ POS Billing Screen — Quick Pins, Sinhala/Singlish Search & Live Cart" data-i18n="tab_pos">
+              ⚡ POS බිල්පත් තිරය
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/checkout-screen.jpg" data-caption-si="💵 ඉක්මන් ගෙවීම් (F12) — Exact, Rs. 500, Rs. 1,000 buttons සහ ඉතිරි මුදල" data-caption-en="💵 Fast Checkout (F12) — Quick Cash amounts, Discounts & Auto Balance" data-i18n="tab_checkout">
+              💵 ඉක්මන් ගෙවීම් (F12)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/dashboard-screen.jpg" data-caption-si="📊 ස්මාර්ට් පුවරුව — අද ආදායම, දළ ලාභය, Cash in Drawer සහ Expiry/Watchdog ඇඟවීම්" data-caption-en="📊 Smart Dashboard — Today's Revenue, Gross Profit, Cash in Drawer & Alerts" data-i18n="tab_dash">
+              📊 ස්මාර්ට් පුවරුව
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/inventory-screen.jpg" data-caption-si="📦 Excel තොග & Batch පාලනය — මිල ගණන්, පරණ/අලුත් Batch වෙනම ක්ෂණිකව වෙනස් කරන්න" data-caption-en="📦 Excel Stock & Batch Control — Inline price/stock edits & multi-batch tracking" data-i18n="tab_inv">
+              📦 Excel තොග &amp; Batch
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/analytics-screen.jpg" data-caption-si="📈 වර්ග අනුව ලාභ විශ්ලේෂණය — වැඩිපුරම ලාභ ලැබෙන භාණ්ඩ වර්ග හඳුනාගන්න" data-caption-en="📈 Category Intelligence — Visual breakdown of stock value, sales & margins" data-i18n="tab_ana">
+              📈 ලාභ විශ්ලේෂණය
+            </button>
+          </div>
+
+          <figure class="showcase-frame">
+            <div class="frame-chrome">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="frame-badge">QuickBill Desktop • Windows &amp; macOS</span>
+              <button type="button" id="open-lightbox" class="zoom-btn" data-i18n="scr_zoom">🔍 විශාල කර බලන්න</button>
+            </div>
+            <button type="button" id="showcase-img-btn" class="showcase-img-wrap" aria-label="තිර දසුන විශාල කර බලන්න">
+              <img
+                id="showcase-main-img"
+                src="screenshots/pos-screen.jpg"
+                alt="QuickBill POS බිල්පත් තිරය"
+                width="1280"
+                height="800"
+                loading="lazy"
+              >
+            </button>
+            <figcaption id="showcase-caption" class="showcase-caption">
+              ⚡ POS බිල්පත් තිරය — Quick Pins, Singlish/සිංහල Search සහ වත්මන් බිල එකම තැනක
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Accordion -->
+    <section id="faq" class="section">
+      <div class="container faq-container">
+        <div class="editorial-section-head">
+          <span class="mono-tag" data-i18n="faq_eyebrow">FAQ • නිතර අසන ප්‍රශ්න</span>
+          <h2 data-i18n="faq_title">ඔබට ඇති ගැටළු වලට පිළිතුරු</h2>
+        </div>
+
+        <div class="accordion" aria-label="නිතර අසන ප්‍රශ්න">
+          <details name="faq" open>
+            <summary data-i18n="q1">Internet නැති වෙලාවටත් බිල් දාන්න පුළුවන්ද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a1">ඔව්, 100% පුළුවන්. QuickBill ඔබේ පරිගණකයේ offline දත්ත ගබඩාව මත ක්‍රියාත්මක වන නිසා Internet නැතුවත් බිල් දැමීම, තොග අඩු වීම සහ Print කිරීම කිසිදු ප්‍රමාදයකින් තොරව සිදුවේ. Internet සම්බන්ධ වූ විට දත්ත ඉබේම Cloud එකට Backup වේ.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary data-i18n="q2">Light Mode සහ Dark Mode දෙකම තියෙනවද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a2">ඔව්! දහවල් කාලයේ ආලෝකය වැඩි කඩේකට Light Mode එකත්, රාත්‍රී කාලයේ ඇසට පහසු Dark Mode එකත් එක click එකකින් මාරු කරගත හැක.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary data-i18n="q3">සාමාන්‍ය 58mm / 80mm Thermal Printer සහ Cash Drawer වැඩ කරනවද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a3">ඔව්. ශ්‍රී ලංකාවේ බහුලව භාවිතා වන ඕනෑම USB, Bluetooth හෝ Network Thermal Printer (58mm/80mm) සහ RJ11 Cash Drawer එකක් සමඟ පහසුවෙන් වැඩ කරයි.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary data-i18n="q4">පරිගණකය කැඩුණොත් කඩේ දත්ත නැතිවෙනවද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a4">නැත. ඔබේ භාණ්ඩ ලැයිස්තුව, තොග, විකුණුම් සහ පාරිභෝගික ණය ගනුදෙනු ආරක්ෂිතව Cloud Backup වන නිසා අලුත් පරිගණකයකින් ලොග් වූ සැණින් සියලු දත්ත නැවත ලබාගත හැක.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT IV: Editorial Closing CTA -->
+    <section id="download" class="section cta-section">
+      <div class="container">
+        <div class="cta-card">
+          <div class="cta-copy">
+            <span class="mono-tag">READY TO START • v1.1.8</span>
+            <h2 data-i18n="cta_title">අදම ඔබේ වෙළඳසැල Smart කරන්න!</h2>
+            <p data-i18n="cta_desc">QuickBill POS v1.1.8 (Windows Installer හෝ Portable Version) දැන්ම Download කරගන්න, නැතිනම් වැඩි විස්තර සඳහා WhatsApp හරහා සම්බන්ධ වන්න.</p>
+          </div>
+          <div class="cta-buttons">
+            <a class="btn-primary btn-lg" href="https://github.com/dlukxa/quickbill/releases/latest" target="_blank" rel="noopener" data-i18n="cta_btn_exe">
+              ⬇️ QuickBill Setup (Windows)
+            </a>
+            <a class="btn-whatsapp btn-lg" href="https://wa.me/94740136429?text=QuickBill%20POS%20%E0%B6%9C%E0%B7%90%E0%B6%B1%20%E0%B7%80%E0%B7%92%E0%B7%83%E0%B7%8A%E0%B6%AD%E0%B6%BB%20%E0%B6%AF%E0%B7%90%E0%B6%B1%E0%B6%9C%E0%B6%B1%E0%B7%8A%E0%B6%B1%20%E0%B6%94%E0%B6%B1%E0%B7%9A" target="_blank" rel="noopener" data-i18n="cta_btn_wa">
+              💬 WhatsApp (+94 74 013 6429)
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="logo.png?v=2" alt="" width="28" height="28" loading="lazy">
+        <span><strong>QuickBill POS</strong> — ශ්‍රී ලංකාවේ ව්‍යාපාරිකයින්ගේ විශ්වාසවන්ත සහකරු</span>
+      </div>
+      <p class="footer-copy">© <span id="year">2026</span> QuickBill POS Solutions. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <dialog id="lightbox-dialog" class="lightbox-dialog" closedby="any" aria-label="විශාල තිර දසුන">
+    <div class="lightbox-header">
+      <span id="lightbox-caption">QuickBill POS</span>
+      <form method="dialog">
+        <button type="submit" class="lightbox-close" aria-label="වසන්න">✕</button>
+      </form>
+    </div>
+    <img id="lightbox-img" src="screenshots/pos-screen.jpg" alt="QuickBill POS විශාල තිර දසුන">
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
