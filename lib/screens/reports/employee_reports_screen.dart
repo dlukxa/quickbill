@@ -5,6 +5,7 @@ import '../../config/theme.dart';
 import '../../providers/report_provider.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/report_period_bar.dart';
 
 class EmployeeReportsScreen extends ConsumerWidget {
   const EmployeeReportsScreen({super.key});
@@ -21,10 +22,15 @@ class EmployeeReportsScreen extends ConsumerWidget {
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(employeePerformanceProvider),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Header
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1000),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                const ReportPeriodBar(),
+                const SizedBox(height: 16),
+                // Header
              Container(
               padding: const EdgeInsets.all(16),
               margin: const EdgeInsets.only(bottom: 16),
@@ -97,6 +103,8 @@ class EmployeeReportsScreen extends ConsumerWidget {
               error: (e, stack) => Center(child: Text('Error: $e')),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

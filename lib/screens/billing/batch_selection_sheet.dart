@@ -6,6 +6,7 @@ import '../../config/theme.dart';
 import '../../models/product.dart';
 import '../../models/product_batch.dart';
 import '../../providers/product_provider.dart';
+import '../../services/database_service.dart';
 import '../../utils/formatters.dart';
 import '../../generated/l10n/app_localizations.dart';
 
@@ -14,7 +15,15 @@ class BatchSelectionSheet extends ConsumerStatefulWidget {
 
   const BatchSelectionSheet({super.key, required this.product});
 
-  static Future<ProductBatch?> show(BuildContext context, Product product) {
+  static Future<ProductBatch?> show(BuildContext context, Product product) async {
+    if (product.id != null) {
+      final available =
+          await DatabaseService.instance.getAvailableBatches(product.id!);
+      if (available.length == 1) {
+        return available.first;
+      }
+    }
+    if (!context.mounted) return null;
     return showModalBottomSheet<ProductBatch>(
       context: context,
       isScrollControlled: true,

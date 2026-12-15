@@ -6,7 +6,7 @@ import '../models/inventory_alert.dart';
 import 'product_provider.dart';
 import 'branch_provider.dart';
 
-enum ReportPreset { day, week, month, threeMonths, year, custom }
+enum ReportPreset { day, yesterday, week, month, threeMonths, year, custom }
 
 /// Provider for custom date range reports
 final reportDateRangeProvider = StateProvider<ReportDateRange>((ref) {
@@ -38,6 +38,11 @@ class ReportDateRange {
     switch (preset) {
       case ReportPreset.day:
         start = DateTime(now.year, now.month, now.day);
+        break;
+      case ReportPreset.yesterday:
+        final y = now.subtract(const Duration(days: 1));
+        start = DateTime(y.year, y.month, y.day);
+        end = DateTime(y.year, y.month, y.day, 23, 59, 59, 999, 999);
         break;
       case ReportPreset.week:
         start = now.subtract(Duration(days: now.weekday - 1));
@@ -144,6 +149,16 @@ final topProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) asy
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getTopSellingProducts(5, range.start, range.end, branchId);
+});
+
+/// Provider for Today's top selling products (for Today Overview on Dashboard)
+final todayTopProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  final isConsolidated = ref.watch(isConsolidatedProvider);
+  final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
+  final now = DateTime.now();
+  final todayStart = DateTime(now.year, now.month, now.day);
+  final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+  return await DatabaseService.instance.getTopSellingProducts(5, todayStart, todayEnd, branchId);
 });
 
 /// Provider for top customers
@@ -320,5 +335,27 @@ final paymentBreakdownProvider = FutureProvider<Map<String, dynamic>>((ref) asyn
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getPaymentBreakdown(range.start, range.end, branchId);
+});
+
+/// Selected date for Day-by-Day Deep Dive on Desktop Dashboard (defaults to Today)
+final selectedDashboardDateProvider = StateProvider<DateTime>((ref) {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day);
+});
+
+/// Comprehensive single-day analytics (Today vs Yesterday, Same-Time, Movers, Discounts)
+final dailyDeepDiveProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final selectedDate = ref.watch(selectedDashboardDateProvider);
+  final isConsolidated = ref.watch(isConsolidatedProvider);
+  final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
+  return await DatabaseService.instance.getDailyDeepDive(selectedDate, branchId);
+});
+
+/// Day-by-day breakdown table for the last [days] days ending on selectedDashboardDateProvider
+final dayByDayBreakdownProvider = FutureProvider.family<List<Map<String, dynamic>>, int>((ref, days) async {
+  final selectedDate = ref.watch(selectedDashboardDateProvider);
+  final isConsolidated = ref.watch(isConsolidatedProvider);
+  final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
+  return await DatabaseService.instance.getDayByDayBreakdown(selectedDate, days, branchId);
 });
 

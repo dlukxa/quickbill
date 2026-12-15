@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../models/product.dart';
 import '../../models/product_batch.dart';
 import '../../providers/batch_provider.dart';
+import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
 import '../../services/database_service.dart';
 
@@ -422,8 +423,11 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isSi = ref.watch(settingsProvider).languageCode == 'si';
     return AlertDialog(
-      title: Text('Edit Batch ${widget.batch.batchNumber}'),
+      title: Text(isSi
+          ? 'Batch සංස්කරණය (${widget.batch.batchNumber})'
+          : 'Edit Batch ${widget.batch.batchNumber}'),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -431,9 +435,9 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
           children: [
             TextField(
               controller: _batchNoController,
-              decoration: const InputDecoration(
-                labelText: 'Batch Number',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: isSi ? 'Batch අංකය' : 'Batch Number',
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -444,9 +448,9 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                   child: TextField(
                     controller: _costController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Buying Price (Rs.)',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isSi ? 'ගත් මිල (Rs.)' : 'Buying Price (Rs.)',
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
@@ -456,9 +460,9 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                   child: TextField(
                     controller: _priceController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Selling Price (Rs.)',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isSi ? 'විකුණුම් මිල (Rs.)' : 'Selling Price (Rs.)',
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
@@ -469,9 +473,9 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
             TextField(
               controller: _qtyController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Quantity (Stock)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: isSi ? 'තොග ප්‍රමාණය (Stock)' : 'Quantity (Stock)',
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -484,7 +488,7 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                     controller: _discountController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
-                      labelText: 'Batch Discount (Optional)',
+                      labelText: isSi ? 'Batch වට්ටම (අවශ්‍ය නම්)' : 'Batch Discount (Optional)',
                       prefixText: _discountType == 'fixed' ? 'Rs. ' : null,
                       suffixText: _discountType == 'percentage' ? '%' : null,
                       border: const OutlineInputBorder(),
@@ -497,9 +501,9 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                   child: DropdownButtonFormField<String>(
                     initialValue: _discountType,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Type',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isSi ? 'වර්ගය' : 'Type',
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     items: const [
@@ -528,7 +532,7 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                       if (picked != null) setState(() => _mfgDate = picked);
                     },
                     child: Text(_mfgDate == null
-                        ? 'MFG Date'
+                        ? (isSi ? 'නිෂ්පාදිත දිනය' : 'MFG Date')
                         : DateFormat('yyyy-MM-dd').format(_mfgDate!)),
                   ),
                 ),
@@ -545,7 +549,7 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                       if (picked != null) setState(() => _expDate = picked);
                     },
                     child: Text(_expDate == null
-                        ? 'EXP Date'
+                        ? (isSi ? 'කල් ඉකුත්වන දිනය' : 'EXP Date')
                         : DateFormat('yyyy-MM-dd').format(_expDate!)),
                   ),
                 ),
@@ -557,7 +561,7 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
         ),
         ElevatedButton(
           onPressed: _saving ? null : _save,
@@ -567,7 +571,7 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Save Batch'),
+              : Text(isSi ? 'Batch Save කරන්න' : 'Save Batch'),
         ),
       ],
     );

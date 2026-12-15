@@ -8,6 +8,7 @@ import '../../providers/report_provider.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/animate_in.dart';
+import '../../widgets/report_period_bar.dart';
 import '../../utils/l10n_extensions.dart';
 import '../../services/ai/tflite_predictor_service.dart';
 import '../../providers/preference_provider.dart';
@@ -42,11 +43,16 @@ class AnalyticsDashboardScreen extends ConsumerWidget {
           ref.invalidate(operatingExpensesProvider);
           ref.invalidate(profitabilityTrendsProvider);
         },
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Net Profit & Margins
-            _buildSummaryCard(context, summaryAsync),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1160),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                const ReportPeriodBar(),
+                const SizedBox(height: 16),
+                // Net Profit & Margins
+                _buildSummaryCard(context, summaryAsync),
             const SizedBox(height: 24),
             
             if (isTablet)
@@ -121,6 +127,8 @@ class AnalyticsDashboardScreen extends ConsumerWidget {
             const SizedBox(height: 40),
           ],
         ),
+      ),
+    ),
       ),
     );
   }

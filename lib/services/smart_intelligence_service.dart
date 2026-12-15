@@ -775,7 +775,7 @@ class SmartIntelligenceService {
         c.name,
         c.phone,
         c.total_debt AS balance,
-        (SELECT MAX(cp.created_at) FROM customer_payments cp WHERE cp.customer_id = c.id) AS last_payment_at,
+        (SELECT MAX(cp.payment_date) FROM customer_payments cp WHERE cp.customer_id = c.id) AS last_payment_at,
         (SELECT MIN(s.created_at) FROM sales s WHERE s.customer_id = c.id AND s.payment_method = 'credit' AND s.deleted = 0) AS oldest_credit_at,
         (SELECT MAX(s.created_at) FROM sales s WHERE s.customer_id = c.id AND s.payment_method = 'credit' AND s.deleted = 0) AS latest_credit_at
       FROM customers c

@@ -61,30 +61,36 @@ class ReceiptRasterConverter {
     // Set line spacing to 0: ESC 3 0 (0x1B, 0x33, 0x00)
     bytes.addAll([0x1B, 0x33, 0x00]);
 
-    // ESC/POS raster bitmap command: GS v 0 0 xL xH yL yH d1...dk
+    // Send ESC/POS raster bitmap in 512-dot-tall strips (`GS v 0`) so very long
+    // receipts (30+ items) never overflow small thermal printer RAM buffers.
+    const int stripMaxHeight = 512;
     final int xL = widthBytes % 256;
     final int xH = widthBytes ~/ 256;
-    final int yL = height % 256;
-    final int yH = height ~/ 256;
 
-    bytes.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+    for (int yStart = 0; yStart < height; yStart += stripMaxHeight) {
+      final int stripHeight =
+          (yStart + stripMaxHeight <= height) ? stripMaxHeight : (height - yStart);
+      final int yL = stripHeight % 256;
+      final int yH = stripHeight ~/ 256;
 
-    // Binarize pixels into 1-bit monochrome data
-    for (int y = 0; y < height; y++) {
-      for (int xByte = 0; xByte < widthBytes; xByte++) {
-        int byteVal = 0;
-        for (int bit = 0; bit < 8; bit++) {
-          final int x = xByte * 8 + bit;
-          if (x < width) {
-            final pixel = processed.getPixel(x, y);
-            final lum = img.getLuminance(pixel);
-            // 1 = Black thermal dot, 0 = White dot
-            if (lum < threshold) {
-              byteVal |= (1 << (7 - bit));
+      bytes.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+
+      for (int y = yStart; y < yStart + stripHeight; y++) {
+        for (int xByte = 0; xByte < widthBytes; xByte++) {
+          int byteVal = 0;
+          for (int bit = 0; bit < 8; bit++) {
+            final int x = xByte * 8 + bit;
+            if (x < width) {
+              final pixel = processed.getPixel(x, y);
+              final lum = img.getLuminance(pixel);
+              // 1 = Black thermal dot, 0 = White dot
+              if (lum < threshold) {
+                byteVal |= (1 << (7 - bit));
+              }
             }
           }
+          bytes.add(byteVal);
         }
-        bytes.add(byteVal);
       }
     }
 

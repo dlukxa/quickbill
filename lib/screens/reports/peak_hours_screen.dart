@@ -6,6 +6,7 @@ import '../../config/theme.dart';
 import '../../providers/report_provider.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/report_period_bar.dart';
 
 class PeakHoursScreen extends ConsumerStatefulWidget {
   const PeakHoursScreen({super.key});
@@ -25,8 +26,10 @@ class _PeakHoursScreenState extends ConsumerState<PeakHoursScreen> {
   @override
   Widget build(BuildContext context) {
     final peakAsync = ref.watch(peakHoursProvider);
-    final dateRange = ref.watch(reportDateRangeProvider);
     final l10n = AppLocalizations.of(context)!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final emptyCellColor =
+        isDark ? Colors.white.withValues(alpha: 0.06) : Colors.grey.shade200;
 
     return Scaffold(
       appBar: AppBar(
@@ -38,7 +41,7 @@ class _PeakHoursScreenState extends ConsumerState<PeakHoursScreen> {
               style: SegmentedButton.styleFrom(
                 selectedBackgroundColor: AppTheme.primaryGreen,
                 selectedForegroundColor: Colors.white,
-                textStyle: const TextStyle(fontSize: 11),
+                textStyle: const TextStyle(fontSize: 12),
               ),
               segments: [
                 ButtonSegment(value: true, label: Text(l10n.revenue)),
@@ -52,202 +55,247 @@ class _PeakHoursScreenState extends ConsumerState<PeakHoursScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(peakHoursProvider),
-        child: peakAsync.when(
-          data: (data) {
-            if (data.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.bar_chart, size: 64, color: Colors.grey),
-                    const SizedBox(height: 16),
-                    Text(l10n.noSalesDataPeriod, style: const TextStyle(color: Colors.grey)),
-                  ],
-                ),
-              );
-            }
-
-            // Build lookup: (day, hour) → value
-            final Map<String, double> lookup = {};
-            for (final row in data) {
-              final day = (row['day_of_week'] as int? ?? 0);
-              final hour = (row['hour'] as int? ?? 0);
-              final value = _showRevenue
-                  ? (row['total_sales'] as num? ?? 0).toDouble()
-                  : (row['bill_count'] as num? ?? 0).toDouble();
-              lookup['${day}_$hour'] = value;
-            }
-
-            final maxValue = lookup.values.isEmpty ? 1.0 : lookup.values.reduce((a, b) => a > b ? a : b);
-
-            // Summary stats
-            double bestVal = 0;
-            int bestDay = 0, bestHour = 0;
-            double worstVal = double.infinity;
-            int worstDay = 0, worstHour = 0;
-
-            for (final row in data) {
-              final d = row['day_of_week'] as int? ?? 0;
-              final h = row['hour'] as int? ?? 0;
-              final v = _showRevenue
-                  ? (row['total_sales'] as num? ?? 0).toDouble()
-                  : (row['bill_count'] as num? ?? 0).toDouble();
-              if (v > bestVal) { bestVal = v; bestDay = d; bestHour = h; }
-              if (v < worstVal) { worstVal = v; worstDay = d; worstHour = h; }
-            }
-
-            return ListView(
-              padding: const EdgeInsets.all(16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1120),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
               children: [
-                // Period line
-                Text(
-                  '${Formatters.date(dateRange.start)} – ${Formatters.date(dateRange.end)}',
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
-                  textAlign: TextAlign.center,
-                ),
+                const ReportPeriodBar(),
                 const SizedBox(height: 16),
+                peakAsync.when(
+                  data: (data) {
+                    if (data.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 64),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.bar_chart,
+                                size: 64, color: Colors.grey),
+                            const SizedBox(height: 16),
+                            Text(l10n.noSalesDataPeriod,
+                                style: const TextStyle(color: Colors.grey)),
+                          ],
+                        ),
+                      );
+                    }
 
-                // Summary cards
-                Row(
-                  children: [
-                    Expanded(
-                      child: _SummaryCard(
-                        label: l10n.busiest,
-                        title: '${_getDayLabel(context, bestDay)} ${_fmtHour(bestHour)}',
-                        subtitle: _showRevenue
-                            ? Formatters.currency(bestVal)
-                            : l10n.transactionsCount(bestVal.toInt()),
-                        color: AppTheme.primaryGreen,
-                        icon: Icons.bolt,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _SummaryCard(
-                        label: l10n.quietest,
-                        title: '${_getDayLabel(context, worstDay)} ${_fmtHour(worstHour)}',
-                        subtitle: _showRevenue
-                            ? Formatters.currency(worstVal)
-                            : l10n.transactionsCount(worstVal.toInt()),
-                        color: AppTheme.warningOrange,
-                        icon: Icons.access_time,
-                      ),
-                    ),
-                  ],
-                ),
+                    // Build lookup: (day, hour) → value
+                    final Map<String, double> lookup = {};
+                    for (final row in data) {
+                      final day = (row['day_of_week'] as int? ?? 0);
+                      final hour = (row['hour'] as int? ?? 0);
+                      final value = _showRevenue
+                          ? (row['total_sales'] as num? ?? 0).toDouble()
+                          : (row['bill_count'] as num? ?? 0).toDouble();
+                      lookup['${day}_$hour'] = value;
+                    }
 
-                const SizedBox(height: 24),
+                    final maxValue = lookup.values.isEmpty
+                        ? 1.0
+                        : lookup.values.reduce((a, b) => a > b ? a : b);
 
-                // Heatmap
-                AppCard(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(l10n.activityHeatmap,
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.grey,
-                                  letterSpacing: 1.1)),
-                          Row(children: [
-                            _LegendDot(color: Colors.grey.shade100, label: l10n.low),
-                            const SizedBox(width: 6),
-                            _LegendDot(color: AppTheme.primaryGreen.withValues(alpha: 0.5), label: ''),
-                            const SizedBox(width: 6),
-                            _LegendDot(color: AppTheme.primaryGreen, label: l10n.high),
-                          ]),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      // Hour labels row
-                      Row(
-                        children: [
-                          const SizedBox(width: 28), // space for day label
-                          ...List.generate(24, (h) {
-                            final showLabel = h % 4 == 0;
-                            return Expanded(
-                              child: Center(
-                                child: Text(
-                                  showLabel ? '${h}h' : '',
-                                  style: const TextStyle(fontSize: 7, color: Colors.grey),
-                                ),
+                    // Summary stats
+                    double bestVal = 0;
+                    int bestDay = 0, bestHour = 0;
+                    double worstVal = double.infinity;
+                    int worstDay = 0, worstHour = 0;
+
+                    for (final row in data) {
+                      final d = row['day_of_week'] as int? ?? 0;
+                      final h = row['hour'] as int? ?? 0;
+                      final v = _showRevenue
+                          ? (row['total_sales'] as num? ?? 0).toDouble()
+                          : (row['bill_count'] as num? ?? 0).toDouble();
+                      if (v > bestVal) {
+                        bestVal = v;
+                        bestDay = d;
+                        bestHour = h;
+                      }
+                      if (v < worstVal) {
+                        worstVal = v;
+                        worstDay = d;
+                        worstHour = h;
+                      }
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Summary cards
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SummaryCard(
+                                label: l10n.busiest,
+                                title:
+                                    '${_getDayLabel(context, bestDay)} ${_fmtHour(bestHour)}',
+                                subtitle: _showRevenue
+                                    ? Formatters.currency(bestVal)
+                                    : l10n.transactionsCount(bestVal.toInt()),
+                                color: AppTheme.primaryGreen,
+                                icon: Icons.bolt,
                               ),
-                            );
-                          }),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      // Day rows
-                      ...List.generate(7, (dayIndex) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Row(
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _SummaryCard(
+                                label: l10n.quietest,
+                                title:
+                                    '${_getDayLabel(context, worstDay)} ${_fmtHour(worstHour)}',
+                                subtitle: _showRevenue
+                                    ? Formatters.currency(worstVal)
+                                    : l10n.transactionsCount(worstVal.toInt()),
+                                color: AppTheme.warningOrange,
+                                icon: Icons.access_time,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Heatmap
+                        AppCard(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SizedBox(
-                                width: 28,
-                                child: Text(
-                                  _getDayLabel(context, dayIndex),
-                                  style: const TextStyle(fontSize: 9, color: Colors.grey),
-                                ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(l10n.activityHeatmap,
+                                      style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.grey,
+                                          letterSpacing: 1.1)),
+                                  Row(children: [
+                                    _LegendDot(
+                                        color: emptyCellColor, label: l10n.low),
+                                    const SizedBox(width: 6),
+                                    _LegendDot(
+                                        color: AppTheme.primaryGreen
+                                            .withValues(alpha: 0.5),
+                                        label: ''),
+                                    const SizedBox(width: 6),
+                                    _LegendDot(
+                                        color: AppTheme.primaryGreen,
+                                        label: l10n.high),
+                                  ]),
+                                ],
                               ),
-                              ...List.generate(24, (hour) {
-                                final val = lookup['${dayIndex}_$hour'] ?? 0.0;
-                                final intensity = maxValue > 0 ? (val / maxValue) : 0.0;
-                                return Expanded(
-                                  child: Tooltip(
-                                    message: '${_getDayLabel(context, dayIndex)} ${_fmtHour(hour)}\n'
-                                        '${_showRevenue ? Formatters.currency(val) : l10n.transactionsCount(val.toInt())}',
-                                    child: Container(
-                                      height: 18,
-                                      margin: const EdgeInsets.symmetric(horizontal: 0.5),
-                                      decoration: BoxDecoration(
-                                        color: intensity == 0
-                                            ? Colors.grey.shade100
-                                            : AppTheme.primaryGreen.withValues(alpha: intensity.clamp(0.1, 1.0)),
-                                        borderRadius: BorderRadius.circular(2),
+                              const SizedBox(height: 14),
+                              // Hour labels row
+                              Row(
+                                children: [
+                                  const SizedBox(width: 40),
+                                  ...List.generate(24, (h) {
+                                    final showLabel = h % 3 == 0;
+                                    return Expanded(
+                                      child: Center(
+                                        child: Text(
+                                          showLabel ? '${h}h' : '',
+                                          style: const TextStyle(
+                                              fontSize: 10, color: Colors.grey),
+                                        ),
                                       ),
-                                    ),
+                                    );
+                                  }),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              // Day rows
+                              ...List.generate(7, (dayIndex) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 40,
+                                        child: Text(
+                                          _getDayLabel(context, dayIndex),
+                                          style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.grey),
+                                        ),
+                                      ),
+                                      ...List.generate(24, (hour) {
+                                        final val =
+                                            lookup['${dayIndex}_$hour'] ?? 0.0;
+                                        final intensity = maxValue > 0
+                                            ? (val / maxValue)
+                                            : 0.0;
+                                        return Expanded(
+                                          child: Tooltip(
+                                            message:
+                                                '${_getDayLabel(context, dayIndex)} ${_fmtHour(hour)}\n'
+                                                '${_showRevenue ? Formatters.currency(val) : l10n.transactionsCount(val.toInt())}',
+                                            child: Container(
+                                              height: 24,
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 1),
+                                              decoration: BoxDecoration(
+                                                color: intensity == 0
+                                                    ? emptyCellColor
+                                                    : AppTheme.primaryGreen
+                                                        .withValues(
+                                                            alpha: intensity
+                                                                .clamp(
+                                                                    0.15, 1.0)),
+                                                borderRadius:
+                                                    BorderRadius.circular(3),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }),
+                                    ],
                                   ),
                                 );
                               }),
                             ],
                           ),
-                        );
-                      }),
-                    ],
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Top 5 hours table
+                        AppCard(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(l10n.top5PeakSlots,
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.grey,
+                                      letterSpacing: 1.1)),
+                              const SizedBox(height: 12),
+                              ..._buildTopSlots(context, data, lookup),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                  loading: () => const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 80),
+                    child: Center(child: CircularProgressIndicator()),
+                  ),
+                  error: (e, _) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: Center(child: Text('Error: $e')),
                   ),
                 ),
-
-                const SizedBox(height: 24),
-
-                // Top 5 hours table
-                AppCard(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(l10n.top5PeakSlots,
-                          style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.grey,
-                              letterSpacing: 1.1)),
-                      const SizedBox(height: 12),
-                      ..._buildTopSlots(context, data, lookup),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 32),
               ],
-            );
-          },
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(child: Text('Error: $e')),
+            ),
+          ),
         ),
       ),
     );

@@ -48,34 +48,32 @@ class CellPosition {
 /// Column indices for the Excel Inventory Table:
 /// 0: Select Checkbox
 /// 1: Product Name
-/// 2: Sinhala Name
-/// 3: Barcode
-/// 4: Category
-/// 5: Current Stock
-/// 6: Minimum Stock
-/// 7: Purchase Price (Cost)
-/// 8: Selling Price
-/// 9: Discount
-/// 10: Unit
-/// 11: Tax / VAT
-/// 12: Actions
+/// 2: Barcode
+/// 3: Category
+/// 4: Current Stock
+/// 5: Minimum Stock
+/// 6: Purchase Price (Cost)
+/// 7: Selling Price
+/// 8: Discount
+/// 9: Unit
+/// 10: Tax / VAT
+/// 11: Actions
 class ExcelColumns {
   static const int select = 0;
   static const int name = 1;
-  static const int nameSinhala = 2;
-  static const int barcode = 3;
-  static const int category = 4;
-  static const int stock = 5;
-  static const int minStock = 6;
-  static const int costPrice = 7;
-  static const int price = 8;
-  static const int discount = 9;
-  static const int unit = 10;
-  static const int tax = 11;
-  static const int actions = 12;
+  static const int barcode = 2;
+  static const int category = 3;
+  static const int stock = 4;
+  static const int minStock = 5;
+  static const int costPrice = 6;
+  static const int price = 7;
+  static const int discount = 8;
+  static const int unit = 9;
+  static const int tax = 10;
+  static const int actions = 11;
 
   static const int firstEditable = 1;
-  static const int lastEditable = 10;
+  static const int lastEditable = 9;
 }
 
 class ExcelInventoryTable extends ConsumerStatefulWidget {
@@ -115,6 +113,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
   final Set<int> _savingProductIds = {};
   Map<int, List<ProductBatch>> _batchesByProductId = {};
+  final Set<int> _expandedBatchProductIds = {};
   CellPosition? _recentlySavedCell;
   Timer? _savedFeedbackTimer;
   String? _cellErrorMessage;
@@ -149,7 +148,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   @override
   void didUpdateWidget(covariant ExcelInventoryTable oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.products != widget.products) {
+    if (oldWidget.products.length != widget.products.length) {
       _loadBatches();
     }
   }
@@ -157,7 +156,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   Future<void> _loadBatches() async {
     final map = <int, List<ProductBatch>>{};
     for (final p in widget.products) {
-      if (p.id != null) {
+      if (p.id != null && p.trackBatches) {
         try {
           map[p.id!] = await DatabaseService.instance.getProductBatches(p.id!);
         } catch (_) {}
@@ -172,12 +171,16 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     final rows = <({Product product, ProductBatch? batch, bool isSecondaryBatch})>[];
     for (final p in widget.products) {
       final batches = p.id != null ? (_batchesByProductId[p.id!] ?? const <ProductBatch>[]) : const <ProductBatch>[];
-      if (batches.length <= 1) {
-        rows.add((product: p, batch: batches.isEmpty ? null : batches.first, isSecondaryBatch: false));
+      final showBatchTree = batches.length > 1 || (p.trackBatches && batches.isNotEmpty);
+      if (!showBatchTree) {
+        rows.add((product: p, batch: null, isSecondaryBatch: false));
       } else {
-        rows.add((product: p, batch: batches.first, isSecondaryBatch: false));
-        for (int i = 1; i < batches.length; i++) {
-          rows.add((product: p, batch: batches[i], isSecondaryBatch: true));
+        rows.add((product: p, batch: null, isSecondaryBatch: false));
+        final isExpanded = p.id != null && _expandedBatchProductIds.contains(p.id!);
+        if (isExpanded) {
+          for (int i = 0; i < batches.length; i++) {
+            rows.add((product: p, batch: batches[i], isSecondaryBatch: true));
+          }
         }
       }
     }
@@ -224,9 +227,6 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     switch (col) {
       case ExcelColumns.name:
         initialText = product.name;
-        break;
-      case ExcelColumns.nameSinhala:
-        initialText = product.nameSinhala ?? '';
         break;
       case ExcelColumns.barcode:
         initialText = product.baseBarcode ?? '';
@@ -332,16 +332,6 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
           }
           break;
 
-        case ExcelColumns.nameSinhala:
-          final newNameSinhala = text.isEmpty ? null : text;
-          if (newNameSinhala != product.nameSinhala) {
-            await _runSave(product.id, () async {
-              await productActions.updateProduct(product.copyWith(nameSinhala: newNameSinhala));
-            });
-            changed = true;
-          }
-          break;
-
         case ExcelColumns.barcode:
           final newBarcode = text.isEmpty ? null : text;
           if (newBarcode != product.baseBarcode) {
@@ -360,11 +350,117 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
           }
           if (newStock != product.stock) {
             final diff = newStock - product.stock;
+            String historyType = 'adjustment';
+            String historyNotes =
+                'Excel View: Stock Correction (${product.stock} -> $newStock)';
+
+            if (diff > 0 && mounted) {
+              final isSi = ref.read(settingsProvider).languageCode == 'si';
+              final diffStr = diff == diff.roundToDouble()
+                  ? diff.toInt().toString()
+                  : diff.toStringAsFixed(2);
+              final oldStr = product.stock == product.stock.roundToDouble()
+                  ? product.stock.toInt().toString()
+                  : product.stock.toStringAsFixed(2);
+              final newStr = newStock == newStock.roundToDouble()
+                  ? newStock.toInt().toString()
+                  : newStock.toStringAsFixed(2);
+
+              final choice = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Row(
+                    children: [
+                      const Icon(Icons.inventory_2_rounded,
+                          color: AppTheme.primaryGreen),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          isSi
+                              ? 'තොගය වැඩි වීම — කුමන ආකාරයේ වෙනසක්ද?'
+                              : 'Stock Increased — New Restock or Correction?',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        product.name,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryGreen.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$oldStr  ➔  $newStr  (+$diffStr)',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.primaryGreen,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        isSi
+                            ? 'ඔබ අලුතින් තොග (Stock) එකතු කරනවාද, නැත්නම් කලින් වැරදි ගණනක් නිවැරදි කරනවාද?'
+                            : 'Are you adding newly received stock, or correcting an earlier stock count mistake?',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, null),
+                      child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.edit_note_rounded, size: 17),
+                      label: Text(
+                        isSi ? 'ගණන් නිවැරදි කිරීමක්' : 'Count Correction',
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'adjustment'),
+                    ),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add_box_rounded, size: 17),
+                      label: Text(
+                        isSi ? 'අලුතින් තොග එකතු කිරීමක්' : 'New Stock Added',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryGreen,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'purchase'),
+                    ),
+                  ],
+                ),
+              );
+
+              if (choice == null) {
+                return false;
+              }
+              historyType = choice;
+              if (choice == 'purchase') {
+                historyNotes = 'Excel View: New Stock Added (+$diffStr)';
+              }
+            }
+
             await _runSave(product.id, () async {
               await productActions.adjustStock(
                 productId: product.id!,
                 quantityChange: diff,
-                notes: 'Inline Excel stock update ($text)',
+                type: historyType,
+                notes: historyNotes,
               );
             });
             changed = true;
@@ -392,9 +488,15 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
             return false;
           }
           if (newCost != product.costPrice) {
-            await _runSave(product.id, () async {
-              await productActions.updateProduct(product.copyWith(costPrice: newCost));
-            });
+            final ok = await _handlePriceChangeWithBatchOption(
+              product: product,
+              productActions: productActions,
+              isCostPrice: true,
+              oldValue: product.costPrice ?? 0.0,
+              newValue: newCost ?? 0.0,
+              newCostNullable: newCost,
+            );
+            if (!ok) return false;
             changed = true;
           }
           break;
@@ -406,9 +508,14 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
             return false;
           }
           if (newPrice != product.price) {
-            await _runSave(product.id, () async {
-              await productActions.updateProduct(product.copyWith(price: newPrice));
-            });
+            final ok = await _handlePriceChangeWithBatchOption(
+              product: product,
+              productActions: productActions,
+              isCostPrice: false,
+              oldValue: product.price,
+              newValue: newPrice,
+            );
+            if (!ok) return false;
             changed = true;
           }
           break;
@@ -473,6 +580,277 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       _showError('Save failed: $e');
       return false;
     }
+  }
+
+  Future<bool> _handlePriceChangeWithBatchOption({
+    required Product product,
+    required dynamic productActions,
+    required bool isCostPrice,
+    required double oldValue,
+    required double newValue,
+    double? newCostNullable,
+  }) async {
+    // If no remaining stock, update price directly without prompting
+    if (product.stock <= 0 || !mounted) {
+      await _runSave(product.id, () async {
+        await productActions.updateProduct(
+          isCostPrice
+              ? product.copyWith(costPrice: newCostNullable)
+              : product.copyWith(price: newValue),
+        );
+      });
+      return true;
+    }
+
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final costCtrl = TextEditingController(
+      text: (isCostPrice ? newCostNullable : product.costPrice)
+              ?.toStringAsFixed(2) ??
+          '',
+    );
+    final sellCtrl = TextEditingController(
+      text: (isCostPrice ? product.price : newValue).toStringAsFixed(2),
+    );
+    final qtyCtrl = TextEditingController();
+    final stockStr = product.stock == product.stock.roundToDouble()
+        ? product.stock.toInt().toString()
+        : product.stock.toStringAsFixed(2);
+    final fieldLabel = isCostPrice
+        ? (isSi ? 'ගත් මිල (Cost)' : 'Cost Price')
+        : (isSi ? 'විකුණුම් මිල (Price)' : 'Selling Price');
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.price_change_rounded, color: AppTheme.primaryBlue),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                isSi
+                    ? 'මිල වෙනස් කිරීම — තොග ඉතිරිව ඇත'
+                    : 'Price Changed — Remaining Stock Exists',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                product.name,
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$fieldLabel: ${Formatters.currency(oldValue)}  ➔  ${Formatters.currency(newValue)}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.primaryBlue,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isSi
+                          ? 'දැනට ඉතිරි තොගය: $stockStr ${product.unit}'
+                          : 'Remaining stock: $stockStr ${product.unit}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isSi
+                    ? 'පරණ තොගය පරණ මිලටම තබා අලුත් මිලට නව Batch එකක් හදන්නද, නැතිනම් දැනට ඇති සියලුම තොගයටම අලුත් මිල දාන්නද?'
+                    : 'Keep existing stock at the old price and create a New Batch at the new price, or update all existing stock to the new price?',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: costCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText:
+                            isSi ? 'ගත් මිල (Cost)' : 'Cost Price',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: sellCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText:
+                            isSi ? 'විකුණුම් මිල (Sell)' : 'Selling Price',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: qtyCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: isSi
+                      ? 'නව Batch එකේ තොග ප්‍රමාණය (අවශ්‍ය නම් පමණි)'
+                      : 'New Batch Stock Qty (optional if creating New Batch)',
+                  hintText: '0',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.sync_rounded, size: 17),
+            label: Text(
+              isSi ? 'සියල්ලටම අලුත් මිල' : 'Update All Stock',
+            ),
+            onPressed: () => Navigator.pop(ctx, 'update_all'),
+          ),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.layers_rounded, size: 17),
+            label: Text(
+              isSi ? 'අලුත් Batch එකක් හදන්න' : 'Create New Batch',
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryGreen,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, 'new_batch'),
+          ),
+        ],
+      ),
+    );
+
+    final finalCost = costCtrl.text.trim().isEmpty
+        ? null
+        : double.tryParse(costCtrl.text.trim());
+    final finalSell =
+        double.tryParse(sellCtrl.text.trim()) ?? product.price;
+    final enteredBatchQty = double.tryParse(qtyCtrl.text.trim()) ?? 0.0;
+    // Defer disposal until after the dialog pop transition completes to avoid
+    // "TextEditingController used after being disposed" in AnimatedDefaultTextStyle.
+    Future.delayed(const Duration(milliseconds: 450), () {
+      costCtrl.dispose();
+      sellCtrl.dispose();
+      qtyCtrl.dispose();
+    });
+
+    if (choice == null) return false;
+
+    if (finalSell < 0 || (finalCost != null && finalCost < 0)) {
+      _showError('Price cannot be negative');
+      return false;
+    }
+
+    if (choice == 'update_all') {
+      await _runSave(product.id, () async {
+        await productActions.updateProduct(
+          product.copyWith(
+            costPrice: finalCost ?? product.costPrice,
+            price: finalSell,
+          ),
+        );
+      });
+      return true;
+    }
+
+    // choice == 'new_batch'
+    await _runSave(product.id, () async {
+      final db = DatabaseService.instance;
+      final now = DateTime.now();
+
+      // If batch tracking wasn't enabled yet, preserve existing stock as OLD batch
+      if (!product.trackBatches && product.id != null) {
+        final oldBatch = ProductBatch(
+          branchId: product.branchId,
+          productId: product.id!,
+          batchNumber: 'OLD-${now.millisecondsSinceEpoch % 10000}',
+          barcode:
+              '${product.baseBarcode ?? product.id}-OLD-${now.millisecondsSinceEpoch % 1000}',
+          purchasePrice: product.costPrice,
+          sellingPrice: product.price,
+          stock: product.stock,
+          initialStock: product.stock,
+          purchaseDate: product.createdAt,
+          notes: 'Preserved existing stock at old price before price change',
+        );
+        await db.addProductBatch(oldBatch);
+        await productActions.updateProduct(product.copyWith(trackBatches: true));
+      }
+
+      if (product.id != null) {
+        final newBatch = ProductBatch(
+          branchId: product.branchId,
+          productId: product.id!,
+          batchNumber:
+              'B-${now.year % 100}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}',
+          barcode:
+              '${product.baseBarcode ?? product.id}-B${now.millisecondsSinceEpoch % 10000}',
+          purchasePrice: finalCost ?? product.costPrice,
+          sellingPrice: finalSell,
+          stock: enteredBatchQty > 0 ? enteredBatchQty : 0.0,
+          initialStock: enteredBatchQty > 0 ? enteredBatchQty : 0.0,
+          purchaseDate: now,
+          notes: 'Created from Excel View price update',
+        );
+        await db.addProductBatch(newBatch);
+        _expandedBatchProductIds.add(product.id!);
+        await _loadBatches();
+        ref.invalidate(productsProvider);
+      }
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isSi
+                ? 'නව Batch එක සාදන ලදී — පරණ තොගය පරණ මිලටම සුරැකුණා!'
+                : 'New batch created — existing stock preserved at old price!',
+          ),
+          backgroundColor: AppTheme.primaryGreen,
+        ),
+      );
+    }
+    return true;
   }
 
   Future<void> _runSave(int? productId, Future<void> Function() action) async {
@@ -652,18 +1030,27 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   Future<void> _archiveProduct(Product product) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Archive Product'),
-        content: Text('Are you sure you want to archive "${product.name}"?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Archive'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        return AlertDialog(
+          title: Text(isSi ? 'භාණ්ඩය ඉවත් කරන්නද?' : 'Archive Product'),
+          content: Text(isSi
+              ? 'ඔබට "${product.name}" තොග ලැයිස්තුවෙන් ඉවත් (Archive) කිරීමට අවශ්‍ය බව විශ්වාසද?'
+              : 'Are you sure you want to archive "${product.name}"?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.errorRed,
+                  foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(isSi ? 'ඉවත් කරන්න' : 'Archive'),
+            ),
+          ],
+        );
+      },
     );
 
     if (confirm == true && product.id != null) {
@@ -695,8 +1082,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
     // Column widths definition
     const double colSelectWidth = 46;
-    const double colNameWidth = 220;
-    const double colNameSinhalaWidth = 160;
+    const double colNameWidth = 240;
     const double colBarcodeWidth = 140;
     const double colCategoryWidth = 150;
     const double colStockWidth = 135;
@@ -710,7 +1096,6 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
     const double totalTableWidth = colSelectWidth +
         colNameWidth +
-        colNameSinhalaWidth +
         colBarcodeWidth +
         colCategoryWidth +
         colStockWidth +
@@ -790,12 +1175,6 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                         textPrimary: textPrimary,
                       ),
                       _buildSortableHeader(
-                        title: 'Sinhala Name',
-                        columnKey: 'nameSinhala',
-                        width: colNameSinhalaWidth,
-                        textPrimary: textPrimary,
-                      ),
-                      _buildSortableHeader(
                         title: posL10n.barcodeCol,
                         columnKey: 'barcode',
                         width: colBarcodeWidth,
@@ -815,7 +1194,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                         textPrimary: textPrimary,
                       ),
                       _buildSortableHeader(
-                        title: 'Min Stock',
+                        title: posL10n.isSi ? 'අවම තොගය' : 'Min Stock',
                         columnKey: 'minStock',
                         width: colMinStockWidth,
                         alignRight: true,
@@ -927,50 +1306,37 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                             final batch = row.batch;
                             final isSecondary = row.isSecondaryBatch;
                             if (isSecondary && batch != null) {
-                              return Container(
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? const Color(0xFF0F172A).withValues(alpha: 0.65)
-                                      : const Color(0xFFF3F4F6),
-                                  border: Border(
-                                    bottom: BorderSide(color: borderColor, width: 0.8),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    SizedBox(width: colSelectWidth),
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                                        child: Text(
-                                          '↳ ${product.name}  •  ${batch.barcode}  •  Batch: ${batch.batchNumber}  •  Qty: ${batch.stock}  •  Sell: Rs. ${(batch.sellingPrice ?? product.price).toStringAsFixed(2)}',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: isDark ? Colors.grey.shade500 : Colors.grey.shade600,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    TextButton.icon(
-                                      onPressed: () async {
-                                        final updated = await showDialog<bool>(
-                                          context: context,
-                                          builder: (_) => QuickEditBatchDialog(batch: batch),
-                                        );
-                                        if (updated == true) {
-                                          await _loadBatches();
-                                        }
-                                      },
-                                      icon: const Icon(Icons.edit_outlined, size: 15),
-                                      label: const Text('Edit Batch'),
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                ),
+                              return _buildAlignedChildBatchRow(
+                                product: product,
+                                batch: batch,
+                                isDark: isDark,
+                                borderColor: borderColor,
+                                textPrimary: textPrimary,
+                                textSecondary: textSecondary,
+                                colSelectWidth: colSelectWidth,
+                                colNameWidth: colNameWidth,
+                                colBarcodeWidth: colBarcodeWidth,
+                                colCategoryWidth: colCategoryWidth,
+                                colStockWidth: colStockWidth,
+                                colMinStockWidth: colMinStockWidth,
+                                colCostWidth: colCostWidth,
+                                colPriceWidth: colPriceWidth,
+                                colDiscountWidth: colDiscountWidth,
+                                colUnitWidth: colUnitWidth,
+                                colTaxWidth: colTaxWidth,
+                                colActionsWidth: colActionsWidth,
                               );
                             }
+                        final productBatches = product.id != null
+                            ? (_batchesByProductId[product.id!] ?? const <ProductBatch>[])
+                            : const <ProductBatch>[];
+                        final hasBatchTree = product.trackBatches ||
+                            productBatches.length > 1;
+                        final isBatchExpanded = product.id != null &&
+                            _expandedBatchProductIds.contains(product.id!);
+                        final double totalBatchStock = hasBatchTree
+                            ? productBatches.fold<double>(0.0, (s, b) => s + b.stock)
+                            : product.stock;
                         final isSelected = widget.selectedProductIds.contains(product.id);
                         final isSaving = _savingProductIds.contains(product.id);
 
@@ -1033,40 +1399,85 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                                     ),
                                     const SizedBox(width: 8),
                                     Expanded(
-                                      child: Text(
-                                        product.name,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: textPrimary,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              product.name,
+                                              style: GoogleFonts.inter(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: textPrimary,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          if (hasBatchTree) ...[
+                                            const SizedBox(width: 4),
+                                            InkWell(
+                                              onTap: () {
+                                                if (product.id == null) return;
+                                                setState(() {
+                                                  if (isBatchExpanded) {
+                                                    _expandedBatchProductIds
+                                                        .remove(product.id!);
+                                                  } else {
+                                                    _expandedBatchProductIds
+                                                        .add(product.id!);
+                                                  }
+                                                });
+                                              },
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.purple
+                                                      .withValues(alpha: 0.14),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color: Colors.purple
+                                                        .withValues(alpha: 0.35),
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      productBatches.isNotEmpty
+                                                          ? '${productBatches.length} Batches'
+                                                          : 'Batches',
+                                                      style: const TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        color: Colors.purple,
+                                                      ),
+                                                    ),
+                                                    Icon(
+                                                      isBatchExpanded
+                                                          ? Icons
+                                                              .arrow_drop_down_rounded
+                                                          : Icons
+                                                              .arrow_right_rounded,
+                                                      size: 14,
+                                                      color: Colors.purple,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                   ],
-                                ),
-                              ),
-
-                              // Sinhala Name (Editable)
-                              _buildInteractiveCell(
-                                rowIndex: rowIndex,
-                                colIndex: ExcelColumns.nameSinhala,
-                                width: colNameSinhalaWidth,
-                                isSaving: isSaving,
-                                activeBorderColor: activeBorderColor,
-                                child: Text(
-                                  product.nameSinhala?.isNotEmpty == true
-                                      ? product.nameSinhala!
-                                      : '—',
-                                  style: GoogleFonts.notoSansSinhala(
-                                    fontSize: 12.5,
-                                    color: product.nameSinhala?.isNotEmpty == true
-                                        ? textPrimary
-                                        : textSecondary,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
 
@@ -1099,16 +1510,47 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                                 textSecondary: textSecondary,
                               ),
 
-                              // Current Stock (Editable with status pill)
-                              _buildInteractiveCell(
-                                rowIndex: rowIndex,
-                                colIndex: ExcelColumns.stock,
-                                width: colStockWidth,
-                                isSaving: isSaving,
-                                alignRight: true,
-                                activeBorderColor: activeBorderColor,
-                                child: _buildStockDisplay(product),
-                              ),
+                              // Current Stock (Total summary when batch-tracked, Editable otherwise)
+                              hasBatchTree
+                                  ? _buildDataCell(
+                                      width: colStockWidth,
+                                      child: Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Tooltip(
+                                          message: posL10n.isSi
+                                              ? 'Batches වල මුළු එකතුව (පහත Batch පේළි වලින් වෙනස් කරන්න)'
+                                              : 'Total of all batches (edit individual batch rows below)',
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.primaryBlue
+                                                  .withValues(alpha: 0.10),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '${posL10n.isSi ? "මුළු:" : "Total:"} ${Formatters.number(totalBatchStock)} ${product.unit}',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: AppTheme.primaryBlue,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : _buildInteractiveCell(
+                                      rowIndex: rowIndex,
+                                      colIndex: ExcelColumns.stock,
+                                      width: colStockWidth,
+                                      isSaving: isSaving,
+                                      alignRight: true,
+                                      activeBorderColor: activeBorderColor,
+                                      child: _buildStockDisplay(product),
+                                    ),
 
                               // Minimum Stock (Editable)
                               _buildInteractiveCell(
@@ -1567,6 +2009,195 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       return product.calculatedStock;
     }
     return product.stock;
+  }
+
+  Widget _buildAlignedChildBatchRow({
+    required Product product,
+    required ProductBatch batch,
+    required bool isDark,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required double colSelectWidth,
+    required double colNameWidth,
+    required double colBarcodeWidth,
+    required double colCategoryWidth,
+    required double colStockWidth,
+    required double colMinStockWidth,
+    required double colCostWidth,
+    required double colPriceWidth,
+    required double colDiscountWidth,
+    required double colUnitWidth,
+    required double colTaxWidth,
+    required double colActionsWidth,
+  }) {
+    final rowBg = isDark
+        ? const Color(0xFF0F172A).withValues(alpha: 0.72)
+        : const Color(0xFFF1F5F9);
+    final costVal = batch.purchasePrice ?? product.costPrice;
+    final sellVal = batch.sellingPrice ?? product.price;
+    final stockColor = batch.stock <= 0
+        ? AppTheme.errorRed
+        : AppTheme.primaryGreen;
+
+    Future<void> openQuickEdit() async {
+      final updated = await showDialog<bool>(
+        context: context,
+        builder: (_) => QuickEditBatchDialog(batch: batch),
+      );
+      if (updated == true) {
+        await _loadBatches();
+        ref.invalidate(productsProvider);
+      }
+    }
+
+    Future<void> openBatchList() async {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => BatchListScreen(product: product)),
+      );
+      await _loadBatches();
+      ref.invalidate(productsProvider);
+    }
+
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: rowBg,
+        border: Border(
+          bottom: BorderSide(color: borderColor, width: 0.8),
+        ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(width: colSelectWidth),
+          // Batch Name / Number aligned under Name column
+          _buildDataCell(
+            width: colNameWidth,
+            child: InkWell(
+              onTap: openBatchList,
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  const Icon(Icons.subdirectory_arrow_right_rounded,
+                      size: 16, color: Colors.purple),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Batch: ${batch.batchNumber}',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: textPrimary,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Batch Barcode aligned under Barcode column
+          _buildDataCell(
+            width: colBarcodeWidth,
+            child: Text(
+              batch.barcode,
+              style: GoogleFonts.jetBrainsMono(
+                  fontSize: 11.5, color: textSecondary),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          // Expiry aligned under Category column
+          _buildDataCell(
+            width: colCategoryWidth,
+            child: Text(
+              batch.expiryDate != null
+                  ? 'Exp: ${batch.expiryDate!.year}-${batch.expiryDate!.month.toString().padLeft(2, '0')}-${batch.expiryDate!.day.toString().padLeft(2, '0')}'
+                  : '—',
+              style: TextStyle(fontSize: 11.5, color: textSecondary),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          // Batch Stock aligned under Stock column (click to edit)
+          _buildDataCell(
+            width: colStockWidth,
+            child: InkWell(
+              onTap: openQuickEdit,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '${Formatters.number(batch.stock)} ${product.unit}',
+                  style: GoogleFonts.inter(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: stockColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(width: colMinStockWidth),
+          // Batch Cost aligned under Cost column (click to edit)
+          _buildDataCell(
+            width: colCostWidth,
+            child: InkWell(
+              onTap: openQuickEdit,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  costVal != null
+                      ? Formatters.number(costVal, decimalPlaces: 2)
+                      : '—',
+                  style: GoogleFonts.inter(
+                      fontSize: 12, color: textSecondary),
+                ),
+              ),
+            ),
+          ),
+          // Batch Selling Price aligned under Sell Price column (click to edit)
+          _buildDataCell(
+            width: colPriceWidth,
+            child: InkWell(
+              onTap: openQuickEdit,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  Formatters.number(sellVal, decimalPlaces: 2),
+                  style: GoogleFonts.inter(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(width: colDiscountWidth + colUnitWidth + colTaxWidth),
+          // Edit Batch / Open Batches actions
+          _buildDataCell(
+            width: colActionsWidth,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: openQuickEdit,
+                  icon: const Icon(Icons.edit_outlined, size: 14),
+                  label: Text(
+                      ref.read(settingsProvider).languageCode == 'si'
+                          ? 'වෙනස්'
+                          : 'Edit',
+                      style: const TextStyle(fontSize: 11.5)),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 30),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildStockDisplay(Product product) {

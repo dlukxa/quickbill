@@ -644,13 +644,24 @@ class DesktopAuthService {
       setTimeout(() => { try { window.close(); } catch (_) {} }, 1500);
     }
 
+    function formatAuthError(err) {
+      const code = (err && err.code) ? err.code : "";
+      if (code === "auth/internal-error") {
+        return "Chrome හි Third-Party Cookies අවහිර කර ඇත (auth/internal-error). " +
+          "විසඳුම: (1) Chrome address bar එකේ ඇති Eye/Cookie icon එක ඔබා Third-party cookies Allow කර නැවත උත්සාහ කරන්න, " +
+          "හෝ (2) QuickBill App එකේ Email & Password වලින් Login වන්න.";
+      }
+      return "Google Login අසාර්ථක විය: " + ((err && err.message) ? err.message : err);
+    }
+
     // Handle redirect fallback result if returning from Google redirect
     getRedirectResult(auth).then(async (res) => {
       if (res && res.user) {
+        sessionStorage.removeItem("qb_redirect_tried");
         await sendResultToDesktop(res);
       }
     }).catch((err) => {
-      showStatus("err", "Google Login දෝෂයක්: " + (err.message || err));
+      showStatus("err", formatAuthError(err));
       btn.disabled = false;
     });
 
@@ -659,15 +670,25 @@ class DesktopAuthService {
       showStatus("info", "Google ගිණුම තෝරන කවුළුව විවෘත වෙමින් පවතී...");
       try {
         const result = await signInWithPopup(auth, provider);
+        sessionStorage.removeItem("qb_redirect_tried");
         await sendResultToDesktop(result);
       } catch (err) {
-        if (err && err.code === "auth/popup-blocked") {
-          showStatus("info", "Popup අවහිර වී ඇත — Direct Google Login වෙත යොමු වෙමින්...");
-          await signInWithRedirect(auth, provider);
-          return;
+        const code = (err && err.code) ? err.code : "";
+        if (code === "auth/popup-blocked" ||
+            (code === "auth/internal-error" && !sessionStorage.getItem("qb_redirect_tried"))) {
+          sessionStorage.setItem("qb_redirect_tried", "1");
+          showStatus("info", "Direct Google Login වෙත ස්වයංක්‍රීයව යොමු වෙමින්...");
+          try {
+            await signInWithRedirect(auth, provider);
+            return;
+          } catch (redirErr) {
+            btn.disabled = false;
+            showStatus("err", formatAuthError(redirErr));
+            return;
+          }
         }
         btn.disabled = false;
-        showStatus("err", "Google Login අසාර්ථක විය: " + (err.message || err));
+        showStatus("err", formatAuthError(err));
       }
     });
 

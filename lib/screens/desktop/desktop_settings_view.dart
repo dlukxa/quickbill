@@ -1164,11 +1164,179 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
 
             // Automation toggles
             SwitchListTile(
-              title: const Text('Auto-Print Receipt on Sale Complete', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Automatically triggers receipt print as soon as payment is confirmed'),
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'බිල අවසන් වූ සැණින් Auto-Print කරන්න'
+                    : 'Auto-Print Receipt on Sale Complete',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'ගෙවීම තහවුරු කළ ගමන් සෑම බිලක්ම ස්වයංක්‍රීයව print වේ'
+                    : 'Automatically triggers receipt print as soon as payment is confirmed',
+              ),
               value: settings.autoPrintReceipt,
               onChanged: (val) => notifier.updateAutoPrintReceipt(val),
             ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'බිල අවසන් කළ පසු "Sale Completed / Print" Popup එක මඟහරින්න (Fast Mode)'
+                    : 'Skip "Sale Completed" Popup After Checkout (Fast Mode)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'Auto-Print ON නම් කෙලින්ම print වී අලුත් බිලට යයි — print screen එකට යන්න ඕන නෑ'
+                    : 'Goes straight to a fresh bill after payment (prints silently if Auto-Print is ON)',
+              ),
+              value: settings.skipPostSaleDialog,
+              onChanged: (val) => notifier.updateSkipPostSaleDialog(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'POS Cart හි "⚡ ඉක්මන් Cash (බිල Print නැතිව)" Button එක පෙන්වන්න'
+                    : 'Show "Quick Cash (No Bill)" Express Button in POS Cart',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'කුඩා බිල් print නොකර 1-click එකෙන් Cash complete කරන්න'
+                    : 'Allows 1-tap cash checkout without printing or popup',
+              ),
+              value: settings.showQuickCashNoBillButton,
+              onChanged: (val) => notifier.updateShowQuickCashNoBillButton(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'POS Cart උඩින් කුඩා මුදල් Buttons (Quick Price Chips) පෙන්වන්න'
+                    : 'Show 1-Tap Quick Price Chips in POS Cart',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'ටොෆි/අයිස්ක්‍රීම් වැනි කුඩා මිල ගණන් 1-tap එකෙන් Cart එකට දාන්න'
+                    : 'Show customizable small amount buttons above the POS cart',
+              ),
+              value: settings.showQuickItemChips,
+              onChanged: (val) => notifier.updateShowQuickItemChips(val),
+            ),
+            if (settings.showQuickItemChips)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            settings.languageCode == 'si'
+                                ? 'දැනට ඇති ගණන්:'
+                                : 'Active Chips:',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          for (final amt in settings.quickItemAmounts)
+                            Chip(
+                              label: Text(
+                                'Rs.$amt',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.edit_rounded, size: 16),
+                      label: Text(
+                        settings.languageCode == 'si'
+                            ? 'ගණන් වෙනස් කරන්න'
+                            : 'Customize Amounts',
+                      ),
+                      onPressed: () async {
+                        final ctrl = TextEditingController(
+                          text: settings.quickItemAmounts.join(', '),
+                        );
+                        final isSi = settings.languageCode == 'si';
+                        final saved = await showDialog<List<int>>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: Text(
+                              isSi
+                                  ? 'කුඩා මුදල් Buttons වෙනස් කරන්න'
+                                  : 'Customize Quick Price Chips',
+                            ),
+                            content: SizedBox(
+                              width: 380,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isSi
+                                        ? 'කැමති මුදල් ගණන් කොමා (,) වලින් වෙන් කර ලියන්න (උදා: 5, 10, 20, 50):'
+                                        : 'Enter amounts separated by commas (e.g. 5, 10, 20, 50):',
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: ctrl,
+                                    autofocus: true,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      hintText: '5, 10, 20, 50',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dCtx, const [5, 10, 20, 50]),
+                                child: Text(isSi ? 'Default (5,10,20,50)' : 'Reset Default'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx),
+                                child: Text(isSi ? 'අවලංගු' : 'Cancel'),
+                              ),
+                              ElevatedButton(
+                                onPressed: () {
+                                  final parsed = ctrl.text
+                                      .split(RegExp(r'[,\s]+'))
+                                      .map((e) => int.tryParse(e.trim()))
+                                      .whereType<int>()
+                                      .where((v) => v > 0)
+                                      .toSet()
+                                      .toList();
+                                  Navigator.pop(dCtx, parsed);
+                                },
+                                child: Text(isSi ? 'Save කරන්න' : 'Save'),
+                              ),
+                            ],
+                          ),
+                        );
+                        ctrl.dispose();
+                        if (saved != null && saved.isNotEmpty) {
+                          await notifier.updateQuickItemAmounts(saved);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
             SwitchListTile(
               title: const Text('Auto-Open Cash Drawer on Cash Payment', style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: const Text('Opens the cash drawer once when you select/enter the cash amount given (or when completing a cash sale)'),

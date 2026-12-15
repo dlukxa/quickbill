@@ -6,6 +6,7 @@ import '../../providers/report_provider.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/animate_in.dart';
+import '../../widgets/report_period_bar.dart';
 
 class ProfitLossScreen extends ConsumerWidget {
   const ProfitLossScreen({super.key});
@@ -19,10 +20,15 @@ class ProfitLossScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: Text(l10n.profitLossStatement)),
       body: profitLossAsync.when(
-        data: (data) => ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            _buildPeriodBanner(context, dateRange),
+        data: (data) => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                const ReportPeriodBar(),
+                const SizedBox(height: 16),
+                _buildPeriodBanner(context, dateRange),
             const SizedBox(height: 20),
             
             AnimateIn(
@@ -109,6 +115,8 @@ class ProfitLossScreen extends ConsumerWidget {
             ),
           ],
         ),
+          ),
+        ),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Error: $e')),
       ),
@@ -117,10 +125,11 @@ class ProfitLossScreen extends ConsumerWidget {
 
   Widget _buildPeriodBanner(BuildContext context, ReportDateRange range) {
     final l10n = AppLocalizations.of(context)!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
+        color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.grey.shade100,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Center(

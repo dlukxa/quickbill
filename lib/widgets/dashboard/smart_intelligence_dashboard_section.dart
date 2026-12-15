@@ -32,7 +32,55 @@ class SmartIntelligenceDashboardSection extends ConsumerWidget {
     final textSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
 
     return bundleAsync.when(
-      loading: () => const SizedBox.shrink(),
+      loading: () => Container(
+        width: double.infinity,
+        height: 248,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 240,
+              height: 16,
+              decoration: BoxDecoration(
+                color: textSecondary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              height: 64,
+              decoration: BoxDecoration(
+                color: textSecondary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Expanded(
+              child: Row(
+                children: List.generate(
+                  3,
+                  (i) => Expanded(
+                    child: Container(
+                      margin: EdgeInsets.only(right: i < 2 ? 12 : 0),
+                      decoration: BoxDecoration(
+                        color: textSecondary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
       error: (_, __) => const SizedBox.shrink(),
       data: (bundle) {
         final insights = isSi ? bundle.briefing.insightsSi : bundle.briefing.insightsEn;
@@ -416,7 +464,11 @@ class SmartIntelligenceDashboardSection extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  w.hasAlerts ? '${w.totalFlaggedEvents}' : 'OK',
+                  w.hasAlerts
+                      ? (isSi
+                          ? 'සිදුවීම් ${w.totalFlaggedEvents}'
+                          : '${w.totalFlaggedEvents} events')
+                      : 'OK',
                   style: GoogleFonts.inter(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,

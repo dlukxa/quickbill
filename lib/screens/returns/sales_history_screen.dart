@@ -10,7 +10,8 @@ import '../../providers/employee_provider.dart';
 import '../../services/sync_service.dart';
 
 class SalesHistoryScreen extends ConsumerStatefulWidget {
-  const SalesHistoryScreen({super.key});
+  final String? initialSearchQuery;
+  const SalesHistoryScreen({super.key, this.initialSearchQuery});
 
   @override
   ConsumerState<SalesHistoryScreen> createState() => _SalesHistoryScreenState();
@@ -24,6 +25,12 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialSearchQuery != null &&
+        widget.initialSearchQuery!.trim().isNotEmpty) {
+      final q = widget.initialSearchQuery!.trim();
+      _searchController.text = q;
+      _searchQuery = q;
+    }
     // Trigger lazy loading of historical sales data
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _fetchHistoricalSales();

@@ -38,7 +38,10 @@ import '../../widgets/pos/shift_close_z_report_dialog.dart';
 import '../../widgets/pos/owner_pin_dialog.dart';
 import '../../widgets/pos/quick_return_exchange_dialog.dart';
 import '../../widgets/pos/cash_in_out_dialog.dart';
+import '../../widgets/pos/missing_items_dialog.dart';
+import '../../widgets/hover_highlight.dart';
 import '../../widgets/pos/keyboard_shortcuts_dialog.dart';
+import '../../services/missing_items_service.dart';
 import '../../services/loyalty_points_service.dart';
 import '../../services/pos_sound_service.dart';
 import '../../utils/tax_calculator.dart';
@@ -112,11 +115,112 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   bool _isWholesaleMode = false; // Retail vs Wholesale price mode toggle
 
   // View Options (Grid vs List, Column count)
+  bool _isQuickCashProcessing = false;
+  double _cartPanelWidth = 340.0;
+  bool _isDraggingSplitter = false;
   String _viewMode = 'grid'; // 'grid' | 'list'
   int _gridColumns = 5; // 3, 4, 5, 6
   int _listColumns = 1; // 1, 2
   List<String> _quickPinCategoryOrder = [];
   String? _selectedSwapCategory;
+  final GlobalKey _cartHeaderKey = GlobalKey();
+  final ScrollController _catalogScrollCtrl = ScrollController();
+  final ScrollController _cartScrollCtrl = ScrollController();
+  bool _showCartScrollDown = false;
+  bool _hideUpsellStrip = false;
+  List<Product>? _cachedPosProducts;
+  static const int _catalogPageSize = 40;
+  int _visibleCatalogLimit = 40;
+  int _lastFilteredTotal = 0;
+
+  void _triggerFlyToCart(BuildContext itemCtx, String label, Color color) {
+    final overlay = Overlay.maybeOf(context);
+    final itemBox = itemCtx.findRenderObject() as RenderBox?;
+    final cartBox =
+        _cartHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (overlay == null ||
+        itemBox == null ||
+        cartBox == null ||
+        !itemBox.hasSize ||
+        !cartBox.hasSize) {
+      return;
+    }
+
+    final start =
+        itemBox.localToGlobal(itemBox.size.center(Offset.zero));
+    final end = cartBox.localToGlobal(cartBox.size.center(Offset.zero));
+
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => Positioned.fill(
+        child: IgnorePointer(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 340),
+            curve: Curves.easeInOutCubic,
+            onEnd: () {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (entry.mounted) entry.remove();
+              });
+            },
+            builder: (_, t, __) {
+              // Parabolic arc upward slightly before dropping into cart
+              final x = start.dx + (end.dx - start.dx) * t;
+              final arcLift = -42.0 * (4.0 * t * (1.0 - t));
+              final y = start.dy + (end.dy - start.dy) * t + arcLift;
+              final scale = 1.0 - (0.45 * t);
+              final opacity = t < 0.78 ? 1.0 : ((1.0 - t) / 0.22).clamp(0.0, 1.0);
+
+              return Stack(
+                children: [
+                  Positioned(
+                    left: x - 55,
+                    top: y - 16,
+                    child: Opacity(
+                      opacity: opacity,
+                      child: Transform.scale(
+                        scale: scale,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            constraints: const BoxConstraints(maxWidth: 130),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: color,
+                              borderRadius: BorderRadius.circular(20),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: color.withValues(alpha: 0.45),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              '+ $label',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    overlay.insert(entry);
+  }
 
   // ─── Barcode Scanner (Keyboard Capture & Sequential Queue) ────────────────
   // USB/BT scanners send keystrokes very fast then press Enter or Tab.
@@ -134,7 +238,33 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   void initState() {
     super.initState();
     _loadViewPreferences();
+    _catalogScrollCtrl.addListener(_onCatalogScroll);
+    _cartScrollCtrl.addListener(_onCartScroll);
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+  }
+
+  void _onCartScroll() {
+    if (!_cartScrollCtrl.hasClients) return;
+    final pos = _cartScrollCtrl.position;
+    final shouldShow = pos.maxScrollExtent > 12 &&
+        pos.pixels < pos.maxScrollExtent - 24;
+    if (shouldShow != _showCartScrollDown && mounted) {
+      setState(() => _showCartScrollDown = shouldShow);
+    }
+  }
+
+  void _onCatalogScroll() {
+    if (!_catalogScrollCtrl.hasClients) return;
+    if (_catalogScrollCtrl.position.pixels >=
+        _catalogScrollCtrl.position.maxScrollExtent - 320) {
+      if (_visibleCatalogLimit < _lastFilteredTotal) {
+        setState(() {
+          _visibleCatalogLimit =
+              (_visibleCatalogLimit + _catalogPageSize)
+                  .clamp(0, _lastFilteredTotal);
+        });
+      }
+    }
   }
 
   Future<void> _loadViewPreferences() async {
@@ -144,6 +274,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         _viewMode = prefs.getString('desktop_pos_view_mode') ?? 'grid';
         _gridColumns = prefs.getInt('desktop_pos_grid_columns') ?? 5;
         _listColumns = prefs.getInt('desktop_pos_list_columns') ?? 1;
+        _cartPanelWidth =
+            (prefs.getDouble('desktop_pos_cart_width') ?? 340.0).clamp(280.0, 680.0);
         _quickPinCategoryOrder =
             prefs.getStringList('desktop_quick_pin_category_order') ?? [];
       });
@@ -174,6 +306,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _catalogScrollCtrl.dispose();
+    _cartScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -431,6 +565,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
             name: name,
             price: price,
             quantity: qty,
+          );
+          final branchId = ref.read(currentBranchIdProvider);
+          MissingItemsService.instance.recordUnlistedItem(
+            branchId: branchId,
+            name: name,
+            price: price,
+            soldQty: qty,
           );
           _showBarcodeSnack('✓ Added "$name" (${qty.toInt()}x Rs. ${price.toStringAsFixed(2)}) to cart');
         },
@@ -768,14 +909,190 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         actionLabel: '+ Register Product',
         onAction: () => _openAddProduct(initialBarcode: result.barcode),
       );
+    } else if (result.product != null &&
+        !result.message.toLowerCase().contains('expired') &&
+        mounted) {
+      // Product exists in DB, but stock is 0: offer 1-step Quick Restock & Bill
+      PosSoundService.instance.playError();
+      await _showQuickRestockAndBillDialog(
+        result.product!,
+        requestedQty: effectiveQty,
+      );
     } else {
       PosSoundService.instance.playError();
       _showBarcodeSnack(result.message, isError: true);
     }
   }
 
+  Future<void> _showQuickRestockAndBillDialog(
+    Product product, {
+    double requestedQty = 1.0,
+  }) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final qtyCtrl = TextEditingController(
+      text: requestedQty > 1 ? requestedQty.toInt().toString() : '10',
+    );
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> submit() async {
+            final addedQty = double.tryParse(qtyCtrl.text.trim()) ?? 0.0;
+            if (addedQty <= 0 || product.id == null) return;
+            setDialogState(() => saving = true);
+            try {
+              if (product.trackBatches) {
+                final batch = ProductBatch(
+                  branchId: product.branchId,
+                  productId: product.id!,
+                  batchNumber: ProductBatch.generateBatchNumber('BAT', DateTime.now()),
+                  barcode: product.baseBarcode ?? '${product.id}',
+                  stock: addedQty,
+                  initialStock: addedQty,
+                  purchaseDate: DateTime.now(),
+                  purchasePrice: product.costPrice ?? 0.0,
+                  sellingPrice: product.price,
+                  notes: 'Quick restock from POS scan',
+                );
+                await DatabaseService.instance.addProductBatch(batch);
+                await DatabaseService.instance.adjustStock(
+                  productId: product.id!,
+                  branchId: product.branchId,
+                  quantityChange: addedQty,
+                  notes: 'Quick restock from POS scan',
+                );
+              } else {
+                await ref.read(productActionsProvider).adjustStock(
+                      productId: product.id!,
+                      quantityChange: addedQty,
+                      notes: 'Quick restock from POS scan',
+                    );
+              }
+
+              ref.invalidate(productsProvider);
+              ref.invalidate(lowStockProductsProvider);
+
+              final refreshed = await DatabaseService.instance.getProductById(product.id!) ??
+                  product.copyWith(stock: product.stock + addedQty);
+
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                if (refreshed.trackBatches) {
+                  await _onProductSelected(refreshed, isDark);
+                } else {
+                  ref.read(cartProvider.notifier).addProduct(
+                        refreshed,
+                        quantity: requestedQty,
+                        customPrice: _activeWholesaleOverride(refreshed),
+                      );
+                  PosSoundService.instance.playSuccess();
+                  _showBarcodeSnack(
+                    isSi
+                        ? '✓ ${refreshed.sinhalaOrName} (+${Formatters.quantity(addedQty)}) තොගයට දමා බිලට ගත්තා'
+                        : '✓ Restocked ${refreshed.sinhalaOrName} (+${Formatters.quantity(addedQty)}) & added to bill',
+                  );
+                }
+              }
+            } catch (e) {
+              setDialogState(() => saving = false);
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.errorRed),
+                );
+              }
+            }
+          }
+
+          return AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                const Icon(Icons.inventory_rounded, color: Color(0xFFF59E0B), size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isSi ? 'තොගය 0යි — දැන් Stock දාලා බිලට ගන්නද?' : 'Stock is 0 — Quick Restock & Bill',
+                    style: GoogleFonts.notoSansSinhala(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 390,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${product.sinhalaOrName} (${Formatters.currency(product.price)})',
+                    style: GoogleFonts.notoSansSinhala(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryGreen,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: qtyCtrl,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    onSubmitted: (_) => saving ? null : submit(),
+                    decoration: InputDecoration(
+                      labelText: isSi
+                          ? 'දැන් එකතු කරන තොග ගණන (${product.unit})'
+                          : 'Quantity to Add (${product.unit})',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx),
+                child: Text(isSi ? 'අවලංගු' : 'Cancel'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryGreen,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: saving ? null : submit,
+                icon: saving
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.add_shopping_cart_rounded, size: 17),
+                label: Text(
+                  isSi ? 'Stock දාලා බිලට ගන්න (Enter)' : 'Restock & Add (Enter)',
+                  style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    // Defer disposal until after the dialog pop transition completes.
+    Future.delayed(const Duration(milliseconds: 450), () {
+      qtyCtrl.dispose();
+    });
+  }
+
   Future<void> _openScanMultiplierDialog() async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
     final customCtrl = TextEditingController(
       text: _scanMultiplier > 1 ? _scanMultiplier.toInt().toString() : '',
     );
@@ -791,12 +1108,14 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
             children: [
               const Icon(Icons.close_fullscreen_rounded, color: Colors.amber, size: 20),
               const SizedBox(width: 8),
-              Text(
-                'Scan Quantity Multiplier',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: textColor,
+              Expanded(
+                child: Text(
+                  isSi ? 'බාර්කෝඩ් Scan ගුණකය (Qty)' : 'Scan Quantity Multiplier',
+                  style: GoogleFonts.notoSansSinhala(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: textColor,
+                  ),
                 ),
               ),
             ],
@@ -808,8 +1127,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Select multiplier for your next barcode scan (or type e.g. 5* in the search box):',
-                  style: GoogleFonts.inter(
+                  isSi
+                      ? 'ඊළඟ බාර්කෝඩ් scan එකේදී එකතු විය යුතු ගණන තෝරන්න (හෝ Search එකේ 5* ලෙස ටයිප් කරන්න):'
+                      : 'Select multiplier for your next barcode scan (or type e.g. 5* in the search box):',
+                  style: GoogleFonts.notoSansSinhala(
                     fontSize: 12,
                     color: isDark ? Colors.white70 : Colors.black54,
                   ),
@@ -835,7 +1156,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   autofocus: true,
                   style: TextStyle(color: textColor),
                   decoration: InputDecoration(
-                    labelText: 'Custom Multiplier (e.g. 15)',
+                    labelText: isSi ? 'වෙනත් ගණනක් (උදා: 15)' : 'Custom Multiplier (e.g. 15)',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     isDense: true,
                   ),
@@ -852,7 +1173,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, 1.0),
-              child: const Text('Reset (×1)'),
+              child: Text(isSi ? 'මුල් ගණන (×1)' : 'Reset (×1)'),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
@@ -863,13 +1184,16 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 final n = double.tryParse(customCtrl.text.trim());
                 Navigator.pop(ctx, (n != null && n >= 1 && n <= 9999) ? n : _scanMultiplier);
               },
-              child: const Text('Apply'),
+              child: Text(isSi ? 'යොදන්න (Apply)' : 'Apply'),
             ),
           ],
         );
       },
     );
-    customCtrl.dispose();
+    // Defer disposal until after the dialog pop transition completes.
+    Future.delayed(const Duration(milliseconds: 450), () {
+      customCtrl.dispose();
+    });
     if (selected != null && mounted) {
       setState(() => _scanMultiplier = selected);
     }
@@ -1610,13 +1934,79 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         children: [
           _buildTopBar(currentEmployee, isOwner, isDark),
           Expanded(
-            child: Row(
-              children: [
-                Expanded(flex: 7, child: _buildProductPanel(isDark)),
-                SizedBox(width: 340, child: _buildCartPanel(isDark)),
-                if (_showCashierPanel && isOwner)
-                  SizedBox(width: 320, child: _buildCashierPanel(isDark)),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cashierWidth = (_showCashierPanel && isOwner) ? 320.0 : 0.0;
+                final maxAllowedCart =
+                    (constraints.maxWidth - cashierWidth - 420.0).clamp(280.0, 720.0);
+                final effectiveCartWidth = _cartPanelWidth.clamp(280.0, maxAllowedCart);
+
+                return Row(
+                  children: [
+                    Expanded(child: _buildProductPanel(isDark)),
+                    // Draggable Split-Pane Divider between Product Catalog & Cart
+                    Tooltip(
+                      message: PosL10n.of(settings.languageCode).isSi
+                          ? 'ඇදලා ප්‍රමාණය වෙනස් කරන්න (Double-click = Reset)'
+                          : 'Drag to resize panels (Double-click to reset)',
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.resizeColumn,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragStart: (_) =>
+                              setState(() => _isDraggingSplitter = true),
+                          onHorizontalDragUpdate: (details) {
+                            setState(() {
+                              _cartPanelWidth =
+                                  (_cartPanelWidth - details.delta.dx)
+                                      .clamp(280.0, maxAllowedCart);
+                            });
+                          },
+                          onHorizontalDragEnd: (_) async {
+                            setState(() => _isDraggingSplitter = false);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setDouble(
+                                'desktop_pos_cart_width', _cartPanelWidth);
+                          },
+                          onDoubleTap: () async {
+                            setState(() => _cartPanelWidth = 340.0);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setDouble(
+                                'desktop_pos_cart_width', 340.0);
+                          },
+                          child: Container(
+                            width: 8,
+                            color: _isDraggingSplitter
+                                ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                                : Colors.transparent,
+                            child: Center(
+                              child: Container(
+                                width: _isDraggingSplitter ? 3 : 2,
+                                height: _isDraggingSplitter ? 64 : 40,
+                                decoration: BoxDecoration(
+                                  color: _isDraggingSplitter
+                                      ? const Color(0xFF10B981)
+                                      : (isDark
+                                          ? Colors.white.withValues(alpha: 0.14)
+                                          : const Color(0xFFCBD5E1)),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: effectiveCartWidth,
+                      child: _buildCartPanel(isDark),
+                    ),
+                    if (_showCashierPanel && isOwner)
+                      SizedBox(width: 320, child: _buildCashierPanel(isDark)),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1892,6 +2282,9 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                           case 'cash_in_out':
                             CashInOutDialog.show(context);
                             break;
+                          case 'missing_items':
+                            MissingItemsDialog.show(context);
+                            break;
                           case 'return':
                             QuickReturnExchangeDialog.show(context);
                             break;
@@ -1925,6 +2318,16 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                               const Icon(Icons.swap_vert_rounded, size: 18, color: AppTheme.primaryGreen),
                               const SizedBox(width: 10),
                               Text(l10n.isSi ? 'ලාච්චු මුදල් (Cash In/Out)' : 'Cash In / Cash Out'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'missing_items',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.playlist_add_check_rounded, size: 18, color: Color(0xFFF59E0B)),
+                              const SizedBox(width: 10),
+                              Text(l10n.isSi ? 'නැතිව විකුණපු භාණ්ඩ (F4 Log)' : 'Unlisted Sold Items (F4 Log)'),
                             ],
                           ),
                         ),
@@ -2496,16 +2899,45 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
             ),
           ),
           Expanded(
-            child: productsAsync.when(
-              data: (products) {
+            child: Builder(
+              builder: (context) {
+                final liveProducts = productsAsync.valueOrNull;
+                if (liveProducts != null) {
+                  _cachedPosProducts = liveProducts;
+                }
+                final products = liveProducts ?? _cachedPosProducts;
+                if (products == null) {
+                  if (productsAsync.hasError) {
+                    return Center(
+                      child: Text(
+                        'Error loading products',
+                        style: GoogleFonts.inter(color: Colors.red),
+                      ),
+                    );
+                  }
+                  return const Center(child: CircularProgressIndicator());
+                }
                 final nonDeleted = products.where((p) => p.deleted != true).toList();
-                // Hide 0-stock products from POS screen (still visible in Inventory)
+                // Hide 0-stock products from default POS catalog, but when searching
+                // show them as disabled/dimmed cards so staff know they exist in Inventory
+                // and can 1-click restock & bill them.
                 final posInStock = nonDeleted
                     .where((p) => p.type != 'product' || p.calculatedStock > 0)
                     .toList();
-                final filtered = _searchQuery.isEmpty
-                    ? posInStock
-                    : SinhalaSearchService.filterAndRank(posInStock, _searchQuery);
+                final List<Product> filtered;
+                if (_searchQuery.isEmpty) {
+                  filtered = posInStock;
+                } else {
+                  final rawMatches =
+                      SinhalaSearchService.filterAndRank(nonDeleted, _searchQuery);
+                  final inStockMatches = rawMatches
+                      .where((p) => p.type != 'product' || p.calculatedStock > 0)
+                      .toList();
+                  final outStockMatches = rawMatches
+                      .where((p) => p.type == 'product' && p.calculatedStock <= 0)
+                      .toList();
+                  filtered = [...inStockMatches, ...outStockMatches];
+                }
 
                 if (filtered.isEmpty) {
                   if (nonDeleted.isEmpty) {
@@ -2619,6 +3051,34 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   );
                 }
 
+                _lastFilteredTotal = filtered.length;
+                final displayed = filtered.length > _visibleCatalogLimit
+                    ? filtered.sublist(0, _visibleCatalogLimit)
+                    : filtered;
+                final hasMoreCatalog = displayed.length < filtered.length;
+                final Widget loadMoreSliver = SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    child: Center(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _visibleCatalogLimit =
+                                (_visibleCatalogLimit + _catalogPageSize)
+                                    .clamp(0, filtered.length);
+                          });
+                        },
+                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        label: Text(
+                          l10n.isSi
+                              ? 'තව භාණ්ඩ පෙන්වන්න (${displayed.length} / ${filtered.length})'
+                              : 'Load More Products (${displayed.length} / ${filtered.length})',
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+
                 final Widget quickPinsSliver = SliverToBoxAdapter(
                   child: _buildQuickPinsSection(posInStock, isDark, l10n),
                 );
@@ -2626,6 +3086,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 if (_viewMode == 'list') {
                   if (_listColumns == 2) {
                     return CustomScrollView(
+                      controller: _catalogScrollCtrl,
                       slivers: [
                         if (_searchQuery.isEmpty) quickPinsSliver,
                         SliverPadding(
@@ -2639,19 +3100,21 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             ),
                             delegate: SliverChildBuilderDelegate(
                               (_, i) => _ProductListRow(
-                                product: filtered[i],
+                                product: displayed[i],
                                 isDark: isDark,
-                                onTap: () => _onProductSelected(filtered[i], isDark),
+                                onTap: () => _onProductSelected(displayed[i], isDark),
                               ),
-                              childCount: filtered.length,
+                              childCount: displayed.length,
                             ),
                           ),
                         ),
+                        if (hasMoreCatalog) loadMoreSliver,
                       ],
                     );
                   }
 
                   return CustomScrollView(
+                    controller: _catalogScrollCtrl,
                     slivers: [
                       if (_searchQuery.isEmpty) quickPinsSliver,
                       SliverPadding(
@@ -2659,17 +3122,19 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
                             (_, i) => Padding(
-                              padding: EdgeInsets.only(bottom: i == filtered.length - 1 ? 0 : 8),
+                              key: ValueKey('pos_list_${displayed[i].id ?? i}'),
+                              padding: EdgeInsets.only(bottom: i == displayed.length - 1 ? 0 : 8),
                               child: _ProductListRow(
-                                product: filtered[i],
+                                product: displayed[i],
                                 isDark: isDark,
-                                onTap: () => _onProductSelected(filtered[i], isDark),
+                                onTap: () => _onProductSelected(displayed[i], isDark),
                               ),
                             ),
-                            childCount: filtered.length,
+                            childCount: displayed.length,
                           ),
                         ),
                       ),
+                      if (hasMoreCatalog) loadMoreSliver,
                     ],
                   );
                 }
@@ -2692,6 +3157,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 }
 
                 return CustomScrollView(
+                  controller: _catalogScrollCtrl,
                   slivers: [
                     if (_searchQuery.isEmpty) quickPinsSliver,
                     SliverPadding(
@@ -2705,22 +3171,19 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                         ),
                         delegate: SliverChildBuilderDelegate(
                           (_, i) => _ProductTile(
-                            product: filtered[i],
+                            key: ValueKey('pos_grid_${displayed[i].id ?? i}'),
+                            product: displayed[i],
                             isDark: isDark,
-                            onTap: () => _onProductSelected(filtered[i], isDark),
+                            onTap: () => _onProductSelected(displayed[i], isDark),
                           ),
-                          childCount: filtered.length,
+                          childCount: displayed.length,
                         ),
                       ),
                     ),
+                    if (hasMoreCatalog) loadMoreSliver,
                   ],
                 );
               },
-              loading: () =>
-                  const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(
-                  child: Text('Error loading products',
-                      style: GoogleFonts.inter(color: Colors.red))),
             ),
           ),
         ],
@@ -3108,14 +3571,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   // Draggable + Tappable Masonry Card Header
-                                  Tooltip(
-                                    message: sortedCategories.length > 1
-                                        ? (l10n.isSi
-                                            ? 'ඇදගෙන ගිහින් තැන මාරු කරන්න (Drag & Drop) හෝ tap කරන්න'
-                                            : 'Drag & drop or tap to reorder group')
-                                        : catLabel,
-                                    waitDuration: const Duration(milliseconds: 500),
-                                    child: sortedCategories.length > 1
+                                  sortedCategories.length > 1
                                         ? Draggable<String>(
                                             data: rawCat,
                                             feedback: Material(
@@ -3165,7 +3621,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                             ),
                                           )
                                         : buildHeaderBar(),
-                                  ),
 
                                   // Compact 1-tap Product Mini-Rows inside the Pinterest Card
                                   Padding(
@@ -3176,66 +3631,102 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                       children: [
                                         for (int idx = 0; idx < catItems.length; idx++)
                                           Builder(
+                                            key: ValueKey('quick_pin_${catItems[idx].id ?? idx}'),
                                             builder: (_) {
                                               final p = catItems[idx];
+                                              final liveStock = _liveRemainingStock(ref, p);
+                                              final isOut = p.type == 'product' && liveStock.remaining <= 0;
                                               return Padding(
                                                 padding: EdgeInsets.only(
                                                   bottom: idx == catItems.length - 1 ? 0 : 3.5,
                                                 ),
-                                                child: Tooltip(
-                                                  message: '${p.sinhalaOrName} • ${Formatters.currency(p.price)}',
-                                                  waitDuration: const Duration(milliseconds: 500),
-                                                  child: InkWell(
-                                                    onTap: () => _onProductSelected(p, isDark),
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    child: Container(
-                                                      padding: const EdgeInsets.symmetric(
-                                                        horizontal: 7,
-                                                        vertical: 4.5,
-                                                      ),
-                                                      decoration: BoxDecoration(
-                                                        color: isDark
-                                                            ? const Color(0xFF0F172A)
-                                                            : const Color(0xFFF8FAFC),
-                                                        borderRadius: BorderRadius.circular(6),
-                                                        border: Border.all(
-                                                          color: isDark
-                                                              ? Colors.white.withValues(alpha: 0.07)
-                                                              : const Color(0xFFE2E8F0),
+                                                child: HoverHighlight(
+                                                  builder: (itemCtx, isHovered) => InkWell(
+                                                      onTap: () async {
+                                                        if (isOut) {
+                                                          await _onProductSelected(p, isDark);
+                                                          return;
+                                                        }
+                                                        final cartBefore = ref.read(cartProvider);
+                                                        final prevLen = cartBefore.length;
+                                                        final prevQty = cartBefore.fold<double>(
+                                                            0.0, (s, c) => s + c.quantity);
+                                                        await _onProductSelected(p, isDark);
+                                                        if (!mounted || !itemCtx.mounted) return;
+                                                        final cartAfter = ref.read(cartProvider);
+                                                        final newLen = cartAfter.length;
+                                                        final newQty = cartAfter.fold<double>(
+                                                            0.0, (s, c) => s + c.quantity);
+                                                        if (newLen > prevLen || newQty > prevQty) {
+                                                          _triggerFlyToCart(
+                                                            itemCtx,
+                                                            p.sinhalaOrName,
+                                                            const Color(0xFF10B981),
+                                                          );
+                                                        }
+                                                      },
+                                                      borderRadius: BorderRadius.circular(6),
+                                                      child: AnimatedContainer(
+                                                        duration: const Duration(milliseconds: 130),
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 7,
+                                                          vertical: 4.5,
                                                         ),
-                                                      ),
-                                                      child: Row(
-                                                        children: [
-                                                          Expanded(
-                                                            child: Text(
-                                                              p.sinhalaOrName,
-                                                              maxLines: 1,
-                                                              overflow: TextOverflow.ellipsis,
-                                                              style: GoogleFonts.notoSansSinhala(
-                                                                fontSize: 10.8,
-                                                                fontWeight: FontWeight.w700,
-                                                                color: isDark
-                                                                    ? Colors.white
-                                                                    : const Color(0xFF0F172A),
+                                                        decoration: BoxDecoration(
+                                                          color: isHovered
+                                                              ? (isOut
+                                                                  ? Colors.redAccent.withValues(alpha: 0.14)
+                                                                  : catColor.withValues(alpha: isDark ? 0.22 : 0.14))
+                                                              : (isDark
+                                                                  ? const Color(0xFF0F172A)
+                                                                  : const Color(0xFFF8FAFC)),
+                                                          borderRadius: BorderRadius.circular(6),
+                                                          border: Border.all(
+                                                            color: isOut
+                                                                ? Colors.redAccent.withValues(alpha: isHovered ? 0.8 : 0.45)
+                                                                : (isHovered
+                                                                    ? catColor.withValues(alpha: 0.75)
+                                                                    : (isDark
+                                                                        ? Colors.white.withValues(alpha: 0.07)
+                                                                        : const Color(0xFFE2E8F0))),
+                                                          ),
+                                                        ),
+                                                        child: Row(
+                                                          children: [
+                                                            Expanded(
+                                                              child: Text(
+                                                                p.sinhalaOrName,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: GoogleFonts.notoSansSinhala(
+                                                                  fontSize: 10.8,
+                                                                  fontWeight: FontWeight.w700,
+                                                                  color: (isDark
+                                                                          ? Colors.white
+                                                                          : const Color(0xFF0F172A))
+                                                                      .withValues(alpha: isOut ? 0.45 : 1.0),
+                                                                ),
                                                               ),
                                                             ),
-                                                          ),
-                                                          const SizedBox(width: 6),
-                                                          Text(
-                                                            Formatters.currencySimple(p.price),
-                                                            style: GoogleFonts.inter(
-                                                              fontSize: 10.2,
-                                                              fontWeight: FontWeight.w800,
-                                                              color: const Color(0xFF10B981),
+                                                            const SizedBox(width: 6),
+                                                            Text(
+                                                              Formatters.currencySimple(p.price),
+                                                              style: GoogleFonts.inter(
+                                                                fontSize: 10.2,
+                                                                fontWeight: FontWeight.w800,
+                                                                color: (isOut
+                                                                        ? Colors.redAccent
+                                                                        : const Color(0xFF10B981))
+                                                                    .withValues(alpha: isOut ? 0.65 : 1.0),
+                                                              ),
                                                             ),
-                                                          ),
-                                                        ],
+                                                          ],
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-                                              );
-                                            },
+                                                );
+                                              },
                                           ),
                                       ],
                                     ),
@@ -3340,9 +3831,18 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   Future<void> _onProductSelected(Product product, bool isDark) async {
-    if (product.type == 'product' && product.calculatedStock <= 0) {
-      _showBarcodeSnack('⚠️ Out of stock: ${product.sinhalaOrName}', isError: true);
-      return;
+    if (product.type == 'product') {
+      final cart = ref.read(cartProvider);
+      double inCartBase = 0.0;
+      for (final c in cart) {
+        if (c.product?.id != null && c.product!.id == product.id) {
+          inCartBase += c.baseQuantity;
+        }
+      }
+      if (product.calculatedStock - inCartBase <= 0) {
+        await _showQuickRestockAndBillDialog(product);
+        return;
+      }
     }
 
     if (product.trackBatches) {
@@ -3510,60 +4010,53 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: borderColor)),
             ),
             child: Row(
               children: [
                 Container(
-                  width: 30,
-                  height: 30,
+                  key: _cartHeaderKey,
+                  width: 28,
+                  height: 28,
                   decoration: BoxDecoration(
                     color: const Color(0xFF10B981).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.shopping_cart_rounded, color: Color(0xFF10B981), size: 17),
+                  child: const Icon(Icons.shopping_cart_rounded, color: Color(0xFF10B981), size: 16),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          l10n.currentBill,
-                          style: GoogleFonts.notoSansSinhala(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: textColor,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (cart.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${cart.length}',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+                  child: Text(
+                    l10n.currentBill,
+                    style: GoogleFonts.notoSansSinhala(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: textColor,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (cart.isNotEmpty) ...[
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${cart.length}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   Tooltip(
                     message: l10n.isSi
                         ? 'මෙම බිල minimize කර අලුත් බිලක් ආරම්භ කරන්න'
@@ -3572,7 +4065,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       onTap: _holdCurrentBill,
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                         decoration: BoxDecoration(
                           color: isDark
                               ? Colors.white.withValues(alpha: 0.08)
@@ -3611,7 +4104,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       onTap: () => _showClearCartConfirmationDialog(context, ref),
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                         decoration: BoxDecoration(
                           color: Colors.redAccent.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(8),
@@ -3620,10 +4113,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.delete_sweep_rounded, size: 15, color: Colors.redAccent),
+                            const Icon(Icons.delete_sweep_rounded, size: 14, color: Colors.redAccent),
                             const SizedBox(width: 3),
                             Text(
-                              l10n.clear,
+                              l10n.isSi ? 'ඉවත්' : l10n.clear,
                               style: GoogleFonts.notoSansSinhala(
                                 color: Colors.redAccent,
                                 fontSize: 11.5,
@@ -3895,6 +4388,93 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               );
             },
           ),
+          // ⚡ 1-Tap Quick Price Chips (customizable in Settings) for fast small items
+          if (ref.watch(settingsProvider).showQuickItemChips &&
+              ref.watch(settingsProvider).quickItemAmounts.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: borderColor)),
+              ),
+              child: Row(
+                children: [
+                  Tooltip(
+                    message: l10n.isSi
+                        ? 'ටොෆි/අයිස්ක්‍රීම් වැනි කුඩා බිල් ඉක්මනින් දාන්න (Settings වලින් වෙනස් කළ හැක)'
+                        : '1-Tap Quick Small Item Prices (Customizable in Settings)',
+                    child: const Icon(
+                      Icons.bolt_rounded,
+                      size: 16,
+                      color: Color(0xFFF59E0B),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  for (int idx = 0;
+                      idx < ref.watch(settingsProvider).quickItemAmounts.length;
+                      idx++) ...[
+                    if (idx > 0) const SizedBox(width: 5),
+                    Expanded(
+                      child: Builder(
+                        builder: (_) {
+                          final amt = ref.watch(settingsProvider).quickItemAmounts[idx];
+                          return HoverHighlight(
+                            hoverScale: 1.03,
+                            builder: (chipCtx, isHovered) => InkWell(
+                              onTap: () {
+                                _triggerFlyToCart(
+                                  chipCtx,
+                                  'Rs.$amt',
+                                  const Color(0xFFF59E0B),
+                                );
+                                ref.read(cartProvider.notifier).addQuickItem(
+                                      name: l10n.isSi
+                                          ? 'ඉක්මන් (Rs. $amt)'
+                                          : 'Quick (Rs. $amt)',
+                                      price: amt.toDouble(),
+                                      mergeSameNameAndPrice: true,
+                                    );
+                                PosSoundService.instance.playSuccess();
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 130),
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isHovered
+                                      ? const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.28 : 0.35)
+                                      : (isDark
+                                          ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
+                                          : const Color(0xFFFEF3C7)),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B).withValues(
+                                        alpha: isHovered ? 0.9 : 0.45),
+                                  ),
+                                ),
+                                child: Text(
+                                  'Rs.$amt',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDark
+                                        ? const Color(0xFFFBBF24)
+                                        : const Color(0xFFB45309),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           Expanded(
             child: cart.isEmpty
                 ? Center(
@@ -3904,20 +4484,138 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       emptySubtitle: l10n.scanOrTapProduct,
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: cart.length,
-                    separatorBuilder: (_, __) =>
-                        Divider(color: borderColor),
-                    itemBuilder: (_, i) => _CartItemTile(
-                      item: cart[i],
-                      index: i,
-                      isDark: isDark,
+                : NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (n) {
+                      final m = n.metrics;
+                      final shouldShow =
+                          m.maxScrollExtent > 12 && m.pixels < m.maxScrollExtent - 24;
+                      if (shouldShow != _showCartScrollDown) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && shouldShow != _showCartScrollDown) {
+                            setState(() => _showCartScrollDown = shouldShow);
+                          }
+                        });
+                      }
+                      return false;
+                    },
+                    child: Stack(
+                      children: [
+                        if (_cartPanelWidth >= 560)
+                          SingleChildScrollView(
+                            controller: _cartScrollCtrl,
+                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 48),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                const gap = 8.0;
+                                final cardW = (constraints.maxWidth - gap) / 2;
+                                return Wrap(
+                                  spacing: gap,
+                                  runSpacing: gap,
+                                  children: List.generate(
+                                    cart.length,
+                                    (i) => Container(
+                                      width: cardW,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? Colors.white.withValues(alpha: 0.03)
+                                            : const Color(0xFFF8FAFC),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: borderColor),
+                                      ),
+                                      child: _CartItemTile(
+                                        item: cart[i],
+                                        index: i,
+                                        isDark: isDark,
+                                        compact: true,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          )
+                        else
+                          ListView.separated(
+                            controller: _cartScrollCtrl,
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 48),
+                            itemCount: cart.length,
+                            separatorBuilder: (_, __) =>
+                                Divider(color: borderColor),
+                            itemBuilder: (_, i) => _CartItemTile(
+                              item: cart[i],
+                              index: i,
+                              isDark: isDark,
+                            ),
+                          ),
+                        if (_showCartScrollDown)
+                          Positioned(
+                            bottom: 8,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: () {
+                                    if (_cartScrollCtrl.hasClients) {
+                                      _cartScrollCtrl.animateTo(
+                                        _cartScrollCtrl.position.maxScrollExtent,
+                                        duration:
+                                            const Duration(milliseconds: 260),
+                                        curve: Curves.easeOutCubic,
+                                      );
+                                    }
+                                  },
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primaryGreen,
+                                      borderRadius: BorderRadius.circular(20),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.28),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.arrow_downward_rounded,
+                                          size: 14,
+                                          color: Colors.white,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          l10n.isSi
+                                              ? 'පහළට (${cart.length})'
+                                              : 'Bottom (${cart.length})',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
           ),
           // #2 Smart Frequently Bought Together (1-Click POS Upsell Strip)
-          if (cart.isNotEmpty)
+          if (cart.isNotEmpty && !_hideUpsellStrip)
             Consumer(
               builder: (context, ref, _) {
                 final ids = cart
@@ -3944,13 +4642,33 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        l10n.isSi ? '💡 එකට ගන්න බඩු (1-Click):' : '💡 Frequently Bought Together:',
-                        style: GoogleFonts.notoSansSinhala(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.primaryGreen,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              l10n.isSi
+                                  ? '💡 එකට ගන්න බඩු (1-Click):'
+                                  : '💡 Frequently Bought Together:',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primaryGreen,
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => setState(() => _hideUpsellStrip = true),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.close_rounded,
+                                size: 15,
+                                color: isDark ? Colors.white54 : Colors.black54,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Wrap(
@@ -3997,7 +4715,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 border: Border(top: BorderSide(color: borderColor))),
             child: Column(
               children: [
-                if (cart.isNotEmpty) ...[
+                if (cart.isNotEmpty &&
+                    ref.watch(settingsProvider).showQuickCashNoBillButton) ...[
                   Builder(
                     builder: (_) {
                       double totalPcs = 0.0;
@@ -4121,16 +4840,78 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     value: Formatters.currency(total),
                     isTotal: true,
                     isDark: isDark),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                if (cart.isNotEmpty &&
+                    ref.watch(settingsProvider).showQuickCashNoBillButton) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 40,
+                    child: OutlinedButton(
+                      onPressed: _isQuickCashProcessing
+                          ? null
+                          : () => _completeQuickCashNoBill(
+                                cartItems: cart,
+                                customer: ref.read(selectedCustomerProvider),
+                                taxBreakdown: taxBreakdown,
+                                netTotal: total,
+                              ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFF59E0B),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        side: BorderSide(
+                          color: const Color(0xFFF59E0B).withValues(alpha: 0.7),
+                          width: 1.4,
+                        ),
+                        backgroundColor: const Color(0xFFF59E0B)
+                            .withValues(alpha: isDark ? 0.10 : 0.08),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (_isQuickCashProcessing)
+                            const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFFF59E0B),
+                              ),
+                            )
+                          else
+                            const Icon(Icons.bolt_rounded, size: 17),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              l10n.isSi
+                                  ? 'ඉක්මන් Cash (බිල Print නැතිව)'
+                                  : 'Quick Cash (No Bill)',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 SizedBox(
                   width: double.infinity,
-                  height: 52,
+                  height: 50,
                   child: ElevatedButton(
                     onPressed:
                         cart.isEmpty ? null : () => _showCheckout(total),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF10B981),
                       disabledBackgroundColor: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       elevation: 4,
                       shadowColor: const Color(0xFF10B981).withValues(alpha: 0.4),
                       shape: RoundedRectangleBorder(
@@ -4140,12 +4921,16 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          l10n.checkout,
-                          style: GoogleFonts.notoSansSinhala(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                        Flexible(
+                          child: Text(
+                            l10n.checkout,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.notoSansSinhala(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -4160,6 +4945,74 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         ],
       ),
     );
+  }
+
+  /// 1-Tap Express Cash completion for fast small sales (toffees, ice cream, etc.):
+  /// Saves sale as exact Cash, awards loyalty points if customer selected, opens
+  /// cash drawer, clears cart, and skips the receipt preview/print popup entirely.
+  Future<void> _completeQuickCashNoBill({
+    required List<CartItem> cartItems,
+    required Customer? customer,
+    required TaxBreakdown taxBreakdown,
+    required double netTotal,
+  }) async {
+    if (_isQuickCashProcessing || cartItems.isEmpty) return;
+    setState(() => _isQuickCashProcessing = true);
+
+    try {
+      final settings = ref.read(settingsProvider);
+      final saleActions = ref.read(saleActionsProvider);
+      final createdSale = await saleActions.createSale(
+        cartItems: List<CartItem>.from(cartItems),
+        total: netTotal,
+        discount: 0.0,
+        paymentMethod: 'cash',
+        customerId: customer?.id,
+        customerName: customer?.name,
+        customerPhone: customer?.phone,
+        taxableAmount: taxBreakdown.taxableAmount,
+        taxExemptAmount: taxBreakdown.exemptAmount,
+        taxZeroRatedAmount: taxBreakdown.zeroRatedAmount,
+        tax: taxBreakdown.totalVat,
+        isVatEnabled: settings.isVatEnabled,
+        vatRate: settings.defaultVatRate,
+        pricingType: settings.vatPricingType,
+        invoiceType: settings.vatInvoiceMode,
+      );
+
+      if (customer?.id != null) {
+        await LoyaltyPointsService.instance.recordSaleLoyalty(
+          customerId: customer!.id!,
+          netSaleTotal: netTotal,
+          redeemedPoints: 0,
+        );
+      }
+
+      if (settings.autoOpenCashDrawerOnSaleComplete ||
+          settings.autoOpenCashDrawerOnCashStart) {
+        CashDrawerService.instance.openCashDrawer(settings);
+      }
+
+      SmartIntelligenceService.instance.invalidateBasketCache();
+      ref.read(cartProvider.notifier).clear();
+      ref.read(selectedCustomerProvider.notifier).state = null;
+      PosSoundService.instance.playSuccess();
+
+      if (mounted) {
+        final isSi = settings.languageCode == 'si';
+        _showBarcodeSnack(
+          isSi
+              ? '⚡ ${Formatters.currency(netTotal)} Cash සම්පූර්ණයි! (බිල #${createdSale.billNumber})'
+              : '⚡ Quick Cash ${Formatters.currency(netTotal)} completed! (#${createdSale.billNumber})',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showBarcodeSnack('Error completing quick cash: $e', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isQuickCashProcessing = false);
+    }
   }
 
   void _showCheckout(double total) {
@@ -4264,6 +5117,29 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
 // ─── Sub-widgets ──────────────────────────────────────────────────────────────
 
+({double remaining, String label, String status}) _liveRemainingStock(
+    WidgetRef ref, Product product) {
+  if (product.type != 'product') {
+    return (remaining: 0, label: product.formattedStock, status: product.stockStatus);
+  }
+  final cart = ref.watch(cartProvider);
+  double inCartBase = 0.0;
+  for (final c in cart) {
+    if (c.product?.id != null && c.product!.id == product.id) {
+      inCartBase += c.baseQuantity;
+    }
+  }
+  final remaining = (product.calculatedStock - inCartBase).clamp(0.0, double.infinity);
+  final cleanNum = remaining == remaining.roundToDouble()
+      ? remaining.toInt().toString()
+      : double.parse(remaining.toStringAsFixed(3)).toString();
+  final label = '$cleanNum ${product.unit}';
+  final status = remaining <= 0
+      ? 'Out of Stock'
+      : (remaining < product.minStock ? 'Low Stock' : 'In Stock');
+  return (remaining: remaining, label: label, status: status);
+}
+
 class _TopBarButton extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -4295,31 +5171,39 @@ class _TopBarButton extends StatelessWidget {
         ? effectiveAccent.withValues(alpha: 0.6)
         : (isDark ? Colors.white10 : const Color(0xFFE2E8F0));
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: fg),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
+    return HoverHighlight(
+      builder: (context, isHovered) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          decoration: BoxDecoration(
+            color: isHovered && !isActive
+                ? effectiveAccent.withValues(alpha: 0.14)
+                : bg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isHovered
+                  ? effectiveAccent.withValues(alpha: 0.65)
+                  : border,
             ),
-          ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: isHovered ? effectiveAccent : fg),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -4718,6 +5602,7 @@ class _ProductTile extends ConsumerWidget {
   final bool isDark;
 
   const _ProductTile({
+    super.key,
     required this.product,
     required this.onTap,
     this.isDark = true,
@@ -4741,26 +5626,49 @@ class _ProductTile extends ConsumerWidget {
             : null);
 
     final isMulti = product.hasMultipleSellingModes;
+    final liveStock = _liveRemainingStock(ref, product);
+    final isOutOfStock = product.type == 'product' && liveStock.remaining <= 0;
 
-    return InkWell(
-      onTap: onTap,
-      onSecondaryTap: () {
-        showDialog(
-          context: context,
-          builder: (_) => _QuickStockPriceDialog(product: product, isDark: isDark),
-        );
-      },
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        decoration: BoxDecoration(
-          color: tileBg,
+    return Tooltip(
+      message: isOutOfStock
+          ? 'තොග ඉවරයි (0) — Click කර Stock දමා බිලට ගන්න'
+          : product.sinhalaOrName,
+      waitDuration: const Duration(milliseconds: 450),
+      child: Opacity(
+        opacity: isOutOfStock ? 0.56 : 1.0,
+        child: HoverHighlight(
+          hoverScale: 1.015,
+          builder: (context, isHovered) => InkWell(
+          onTap: onTap,
+          onSecondaryTap: () {
+            showDialog(
+              context: context,
+              builder: (_) => _QuickStockPriceDialog(product: product, isDark: isDark),
+            );
+          },
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: borderColor, width: 1.2),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            decoration: BoxDecoration(
+              color: isHovered
+                  ? (isDark ? const Color(0xFF263449) : const Color(0xFFF8FAFC))
+                  : tileBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isHovered
+                    ? AppTheme.primaryGreen.withValues(alpha: 0.7)
+                    : (isOutOfStock
+                        ? Colors.redAccent.withValues(alpha: 0.45)
+                        : borderColor),
+                width: isHovered ? 1.5 : 1.2,
+              ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+              color: isHovered
+                  ? AppTheme.primaryGreen.withValues(alpha: isDark ? 0.16 : 0.12)
+                  : Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+              blurRadius: isHovered ? 14 : 8,
+              offset: Offset(0, isHovered ? 5 : 3),
             ),
           ],
         ),
@@ -4807,7 +5715,7 @@ class _ProductTile extends ConsumerWidget {
                           color: const Color(0xFF0F172A).withValues(alpha: 0.82),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: AppTheme.stockStatusColor(product.stockStatus).withValues(alpha: 0.5),
+                            color: AppTheme.stockStatusColor(liveStock.status).withValues(alpha: 0.5),
                           ),
                         ),
                         child: Row(
@@ -4817,13 +5725,13 @@ class _ProductTile extends ConsumerWidget {
                               width: 6,
                               height: 6,
                               decoration: BoxDecoration(
-                                color: AppTheme.stockStatusColor(product.stockStatus),
+                                color: AppTheme.stockStatusColor(liveStock.status),
                                 shape: BoxShape.circle,
                               ),
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              product.formattedStock,
+                              liveStock.label,
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 10.5,
                                 color: Colors.white,
@@ -4831,7 +5739,7 @@ class _ProductTile extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(width: 2),
-                            Icon(Icons.add_rounded, color: AppTheme.stockStatusColor(product.stockStatus), size: 12),
+                            Icon(Icons.add_rounded, color: AppTheme.stockStatusColor(liveStock.status), size: 12),
                           ],
                         ),
                       ),
@@ -4934,6 +5842,9 @@ class _ProductTile extends ConsumerWidget {
           ],
         ),
       ),
+        ),
+        ),
+      ),
     );
   }
 }
@@ -4968,32 +5879,54 @@ class _ProductListRow extends ConsumerWidget {
             : null);
 
     final isMulti = product.hasMultipleSellingModes;
+    final liveStock = _liveRemainingStock(ref, product);
+    final isOutOfStock = product.type == 'product' && liveStock.remaining <= 0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 520;
         final isVeryCompact = constraints.maxWidth < 340;
 
-        return InkWell(
-          onTap: onTap,
-          onLongPress: () => _showActionSheet(context, ref),
-          onSecondaryTap: () {
-            showDialog(
-              context: context,
-              builder: (_) => _QuickStockPriceDialog(product: product, isDark: isDark),
-            );
-          },
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: tileBg,
+        return Tooltip(
+          message: isOutOfStock
+              ? 'තොග ඉවරයි (0) — Click කර Stock දමා බිලට ගන්න'
+              : product.sinhalaOrName,
+          waitDuration: const Duration(milliseconds: 450),
+          child: Opacity(
+            opacity: isOutOfStock ? 0.56 : 1.0,
+            child: HoverHighlight(
+              builder: (context, isHovered) => InkWell(
+              onTap: onTap,
+              onLongPress: () => _showActionSheet(context, ref),
+              onSecondaryTap: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => _QuickStockPriceDialog(product: product, isDark: isDark),
+                );
+              },
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor, width: 1.1),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: isHovered
+                      ? (isDark ? const Color(0xFF263449) : const Color(0xFFF8FAFC))
+                      : tileBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isHovered
+                        ? AppTheme.primaryGreen.withValues(alpha: 0.7)
+                        : (isOutOfStock
+                            ? Colors.redAccent.withValues(alpha: 0.45)
+                            : borderColor),
+                    width: isHovered ? 1.4 : 1.1,
+                  ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.15 : 0.03),
-                  blurRadius: 6,
+                  color: isHovered
+                      ? AppTheme.primaryGreen.withValues(alpha: isDark ? 0.14 : 0.10)
+                      : Colors.black.withValues(alpha: isDark ? 0.15 : 0.03),
+                  blurRadius: isHovered ? 10 : 6,
                   offset: const Offset(0, 2),
                 ),
               ],
@@ -5140,7 +6073,7 @@ class _ProductListRow extends ConsumerWidget {
                       color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                        color: AppTheme.stockStatusColor(product.stockStatus).withValues(alpha: 0.4),
+                        color: AppTheme.stockStatusColor(liveStock.status).withValues(alpha: 0.4),
                       ),
                     ),
                     child: Row(
@@ -5151,12 +6084,12 @@ class _ProductListRow extends ConsumerWidget {
                           height: 6,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: AppTheme.stockStatusColor(product.stockStatus),
+                            color: AppTheme.stockStatusColor(liveStock.status),
                           ),
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          product.formattedStock,
+                          liveStock.label,
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
@@ -5165,7 +6098,7 @@ class _ProductListRow extends ConsumerWidget {
                         ),
                         if (!isCompact) ...[
                           const SizedBox(width: 2),
-                          Icon(Icons.add_rounded, color: AppTheme.stockStatusColor(product.stockStatus), size: 12),
+                          Icon(Icons.add_rounded, color: AppTheme.stockStatusColor(liveStock.status), size: 12),
                         ],
                       ],
                     ),
@@ -5230,6 +6163,9 @@ class _ProductListRow extends ConsumerWidget {
               ],
             ),
           ),
+        ),
+          ),
+          ),
         );
       },
     );
@@ -5240,11 +6176,13 @@ class _CartItemTile extends ConsumerWidget {
   final CartItem item;
   final int index;
   final bool isDark;
+  final bool compact;
 
   const _CartItemTile({
     required this.item,
     required this.index,
     this.isDark = true,
+    this.compact = false,
   });
 
   @override
@@ -5259,11 +6197,33 @@ class _CartItemTile extends ConsumerWidget {
 
     return Row(
       children: [
-        // Product Thumbnail Image
+        // Row Index Number
         Container(
-          width: 44,
-          height: 44,
-          margin: const EdgeInsets.only(right: 10),
+          width: compact ? 18 : 22,
+          height: compact ? 18 : 22,
+          margin: EdgeInsets.only(right: compact ? 4 : 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE2E8F0),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            '${index + 1}',
+            style: GoogleFonts.inter(
+              fontSize: compact ? 9.5 : 10.5,
+              fontWeight: FontWeight.w800,
+              color: isDark ? Colors.white70 : const Color(0xFF334155),
+            ),
+          ),
+        ),
+        // Product Thumbnail Image
+        if (!compact)
+          Container(
+            width: 44,
+            height: 44,
+            margin: const EdgeInsets.only(right: 10),
           decoration: BoxDecoration(
             color: imgBg,
             borderRadius: BorderRadius.circular(10),
@@ -5483,6 +6443,7 @@ class _CartItemTile extends ConsumerWidget {
             _QtyButton(
               icon: Icons.add,
               isDark: isDark,
+              enabled: ref.read(cartProvider.notifier).canIncrementIndex(index),
               onTap: () => ref
                   .read(cartProvider.notifier)
                   .incrementQuantity(index: index),
@@ -5526,11 +6487,13 @@ class _QtyButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   final bool isDark;
+  final bool enabled;
 
   const _QtyButton({
     required this.icon,
     required this.onTap,
     this.isDark = true,
+    this.enabled = true,
   });
 
   @override
@@ -5539,18 +6502,21 @@ class _QtyButton extends StatelessWidget {
     final fg = isDark ? Colors.white70 : const Color(0xFF475569);
     final border = isDark ? Colors.transparent : const Color(0xFFCBD5E1);
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        width: 26,
-        height: 26,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: border),
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.35,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
+          ),
+          child: Icon(icon, size: 14, color: fg),
         ),
-        child: Icon(icon, size: 14, color: fg),
       ),
     );
   }
@@ -5730,6 +6696,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
   String _paymentMethod = 'cash'; // 'cash', 'card', 'credit', 'other'
   late String _invoiceType;
   final _cashController = TextEditingController();
+  final _cashFocusNode = FocusNode();
   final _discountController = TextEditingController();
   final _customerTinController = TextEditingController();
   final _customerVatController = TextEditingController();
@@ -5805,6 +6772,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     }
     _cashDrawerDebounce?.cancel();
     _cashController.dispose();
+    _cashFocusNode.dispose();
     _discountController.dispose();
     _customerTinController.dispose();
     _customerVatController.dispose();
@@ -5874,6 +6842,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     setState(() {
       _cashController.text = _formatExactAmount(amount);
     });
+    _cashFocusNode.requestFocus();
     _pushCustomerDisplayUpdate();
     // Open the cash drawer immediately when the cashier selects the cash given amount
     // (at most once per sale; _drawerOpenedForSale prevents double-opening on completion).
@@ -6059,17 +7028,23 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
       _processSale();
     }
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter): tryCompleteWithEnter,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): tryCompleteWithEnter,
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (!_isProcessing) Navigator.pop(context);
-        },
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent) {
+          if (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+            tryCompleteWithEnter();
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.escape) {
+            if (!_isProcessing) Navigator.pop(context);
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
       },
-      child: Focus(
-        autofocus: false,
-        child: Dialog(
+      child: Dialog(
           backgroundColor: dialogBg,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           child: SizedBox(
@@ -6470,6 +7445,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                 const SizedBox(height: 16),
                 TextField(
                   controller: _cashController,
+                  focusNode: _cashFocusNode,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   autofocus: true,
                   onChanged: (_) {
@@ -6568,7 +7544,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                       onTap: () => _setAmount(_netTotal),
                       isDark: isDark,
                     ),
-                    for (final amt in [500.0, 1000.0, 2000.0, 5000.0, 10000.0])
+                    for (final amt in [100.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0])
                       _QuickAmtChip(
                         label: Formatters.currencySimple(amt),
                         isSelected: _cashPaid == amt,
@@ -6630,21 +7606,35 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   ),
               ],
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               Row(
                 children: [
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: () => Navigator.pop(context),
-                    icon: Icon(Icons.arrow_back_rounded, size: 16, color: inputHintColor),
+                    icon: Icon(Icons.arrow_back_rounded, size: 15, color: inputHintColor),
                     label: Text(
                       PosL10n.of(ref.watch(settingsProvider).languageCode).isSi
-                          ? 'ආපසු (Back)'
+                          ? 'ආපසු'
                           : 'Back',
-                      style: GoogleFonts.notoSansSinhala(color: inputHintColor, fontWeight: FontWeight.w600),
+                      style: GoogleFonts.notoSansSinhala(
+                        color: inputHintColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: _isProcessing
                         ? null
                         : () => _showClearCartConfirmationDialog(
@@ -6652,9 +7642,11 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                               ref,
                               popParentOnConfirm: true,
                             ),
-                    icon: const Icon(Icons.delete_sweep_rounded, size: 16, color: Colors.redAccent),
+                    icon: const Icon(Icons.delete_sweep_rounded, size: 15, color: Colors.redAccent),
                     label: Text(
-                      PosL10n.of(ref.watch(settingsProvider).languageCode).clearBillBtn,
+                      PosL10n.of(ref.watch(settingsProvider).languageCode).isSi
+                          ? 'ඉවත්'
+                          : 'Clear',
                       style: GoogleFonts.notoSansSinhala(
                         color: Colors.redAccent,
                         fontSize: 12,
@@ -6664,21 +7656,26 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: ElevatedButton(
-                      onPressed: _isProcessing ? null : _processSale,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryGreen,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    child: SizedBox(
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: _isProcessing ? null : _processSale,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryGreen,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: _isProcessing
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : Text(
+                                PosL10n.of(ref.watch(settingsProvider).languageCode).isSi
+                                    ? '${PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment} (Enter)'
+                                    : '${PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment} (Enter)',
+                                style: GoogleFonts.notoSansSinhala(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                       ),
-                      child: _isProcessing
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : Text(
-                              PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment,
-                              style: GoogleFonts.notoSansSinhala(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
                     ),
                   ),
                 ],
@@ -6688,7 +7685,6 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -6936,6 +7932,31 @@ void _showPostSaleDialog(
     );
   }
 
+  // Fast Mode: skip the "Sale Completed!" popup when configured in Settings
+  if (settings.skipPostSaleDialog) {
+    if (context.mounted) {
+      final isSi = settings.languageCode == 'si';
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppTheme.primaryGreen,
+          duration: const Duration(seconds: 2),
+          content: Text(
+            isSi
+                ? '✓ බිල #${sale.billNumber} සම්පූර්ණයි (${Formatters.currency(total)})${settings.autoPrintReceipt ? " • Print වෙමින්..." : ""}'
+                : '✓ Bill #${sale.billNumber} completed (${Formatters.currency(total)})${settings.autoPrintReceipt ? " • Printing..." : ""}',
+            style: GoogleFonts.notoSansSinhala(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+    return;
+  }
+
   showDialog(
     context: context,
     barrierDismissible: true,
@@ -7066,7 +8087,10 @@ void _showPostSaleDialog(
                       ],
                     ),
                   );
-                  phoneCtrl.dispose();
+                  // Defer disposal until after the dialog pop transition completes.
+                  Future.delayed(const Duration(milliseconds: 450), () {
+                    phoneCtrl.dispose();
+                  });
                   if (entered == null) return;
                   phone = entered;
                 }
@@ -7695,29 +8719,18 @@ class _QuickStockPriceDialogState extends ConsumerState<_QuickStockPriceDialog> 
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Product Name (English & Sinhala)
+                      // Product Name (Sinhala & English)
                       SinglishTextFormField(
                         controller: _nameController,
                         showSuggestionBanner: false,
                         style: GoogleFonts.inter(color: textColor, fontSize: 13),
                         decoration: InputDecoration(
-                          labelText: 'Product Name (English / Base)',
+                          labelText: 'භාණ්ඩයේ නම (සිංහල / English)',
+                          hintText: 'උදා: සුදු සීනි / White Sugar',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         ),
                         validator: (v) => v?.trim().isEmpty == true ? 'Required' : null,
-                      ),
-                      const SizedBox(height: 12),
-                      SinglishTextFormField(
-                        controller: _nameSinhalaController,
-                        showSuggestionBanner: false,
-                        style: GoogleFonts.notoSansSinhala(color: textColor, fontSize: 13),
-                        decoration: InputDecoration(
-                          labelText: 'Sinhala Name (සිංහල නම)',
-                          hintText: 'e.g. කිරි තේ / සුදු සීනි',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        ),
                       ),
                       const SizedBox(height: 16),
 

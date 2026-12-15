@@ -122,6 +122,7 @@ class ProductActions {
     required int productId,
     required double quantityChange,
     required String notes,
+    String type = 'adjustment',
   }) async {
     final db = ref.read(databaseServiceProvider);
     final employeeId = ref.read(currentEmployeeProvider).value?.id;
@@ -132,6 +133,7 @@ class ProductActions {
       quantityChange: quantityChange,
       notes: notes,
       employeeId: employeeId,
+      type: type,
     );
     ref.invalidate(productsProvider);
     ref.invalidate(productByIdProvider(productId));

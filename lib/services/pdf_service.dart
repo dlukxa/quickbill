@@ -275,32 +275,77 @@ class PdfService {
   }
 
   /// Builds a PDF Document from a high-resolution raster receipt image (e.g. Flutter-rendered Sinhala receipt).
+  /// Slices tall receipts (> 250mm) into continuous multi-page strips so Windows thermal
+  /// drivers with a 297mm page-length cap print the entire bottom section without clipping.
   Future<pw.Document> buildImageReceiptDocument(
     Uint8List pngBytes, {
     required bool is58mm,
     double? customWidthMm,
   }) async {
     final doc = pw.Document();
-    final image = pw.MemoryImage(pngBytes);
     final double widthMm = customWidthMm ?? (is58mm ? 58.0 : 80.0);
     final double pageWidth = widthMm * PdfPageFormat.mm;
 
-    // Decode image to compute proper page aspect ratio
     final decoded = img.decodeImage(pngBytes);
-    final double aspectRatio = (decoded != null && decoded.width > 0)
-        ? (decoded.height / decoded.width)
-        : 1.8;
-    final double pageHeight = pageWidth * aspectRatio;
-
-    doc.addPage(
-      pw.Page(
-        pageFormat: PdfPageFormat(pageWidth, pageHeight, marginAll: 0),
-        build: (context) => pw.FullPage(
-          ignoreMargins: true,
-          child: pw.Image(image, fit: pw.BoxFit.fill),
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      final image = pw.MemoryImage(pngBytes);
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(pageWidth, pageWidth * 1.8, marginAll: 0),
+          build: (context) => pw.FullPage(
+            ignoreMargins: true,
+            child: pw.Image(image, fit: pw.BoxFit.fill),
+          ),
         ),
-      ),
-    );
+      );
+      return doc;
+    }
+
+    // Max 250mm per PDF page so Windows spooler drivers (often capped at 297mm) never clip the bottom
+    const double maxPageHeightMm = 250.0;
+    final double totalHeightMm = widthMm * (decoded.height / decoded.width);
+
+    if (totalHeightMm <= maxPageHeightMm) {
+      final image = pw.MemoryImage(pngBytes);
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(pageWidth, totalHeightMm * PdfPageFormat.mm, marginAll: 0),
+          build: (context) => pw.FullPage(
+            ignoreMargins: true,
+            child: pw.Image(image, fit: pw.BoxFit.fill),
+          ),
+        ),
+      );
+      return doc;
+    }
+
+    final int maxSlicePx =
+        ((maxPageHeightMm / widthMm) * decoded.width).round().clamp(400, decoded.height);
+
+    for (int y = 0; y < decoded.height; y += maxSlicePx) {
+      final int sliceH = (y + maxSlicePx <= decoded.height) ? maxSlicePx : (decoded.height - y);
+      final sliceImg = img.copyCrop(
+        decoded,
+        x: 0,
+        y: y,
+        width: decoded.width,
+        height: sliceH,
+      );
+      final sliceBytes = Uint8List.fromList(img.encodePng(sliceImg));
+      final sliceMem = pw.MemoryImage(sliceBytes);
+      final double sliceHeightPt = pageWidth * (sliceH / decoded.width);
+
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(pageWidth, sliceHeightPt, marginAll: 0),
+          build: (context) => pw.FullPage(
+            ignoreMargins: true,
+            child: pw.Image(sliceMem, fit: pw.BoxFit.fill),
+          ),
+        ),
+      );
+    }
+
     return doc;
   }
 

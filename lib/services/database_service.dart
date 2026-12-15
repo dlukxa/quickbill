@@ -2286,9 +2286,7 @@ class DatabaseService {
       searchAliases: product.searchAliases,
       baseBarcode: product.baseBarcode,
     );
-    final productToSave = product.normalizedTerms != null
-        ? product
-        : product.copyWith(normalizedTerms: tokens.join(','));
+    final productToSave = product.copyWith(normalizedTerms: tokens.join(','));
 
     return await db.transaction((txn) async {
       final id = await _insertWithId(txn, 'products', productToSave.toMap());
@@ -2451,9 +2449,7 @@ class DatabaseService {
       searchAliases: product.searchAliases,
       baseBarcode: product.baseBarcode,
     );
-    final productToSave = product.normalizedTerms != null
-        ? product
-        : product.copyWith(normalizedTerms: tokens.join(','));
+    final productToSave = product.copyWith(normalizedTerms: tokens.join(','));
 
     return await db.transaction((txn) async {
       // Check if price or cost or unit changed to log in price_history
@@ -7011,6 +7007,7 @@ class DatabaseService {
     required double quantityChange,
     required String notes,
     int? employeeId,
+    String type = 'adjustment',
   }) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -7026,7 +7023,7 @@ class DatabaseService {
         'branch_id': branchId,
         'product_id': productId,
         'quantity_change': quantityChange,
-        'type': 'adjustment',
+        'type': type,
         'notes': notes,
         'employee_id': employeeId,
         'created_at': DateTime.now().toIso8601String(),
@@ -7603,12 +7600,14 @@ class DatabaseService {
 
     final whereClauses = <String>[];
     final args = <dynamic>[
-      branchId, branchId,
-      branchId, branchId,
-      branchId, branchId,
-      branchId, branchId,
-      branchId, branchId,
-      branchId, branchId,
+      branchId, branchId, // sales
+      branchId, branchId, // purchases
+      branchId, branchId, // stock_history
+      branchId, branchId, // batch_stock_history
+      branchId, branchId, // price_history
+      branchId, branchId, // sales_returns
+      branchId, branchId, // expenses
+      branchId, branchId, // customer_payments
     ];
 
     switch (filter) {
@@ -7631,8 +7630,9 @@ class DatabaseService {
 
     final trimmedQuery = searchQuery.trim().toLowerCase();
     if (trimmedQuery.isNotEmpty) {
-      whereClauses.add('(LOWER(title) LIKE ? OR LOWER(subtitle) LIKE ?)');
+      whereClauses.add('(LOWER(title) LIKE ? OR LOWER(subtitle) LIKE ? OR LOWER(ref_code) LIKE ?)');
       final pattern = '%$trimmedQuery%';
+      args.add(pattern);
       args.add(pattern);
       args.add(pattern);
     }
@@ -7655,7 +7655,8 @@ class DatabaseService {
             CASE WHEN s.cashier_name IS NOT NULL AND s.cashier_name != ''
               THEN ' • By ' || s.cashier_name ELSE '' END
           ) AS subtitle,
-          s.total AS amount
+          s.total AS amount,
+          s.bill_number AS ref_code
         FROM sales s
         WHERE s.deleted = 0 AND (s.branch_id = ? OR ? = 0)
 
@@ -7666,7 +7667,8 @@ class DatabaseService {
           pu.date AS event_time,
           ('Purchase / GRN #' || pu.id || ' (' || UPPER(pu.status) || ')') AS title,
           COALESCE(sup.name, COALESCE(pu.notes, 'Supplier Purchase')) AS subtitle,
-          pu.total_amount AS amount
+          pu.total_amount AS amount,
+          '' AS ref_code
         FROM purchases pu
         LEFT JOIN suppliers sup ON pu.supplier_id = sup.id
         WHERE pu.deleted = 0 AND (pu.branch_id = ? OR ? = 0)
@@ -7683,10 +7685,39 @@ class DatabaseService {
           sh.created_at AS event_time,
           (p.name || ' (' || CASE WHEN sh.quantity_change > 0 THEN '+' ELSE '' END || sh.quantity_change || ')') AS title,
           COALESCE(sh.notes, sh.type) AS subtitle,
-          0.0 AS amount
+          0.0 AS amount,
+          '' AS ref_code
         FROM stock_history sh
         JOIN products p ON sh.product_id = p.id
         WHERE (sh.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'stock' AS event_type,
+          bsh.created_at AS event_time,
+          (p.name || ' • Batch ' || COALESCE(pb.batch_number, '#' || bsh.batch_id) ||
+            ' (' || CASE WHEN bsh.quantity_change > 0 THEN '+' ELSE '' END || bsh.quantity_change || ')') AS title,
+          COALESCE(bsh.notes, bsh.type) AS subtitle,
+          0.0 AS amount,
+          '' AS ref_code
+        FROM batch_stock_history bsh
+        JOIN products p ON bsh.product_id = p.id
+        LEFT JOIN product_batches pb ON bsh.batch_id = pb.id
+        WHERE (bsh.branch_id = ? OR ? = 0)
+
+        UNION ALL
+
+        SELECT
+          'stock' AS event_type,
+          ph.created_at AS event_time,
+          (p.name || ' • මිල වෙනස: Rs. ' || printf('%.2f', ph.old_price) || ' → Rs. ' || printf('%.2f', ph.new_price)) AS title,
+          COALESCE(ph.reason, 'Price update') AS subtitle,
+          0.0 AS amount,
+          '' AS ref_code
+        FROM price_history ph
+        JOIN products p ON ph.product_id = p.id
+        WHERE ph.deleted = 0 AND (ph.branch_id = ? OR ? = 0)
 
         UNION ALL
 
@@ -7695,7 +7726,8 @@ class DatabaseService {
           sr.return_date AS event_time,
           ('Customer Return #' || sr.id) AS title,
           COALESCE(sr.reason, sr.refund_type) AS subtitle,
-          sr.refund_amount AS amount
+          sr.refund_amount AS amount,
+          '' AS ref_code
         FROM sales_returns sr
         WHERE (sr.branch_id = ? OR ? = 0)
 
@@ -7706,7 +7738,8 @@ class DatabaseService {
           e.created_at AS event_time,
           ('Expense: ' || e.category) AS title,
           COALESCE(e.note, '') AS subtitle,
-          e.amount AS amount
+          e.amount AS amount,
+          '' AS ref_code
         FROM expenses e
         WHERE e.deleted = 0 AND (e.branch_id = ? OR ? = 0)
 
@@ -7717,7 +7750,8 @@ class DatabaseService {
           cp.payment_date AS event_time,
           (CASE WHEN cp.amount < 0 THEN ('Manual Debt Added: ' || c.name) ELSE ('Credit Payment: ' || c.name) END) AS title,
           COALESCE(cp.note, CASE WHEN cp.amount < 0 THEN 'Manual credit debt recorded' ELSE 'Customer payment received' END) AS subtitle,
-          ABS(cp.amount) AS amount
+          ABS(cp.amount) AS amount,
+          '' AS ref_code
         FROM customer_payments cp
         JOIN customers c ON cp.customer_id = c.id
         WHERE (c.branch_id = ? OR ? = 0)
@@ -8298,5 +8332,362 @@ class DatabaseService {
       'failedBills': failedBills,
       'errors': errors,
     };
+  }
+
+  // ==================== DAY-BY-DAY DEEP ANALYTICS ====================
+
+  Future<Map<String, dynamic>> _getDayFinancialSnapshot(
+    dynamic db,
+    DateTime start,
+    DateTime end,
+    int branchId, {
+    bool includeCollections = false,
+  }) async {
+    final startIso = start.toIso8601String();
+    final endIso = end.toIso8601String();
+
+    final salesRes = await db.rawQuery('''
+      SELECT
+        COALESCE(SUM(total), 0.0) as revenue,
+        COALESCE(SUM(discount), 0.0) as discounts,
+        COUNT(*) as bill_count,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'cash' THEN total ELSE 0 END), 0.0) as cash,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'card' THEN total ELSE 0 END), 0.0) as card,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'credit' THEN total ELSE 0 END), 0.0) as credit,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) NOT IN ('cash','card','credit') THEN total ELSE 0 END), 0.0) as other
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final row = salesRes.first;
+    final double revenue = (row['revenue'] as num?)?.toDouble() ?? 0.0;
+    final double discounts = (row['discounts'] as num?)?.toDouble() ?? 0.0;
+    final int billCount = (row['bill_count'] as num?)?.toInt() ?? 0;
+    final double cash = (row['cash'] as num?)?.toDouble() ?? 0.0;
+    final double card = (row['card'] as num?)?.toDouble() ?? 0.0;
+    final double credit = (row['credit'] as num?)?.toDouble() ?? 0.0;
+    final double other = (row['other'] as num?)?.toDouble() ?? 0.0;
+
+    final cogsRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(si.cost_price * si.quantity), 0.0) as cogs
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?
+    ''', [branchId, branchId, startIso, endIso]);
+    final double cogs = (cogsRes.first['cogs'] as num?)?.toDouble() ?? 0.0;
+
+    final expRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(amount), 0.0) as expenses
+      FROM expenses
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?
+    ''', [branchId, branchId, startIso, endIso]);
+    final double expenses =
+        (expRes.first['expenses'] as num?)?.toDouble() ?? 0.0;
+
+    final refRes = await db.rawQuery('''
+      SELECT COALESCE(SUM(refund_amount), 0.0) as refunds
+      FROM sales_returns
+      WHERE (branch_id = ? OR ? = 0) AND return_date BETWEEN ? AND ?
+    ''', [branchId, branchId, startIso, endIso]);
+    final double refunds =
+        (refRes.first['refunds'] as num?)?.toDouble() ?? 0.0;
+
+    double collections = 0.0;
+    if (includeCollections) {
+      final colRes = await db.rawQuery('''
+        SELECT COALESCE(SUM(cp.amount), 0.0) as collected
+        FROM customer_payments cp
+        JOIN customers c ON cp.customer_id = c.id
+        WHERE c.deleted = 0 AND cp.amount > 0 AND (c.branch_id = ? OR ? = 0) AND cp.payment_date BETWEEN ? AND ?
+      ''', [branchId, branchId, startIso, endIso]);
+      collections = (colRes.first['collected'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    final double grossProfit = revenue - cogs;
+    final double netProfit = grossProfit - expenses - refunds;
+    final double expectedDrawerCash = cash + collections - expenses - refunds;
+
+    return {
+      'revenue': revenue,
+      'discounts': discounts,
+      'bill_count': billCount,
+      'avg_bill': billCount > 0 ? revenue / billCount : 0.0,
+      'cogs': cogs,
+      'gross_profit': grossProfit,
+      'expenses': expenses,
+      'refunds': refunds,
+      'net_profit': netProfit,
+      'margin_pct': revenue > 0 ? (grossProfit / revenue) * 100.0 : 0.0,
+      'cash': cash,
+      'card': card,
+      'credit': credit,
+      'other': other,
+      'collections': collections,
+      'expected_drawer_cash': expectedDrawerCash,
+    };
+  }
+
+  /// Comprehensive single-day analytics with fair same-time & full-day comparisons
+  /// against Yesterday and Same-Weekday-Last-Week, plus Top Items, Movers, and Discount Alerts.
+  Future<Map<String, dynamic>> getDailyDeepDive(
+      DateTime date, int branchId) async {
+    final db = await database;
+    final now = DateTime.now();
+    final dayStart = DateTime(date.year, date.month, date.day);
+    final dayEnd = DateTime(date.year, date.month, date.day, 23, 59, 59, 999);
+    final isToday = date.year == now.year &&
+        date.month == now.month &&
+        date.day == now.day;
+
+    final yestStart = dayStart.subtract(const Duration(days: 1));
+    final yestEnd = isToday
+        ? DateTime(yestStart.year, yestStart.month, yestStart.day, now.hour,
+            now.minute, now.second, now.millisecond)
+        : DateTime(
+            yestStart.year, yestStart.month, yestStart.day, 23, 59, 59, 999);
+    final yestFullEnd = DateTime(
+        yestStart.year, yestStart.month, yestStart.day, 23, 59, 59, 999);
+
+    final lastWeekStart = dayStart.subtract(const Duration(days: 7));
+    final lastWeekEnd = isToday
+        ? DateTime(lastWeekStart.year, lastWeekStart.month, lastWeekStart.day,
+            now.hour, now.minute, now.second, now.millisecond)
+        : DateTime(lastWeekStart.year, lastWeekStart.month, lastWeekStart.day,
+            23, 59, 59, 999);
+
+    final selectedSnap = await _getDayFinancialSnapshot(
+        db, dayStart, dayEnd, branchId,
+        includeCollections: true);
+    final yesterdayCompareSnap =
+        await _getDayFinancialSnapshot(db, yestStart, yestEnd, branchId);
+    final lastWeekCompareSnap =
+        await _getDayFinancialSnapshot(db, lastWeekStart, lastWeekEnd, branchId);
+
+    // Fetch hourly slots for both Yesterday and Selected Day in 1 contiguous query
+    final hourlyRows = await db.rawQuery('''
+      SELECT created_at, total
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
+    ''', [branchId, branchId, yestStart.toIso8601String(), dayEnd.toIso8601String()]);
+
+    final selectedHourly = List<double>.filled(7, 0.0);
+    final yesterdayHourly = List<double>.filled(7, 0.0);
+    for (final r in hourlyRows) {
+      final dt = DateTime.tryParse((r['created_at'] ?? '').toString());
+      final total = (r['total'] as num?)?.toDouble() ?? 0.0;
+      if (dt == null) continue;
+      final h = dt.hour;
+      final slot = h < 10
+          ? 0
+          : (h < 12 ? 1 : (h < 14 ? 2 : (h < 16 ? 3 : (h < 18 ? 4 : (h < 20 ? 5 : 6)))));
+      if (!dt.isBefore(dayStart) && !dt.isAfter(dayEnd)) {
+        selectedHourly[slot] += total;
+      } else if (!dt.isBefore(yestStart) && !dt.isAfter(yestFullEnd)) {
+        yesterdayHourly[slot] += total;
+      }
+    }
+
+    // Single combined query for Selected Day & Yesterday items
+    final dayStartIso = dayStart.toIso8601String();
+    final combinedItemsRows = await db.rawQuery('''
+      SELECT
+        si.product_name as name,
+        CASE WHEN s.created_at >= ? THEN 1 ELSE 0 END as is_sel,
+        SUM(si.quantity) as qty,
+        SUM(si.total) as revenue,
+        SUM(si.total - (si.cost_price * si.quantity)) as profit
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0
+        AND s.created_at BETWEEN ? AND ?
+      GROUP BY si.product_name, is_sel
+    ''', [dayStartIso, branchId, branchId, yestStart.toIso8601String(), dayEnd.toIso8601String()]);
+
+    final topItems = <Map<String, dynamic>>[];
+    final selMap = <String, Map<String, double>>{};
+    final yestMap = <String, Map<String, double>>{};
+    for (final r in combinedItemsRows) {
+      final name = (r['name'] ?? '').toString();
+      if (name.isEmpty) continue;
+      final qty = (r['qty'] as num?)?.toDouble() ?? 0.0;
+      final rev = (r['revenue'] as num?)?.toDouble() ?? 0.0;
+      final profit = (r['profit'] as num?)?.toDouble() ?? 0.0;
+      if ((r['is_sel'] as num?)?.toInt() == 1) {
+        selMap[name] = {'qty': qty, 'rev': rev};
+        topItems.add({
+          'name': name,
+          'qty': qty,
+          'revenue': rev,
+          'profit': profit,
+        });
+      } else {
+        yestMap[name] = {'qty': qty, 'rev': rev};
+      }
+    }
+    topItems.sort(
+        (a, b) => (b['revenue'] as double).compareTo(a['revenue'] as double));
+
+    final allProductNames = <String>{...selMap.keys, ...yestMap.keys};
+    final movers = <Map<String, dynamic>>[];
+    for (final name in allProductNames) {
+      final curRev = selMap[name]?['rev'] ?? 0.0;
+      final prevRev = yestMap[name]?['rev'] ?? 0.0;
+      final diff = curRev - prevRev;
+      if (diff.abs() < 1) continue;
+      movers.add({
+        'name': name,
+        'today_rev': curRev,
+        'yesterday_rev': prevRev,
+        'diff': diff,
+        'today_qty': selMap[name]?['qty'] ?? 0.0,
+        'yesterday_qty': yestMap[name]?['qty'] ?? 0.0,
+      });
+    }
+    final risers = movers.where((m) => (m['diff'] as double) > 0).toList()
+      ..sort((a, b) => (b['diff'] as double).compareTo(a['diff'] as double));
+    final droppers = movers.where((m) => (m['diff'] as double) < 0).toList()
+      ..sort((a, b) => (a['diff'] as double).compareTo(b['diff'] as double));
+
+    // High-discount bills on selected date
+    final highDiscountBills = await db.rawQuery('''
+      SELECT bill_number, total, discount, payment_method, cashier_name, created_at
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0
+        AND discount > 0 AND created_at BETWEEN ? AND ?
+      ORDER BY discount DESC
+      LIMIT 5
+    ''', [branchId, branchId, dayStartIso, dayEnd.toIso8601String()]);
+
+    return {
+      'date': dayStartIso,
+      'is_today': isToday,
+      'selected': selectedSnap,
+      'yesterday_compare': yesterdayCompareSnap,
+      'last_week_compare': lastWeekCompareSnap,
+      'hourly_selected': selectedHourly,
+      'hourly_yesterday': yesterdayHourly,
+      'top_items': topItems.take(8).toList(),
+      'risers': risers.take(4).toList(),
+      'droppers': droppers.take(4).toList(),
+      'high_discount_bills': highDiscountBills
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList(),
+    };
+  }
+
+  /// Day-by-day breakdown table (last [days] days ending on [endDate]) including
+  /// bills, revenue, gross profit, expenses, refunds, net profit, and payment mix.
+  Future<List<Map<String, dynamic>>> getDayByDayBreakdown(
+      DateTime endDate, int days, int branchId) async {
+    final db = await database;
+    final endDay = DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999);
+    final startDay = DateTime(endDate.year, endDate.month, endDate.day)
+        .subtract(Duration(days: days - 1));
+    final startIso = startDay.toIso8601String();
+    final endIso = endDay.toIso8601String();
+
+    final salesRows = await db.rawQuery('''
+      SELECT
+        DATE(created_at) as d,
+        COUNT(*) as bill_count,
+        COALESCE(SUM(total), 0.0) as revenue,
+        COALESCE(SUM(discount), 0.0) as discounts,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'cash' THEN total ELSE 0 END), 0.0) as cash_sales,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'card' THEN total ELSE 0 END), 0.0) as card_sales,
+        COALESCE(SUM(CASE WHEN LOWER(COALESCE(payment_method,'cash')) = 'credit' THEN total ELSE 0 END), 0.0) as credit_sales
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at BETWEEN ? AND ?
+      GROUP BY DATE(created_at)
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final cogsRows = await db.rawQuery('''
+      SELECT
+        DATE(s.created_at) as d,
+        COALESCE(SUM(si.cost_price * si.quantity), 0.0) as cogs
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?
+      GROUP BY DATE(s.created_at)
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final expRows = await db.rawQuery('''
+      SELECT DATE(date) as d, COALESCE(SUM(amount), 0.0) as expenses
+      FROM expenses
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND date BETWEEN ? AND ?
+      GROUP BY DATE(date)
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final refRows = await db.rawQuery('''
+      SELECT DATE(return_date) as d, COALESCE(SUM(refund_amount), 0.0) as refunds
+      FROM sales_returns
+      WHERE (branch_id = ? OR ? = 0) AND return_date BETWEEN ? AND ?
+      GROUP BY DATE(return_date)
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final colRows = await db.rawQuery('''
+      SELECT DATE(cp.payment_date) as d, COALESCE(SUM(cp.amount), 0.0) as collections
+      FROM customer_payments cp
+      JOIN customers c ON cp.customer_id = c.id
+      WHERE c.deleted = 0 AND cp.amount > 0 AND (c.branch_id = ? OR ? = 0) AND cp.payment_date BETWEEN ? AND ?
+      GROUP BY DATE(cp.payment_date)
+    ''', [branchId, branchId, startIso, endIso]);
+
+    final salesMap = {for (final r in salesRows) (r['d'] ?? '').toString(): r};
+    final cogsMap = {
+      for (final r in cogsRows)
+        (r['d'] ?? '').toString(): (r['cogs'] as num?)?.toDouble() ?? 0.0
+    };
+    final expMap = {
+      for (final r in expRows)
+        (r['d'] ?? '').toString(): (r['expenses'] as num?)?.toDouble() ?? 0.0
+    };
+    final refMap = {
+      for (final r in refRows)
+        (r['d'] ?? '').toString(): (r['refunds'] as num?)?.toDouble() ?? 0.0
+    };
+    final colMap = {
+      for (final r in colRows)
+        (r['d'] ?? '').toString(): (r['collections'] as num?)?.toDouble() ?? 0.0
+    };
+
+    final result = <Map<String, dynamic>>[];
+    for (int i = days - 1; i >= 0; i--) {
+      final d = DateTime(endDay.year, endDay.month, endDay.day)
+          .subtract(Duration(days: i));
+      final key =
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final sr = salesMap[key];
+      final revenue = (sr?['revenue'] as num?)?.toDouble() ?? 0.0;
+      final billCount = (sr?['bill_count'] as num?)?.toInt() ?? 0;
+      final discounts = (sr?['discounts'] as num?)?.toDouble() ?? 0.0;
+      final cashSales = (sr?['cash_sales'] as num?)?.toDouble() ?? 0.0;
+      final cardSales = (sr?['card_sales'] as num?)?.toDouble() ?? 0.0;
+      final creditSales = (sr?['credit_sales'] as num?)?.toDouble() ?? 0.0;
+      final cogs = cogsMap[key] ?? 0.0;
+      final expenses = expMap[key] ?? 0.0;
+      final refunds = refMap[key] ?? 0.0;
+      final collections = colMap[key] ?? 0.0;
+      final grossProfit = revenue - cogs;
+      final netProfit = grossProfit - expenses - refunds;
+      final marginPct = revenue > 0 ? (grossProfit / revenue) * 100.0 : 0.0;
+
+      result.add({
+        'date': key,
+        'bill_count': billCount,
+        'revenue': revenue,
+        'discounts': discounts,
+        'cogs': cogs,
+        'gross_profit': grossProfit,
+        'margin_pct': marginPct,
+        'expenses': expenses,
+        'refunds': refunds,
+        'net_profit': netProfit,
+        'cash_sales': cashSales,
+        'card_sales': cardSales,
+        'credit_sales': creditSales,
+        'collections': collections,
+      });
+    }
+    return result;
   }
 }

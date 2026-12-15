@@ -26,6 +26,7 @@ import '../../widgets/inventory/stock_take_audit_dialog.dart';
 import '../../widgets/pos/shift_close_z_report_dialog.dart';
 import '../../providers/smart_intelligence_provider.dart';
 import '../../widgets/dashboard/smart_intelligence_dashboard_section.dart';
+import '../../widgets/dashboard/day_by_day_analytics_section.dart';
 import '../inventory/expiry_management_screen.dart';
 
 class DesktopDashboardView extends ConsumerStatefulWidget {
@@ -40,15 +41,19 @@ class DesktopDashboardView extends ConsumerStatefulWidget {
 
 class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
   bool _showSevenDayChart = false;
+  int _dashboardTab = 0; // 0: Overview, 1: Day-by-Day Analytics
 
   void _refreshAll() {
     ref.invalidate(todayStatsProvider);
+    ref.invalidate(todayTopProductsProvider);
     ref.invalidate(topProductsProvider);
     ref.invalidate(profitLossProvider);
     ref.invalidate(todaySalesProvider);
     ref.invalidate(stockExpiryItemsProvider);
     ref.invalidate(shopDashboardPulseProvider);
     ref.invalidate(smartDashboardBundleProvider);
+    ref.invalidate(dailyDeepDiveProvider);
+    ref.invalidate(dayByDayBreakdownProvider);
   }
 
   @override
@@ -57,7 +62,7 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
     final posL10n = PosL10n.of(settings.languageCode);
     final isDark = settings.isDarkMode;
     final todayStatsAsync = ref.watch(todayStatsProvider);
-    final topProductsAsync = ref.watch(topProductsProvider);
+    final topProductsAsync = ref.watch(todayTopProductsProvider);
     final todaySalesAsync = ref.watch(todaySalesProvider);
     final pulseAsync = ref.watch(shopDashboardPulseProvider);
     final expirySummary = ref.watch(expirySummaryProvider);
@@ -145,10 +150,50 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
 
+              // ── Clean 2-Tab Switcher (Zero layout jump, zero overload) ──
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : const Color(0xFFE2E8F0).withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildChartTab(
+                      label: settings.languageCode == 'si'
+                          ? '📊 අද සාරාංශය (Overview)'
+                          : '📊 Today Overview',
+                      selected: _dashboardTab == 0,
+                      onTap: () => setState(() => _dashboardTab = 0),
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                    _buildChartTab(
+                      label: settings.languageCode == 'si'
+                          ? '📅 දවසින් දවස විශ්ලේෂණය (Today vs Yesterday)'
+                          : '📅 Day-by-Day Analytics',
+                      selected: _dashboardTab == 1,
+                      onTap: () => setState(() => _dashboardTab = 1),
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              if (_dashboardTab == 1) ...[
+                const DayByDayAnalyticsSection(),
+                const SizedBox(height: 24),
+              ] else ...[
               // ── 0. Smart Intelligence Briefing, Run-Out, Expiry & Watchdog ──
-              SmartIntelligenceDashboardSection(onNavigateTo: widget.onNavigateTo),
+              SmartIntelligenceDashboardSection(
+                  onNavigateTo: widget.onNavigateTo),
               const SizedBox(height: 20),
 
               // ── 1. Shopkeeper KPI Row ──
@@ -251,10 +296,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                     ],
                   );
                 },
-                loading: () => const Center(
-                    child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: CircularProgressIndicator())),
+                loading: () => const SizedBox(
+                    height: 112,
+                    child: Center(child: CircularProgressIndicator())),
                 error: (e, _) => Center(child: Text('Error loading stats: $e')),
               ),
               const SizedBox(height: 16),
@@ -664,7 +708,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              _buildQuickChip(context, 'P&L Statement',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'ලාභ-අලාභ (P&L)' : 'P&L Statement',
                                   Icons.account_balance_wallet_rounded, () {
                                 Navigator.push(
                                     context,
@@ -672,7 +718,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const ProfitLossScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Inventory Audit',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'තොග වටිනාකම් (Audit)' : 'Inventory Audit',
                                   Icons.inventory_rounded, () {
                                 Navigator.push(
                                     context,
@@ -680,7 +728,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const InventoryReportScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Categories',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'කාණ්ඩ විශ්ලේෂණය' : 'Categories',
                                   Icons.pie_chart_rounded, () {
                                 Navigator.push(
                                     context,
@@ -688,7 +738,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const CategoryDashboardScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Profitability',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'ලාභදායීත්වය' : 'Profitability',
                                   Icons.analytics_rounded, () {
                                 Navigator.push(
                                     context,
@@ -696,7 +748,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const AnalyticsDashboardScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'Peak Hours',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'කාර්යබහුල වේලාවන්' : 'Peak Hours',
                                   Icons.access_time_rounded, () {
                                 Navigator.push(
                                     context,
@@ -705,7 +759,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                             const PeakHoursScreen()));
                               }, isDark),
                               _buildQuickChip(
-                                  context, 'Staff Sales', Icons.badge_rounded,
+                                  context,
+                                  posL10n.isSi ? 'සේවක විකුණුම්' : 'Staff Sales',
+                                  Icons.badge_rounded,
                                   () {
                                 Navigator.push(
                                     context,
@@ -713,7 +769,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                                         builder: (_) =>
                                             const EmployeeReportsScreen()));
                               }, isDark),
-                              _buildQuickChip(context, 'VAT / Tax Audit',
+                              _buildQuickChip(
+                                  context,
+                                  posL10n.isSi ? 'VAT / බදු වාර්තාව' : 'VAT / Tax Audit',
                                   Icons.receipt_long_rounded, () {
                                 Navigator.push(
                                     context,
@@ -740,7 +798,7 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                               ),
                               _buildQuickChip(
                                 context,
-                                posL10n.isSi ? 'Expiry Clearance' : 'Expiry Clearance',
+                                posL10n.isSi ? 'කල් ඉකුත්වීම් (Expiry)' : 'Expiry Clearance',
                                 Icons.event_busy_rounded,
                                 () {
                                   final prods = ref.read(productsProvider).valueOrNull ?? const <Product>[];
@@ -810,7 +868,9 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             child: Center(
                               child: Text(
-                                  'No product sales data available for this period.',
+                                  posL10n.isSi
+                                      ? 'අද දිනයේ විකුණුම් වාර්තා තවම නොමැත.'
+                                      : 'No product sales data available for today.',
                                   style: TextStyle(color: textSecondary)),
                             ),
                           );
@@ -1003,6 +1063,7 @@ class _DesktopDashboardViewState extends ConsumerState<DesktopDashboardView> {
                   ],
                 ),
               ),
+              ],
             ],
           ),
         ),

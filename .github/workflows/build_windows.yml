@@ -109,18 +109,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.7' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.7 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.8' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.8 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release v1.1.7
+            ## QuickBill POS Windows Desktop Release v1.1.8
 
             ### ✨ What's New:
-            - **Hide Out-of-Stock (`0` Stock) Items from POS Screen**: Products with `0` stock no longer clutter the POS catalog or Quick Pin board, while remaining fully visible in Inventory for restocking.
-            - **Exact Discounted Cash Checkout Fix**: Fixed Checkout `Exact` button and initial cash pre-fill rounding down discounted decimal totals (e.g. `Rs. 450.40` -> `450`), eliminating false "Cash paid is less than the net total" warnings and enabling decimal cash/discount entry.
-            - Includes all v1.1.6 features (Native Win32 FFI Cash Drawer & USB COM Trigger support, Pinterest-style drag-and-drop Quick Pin cluster board, and dynamic `.exe` installer release uploads).
+            - **Day-by-Day Analytics & Smart Dashboard**: Today-vs-Yesterday deep dive with hourly comparison, money flow, top movers, lazy 30-day heatmap, WhatsApp report copy, and Sinhala UI translations across reports.
+            - **POS UX & Performance**: Lazy-loaded product catalog, live stock deduction on tiles, cart item numbering & 2-column responsive cart, fly-to-cart animation, customizable quick cash chips (including Rs. 100), auto-print toggle, resizable panels, single-batch auto-select, and strict stock quantity limits across all units.
+            - **Inventory Excel View & Batches**: Aligned parent/batch expandable rows, stock increase source prompt (New Stock vs Correction), synchronized Cost/Selling price updates with New Batch creation, and Timeline tracking for batch stock & price history.
+            - **Stability Fixes**: Fixed `TextEditingController` disposal during dialog close transitions, `OverlayPortal` tooltip assertion in Quick Items, and `RenderFlex` overflow / SQLite sync edge cases.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.1.7.exe`
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.8.exe`
             - **Portable Archive**: `quickbill_windows_x64.zip`
           files: |
             build/windows_installer/QuickBill-Setup-*.exe

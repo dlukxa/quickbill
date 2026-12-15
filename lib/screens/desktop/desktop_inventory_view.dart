@@ -44,6 +44,7 @@ class DesktopInventoryView extends ConsumerStatefulWidget {
 class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
   String _searchQuery = '';
   bool _isExcelEditMode = false;
+  List<Product>? _cachedProducts;
   final _searchController = TextEditingController();
   final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   String _statusFilter = 'all'; // 'all', 'low', 'out'
@@ -212,10 +213,22 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final textSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
 
+    final liveProducts = productsAsync.valueOrNull;
+    if (liveProducts != null) {
+      _cachedProducts = liveProducts;
+    }
+    final resolvedProducts = liveProducts ?? _cachedProducts;
+
     return Container(
       color: bg,
-      child: productsAsync.when(
-        data: (allProducts) {
+      child: resolvedProducts == null
+          ? (productsAsync.hasError
+              ? Center(
+                  child: Text('Error loading inventory: ${productsAsync.error}'))
+              : const Center(child: CircularProgressIndicator()))
+          : Builder(
+              builder: (context) {
+                final allProducts = resolvedProducts;
           final activeProducts =
               allProducts.where((p) => p.deleted != true).toList();
 
@@ -330,7 +343,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                       ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        'Excel Edit Mode',
+                                        posL10n.isSi
+                                            ? 'Excel සංස්කරණ ප්‍රකාරය'
+                                            : 'Excel Edit Mode',
                                         style: GoogleFonts.inter(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.bold,
@@ -345,7 +360,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Click any cell to edit inline. Press Enter to save and move down, Tab to move across.',
+                            posL10n.isSi
+                                ? 'ඕනෑම කොටුවක් click කර වෙනස් කරන්න. Enter ඔබා save කර පහළට යන්න, Tab ඔබා දකුණට යන්න.'
+                                : 'Click any cell to edit inline. Press Enter to save and move down, Tab to move across.',
                             style: GoogleFonts.inter(
                               fontSize: 13,
                               color: textSecondary,
@@ -406,7 +423,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                                         : null,
                                   ),
                                 ),
-                                label: const Text('Expiry Alerts'),
+                                label: Text(posL10n.isSi
+                                    ? 'කල් ඉකුත්වීම්'
+                                    : 'Expiry Alerts'),
                                 style: alertCount > 0
                                     ? OutlinedButton.styleFrom(
                                         side: BorderSide(
@@ -927,7 +946,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                       child: _buildMetricCard(
                         title: posL10n.totalItems,
                         value: totalCount.toString(),
-                        subtitle: 'Active SKUs',
+                        subtitle: posL10n.isSi ? 'ක්‍රියාකාරී භාණ්ඩ' : 'Active SKUs',
                         color: AppTheme.primaryBlue,
                         cardBg: cardBg,
                         border: border,
@@ -940,7 +959,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                       child: _buildMetricCard(
                         title: posL10n.lowStockAlert,
                         value: lowStockList.length.toString(),
-                        subtitle: 'Below reorder threshold',
+                        subtitle: posL10n.isSi
+                            ? 'අවම සීමාවට වඩා අඩුයි'
+                            : 'Below reorder threshold',
                         color: Colors.amber.shade700,
                         cardBg: cardBg,
                         border: border,
@@ -953,7 +974,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                       child: _buildMetricCard(
                         title: posL10n.outOfStockBadge,
                         value: outOfStockList.length.toString(),
-                        subtitle: 'Needs immediate restock',
+                        subtitle: posL10n.isSi
+                            ? 'වහාම තොග ගෙන ආ යුතුයි'
+                            : 'Needs immediate restock',
                         color: AppTheme.errorRed,
                         cardBg: cardBg,
                         border: border,
@@ -971,8 +994,8 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                             : Formatters.currency(totalValuation),
                         subtitle: (ref.watch(settingsProvider).hideCostPriceFromCashier &&
                                 isCurrentStaffCashier(ref))
-                            ? 'Hidden for cashier role'
-                            : 'Inventory valuation at cost',
+                            ? (posL10n.isSi ? 'කැෂියර් සඳහා සඟවා ඇත' : 'Hidden for cashier role')
+                            : (posL10n.isSi ? 'ගත් මිල අනුව මුළු වටිනාකම' : 'Inventory valuation at cost'),
                         color: AppTheme.primaryGreen,
                         cardBg: cardBg,
                         border: border,
@@ -1005,7 +1028,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                             _currentPage = 1;
                           }),
                           decoration: InputDecoration(
-                            hintText: 'Search by Name, Sinhala Name, or Barcode...',
+                            hintText: posL10n.isSi
+                                ? 'නම හෝ Barcode මගින් සොයන්න (Singlish වලින්ද පුළුවන්)...'
+                                : 'Search by Name or Barcode (Singlish supported)...',
                             prefixIcon: const Icon(Icons.search_rounded, size: 20),
                             suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1074,7 +1099,17 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           _isExcelEditMode ? Icons.edit_outlined : Icons.visibility_outlined,
                           size: 18,
                         ),
-                        label: Text(_isExcelEditMode ? 'Edit Mode' : 'View Only'),
+                        label: Text(
+                          posL10n.isSi
+                              ? (_isExcelEditMode ? 'Edit කරන්න' : 'බලන්න පමණයි')
+                              : (_isExcelEditMode ? 'Edit Mode' : 'View Only'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _showInventoryGuideDialog(context, posL10n.isSi),
+                        icon: const Icon(Icons.help_outline_rounded, size: 18, color: AppTheme.primaryBlue),
+                        label: Text(posL10n.isSi ? 'උදව් / Guide' : 'Guide'),
                       ),
                       const SizedBox(width: 12),
 
@@ -1182,7 +1217,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          '${_selectedProductIds.length} products selected',
+                          posL10n.isSi
+                              ? 'භාණ්ඩ ${_selectedProductIds.length} ක් තෝරා ඇත'
+                              : '${_selectedProductIds.length} products selected',
                           style: GoogleFonts.inter(
                             fontWeight: FontWeight.bold,
                             color: textPrimary,
@@ -1191,7 +1228,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         const Spacer(),
                         ElevatedButton.icon(
                           icon: const Icon(Icons.tune_rounded, size: 16),
-                          label: const Text('Adjust Stock (+/-)'),
+                          label: Text(posL10n.isSi
+                              ? 'තොග වෙනස් කරන්න (+/-)'
+                              : 'Adjust Stock (+/-)'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.primaryGreen,
                             foregroundColor: Colors.white,
@@ -1205,7 +1244,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         const SizedBox(width: 8),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.archive_outlined, size: 16),
-                          label: const Text('Archive Selected'),
+                          label: Text(posL10n.isSi
+                              ? 'තෝරාගත් ඒවා ඉවත් කරන්න'
+                              : 'Archive Selected'),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppTheme.errorRed,
                             side: const BorderSide(color: AppTheme.errorRed),
@@ -1220,7 +1261,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         TextButton(
                           onPressed: () =>
                               setState(() => _selectedProductIds.clear()),
-                          child: const Text('Deselect All'),
+                          child: Text(posL10n.isSi
+                              ? 'තේරීම් ඉවත් කරන්න'
+                              : 'Deselect All'),
                         ),
                       ],
                     ),
@@ -1299,7 +1342,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                     child: Row(
                       children: [
                         Text(
-                          'Showing ${startIndex + 1}–$endIndex of $totalFiltered products',
+                          posL10n.isSi
+                              ? 'මුළු භාණ්ඩ $totalFiltered න් ${startIndex + 1}–$endIndex පෙන්වයි'
+                              : 'Showing ${startIndex + 1}–$endIndex of $totalFiltered products',
                           style: GoogleFonts.inter(
                             fontSize: 13,
                             color: textSecondary,
@@ -1310,7 +1355,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
 
                         // Page size selector
                         Text(
-                          'Rows per page:',
+                          posL10n.isSi ? 'පිටුවකට පේළි:' : 'Rows per page:',
                           style: GoogleFonts.inter(
                             fontSize: 12,
                             color: textSecondary,
@@ -1321,11 +1366,13 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                           value: _pageSize,
                           isDense: true,
                           underline: const SizedBox.shrink(),
-                          items: const [
-                            DropdownMenuItem(value: 25, child: Text('25')),
-                            DropdownMenuItem(value: 50, child: Text('50')),
-                            DropdownMenuItem(value: 100, child: Text('100')),
-                            DropdownMenuItem(value: -1, child: Text('All')),
+                          items: [
+                            const DropdownMenuItem(value: 25, child: Text('25')),
+                            const DropdownMenuItem(value: 50, child: Text('50')),
+                            const DropdownMenuItem(value: 100, child: Text('100')),
+                            DropdownMenuItem(
+                                value: -1,
+                                child: Text(posL10n.isSi ? 'සියල්ල' : 'All')),
                           ],
                           onChanged: (val) {
                             if (val != null) {
@@ -1354,7 +1401,9 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Text(
-                            'Page $clampedPage of $totalPages',
+                            posL10n.isSi
+                                ? 'පිටුව $clampedPage / $totalPages'
+                                : 'Page $clampedPage of $totalPages',
                             style: GoogleFonts.inter(
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
@@ -1381,10 +1430,139 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
               ],
             ),
           );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error loading inventory: $e')),
+              },
+            ),
+    );
+  }
+
+  void _showInventoryGuideDialog(BuildContext context, bool isSi) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.menu_book_rounded, color: AppTheme.primaryBlue),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                isSi
+                    ? 'තොග කළමනාකරණය (Excel View) — සරල උපදෙස්'
+                    : 'Inventory & Excel View — Quick Guide',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _guideStep(
+                  icon: Icons.edit_outlined,
+                  color: AppTheme.primaryBlue,
+                  title: isSi
+                      ? '1. Excel වගේ කෙලින්ම Edit කිරීම'
+                      : '1. Inline Excel Editing',
+                  body: isSi
+                      ? 'මුලින්ම "Edit කරන්න" button එක ON කරන්න. ඊටපසු නම, මිල හෝ Stock කොටුව click කරලා අගය වෙනස් කර Enter ඔබන්න (ස්වයංක්‍රීයව Save වේ). Tab ඔබලා ඊළඟ කොටුවට යන්න.'
+                      : 'Turn ON "Edit Mode". Click any cell (Name, Price, Stock), type the new value, and press Enter to auto-save. Press Tab to move to the next cell.',
+                ),
+                const SizedBox(height: 12),
+                _guideStep(
+                  icon: Icons.add_box_rounded,
+                  color: AppTheme.primaryGreen,
+                  title: isSi
+                      ? '2. තොග (Stock) වැඩි කරද්දී'
+                      : '2. Increasing Stock Quantity',
+                  body: isSi
+                      ? 'Stock ගණන කලින්ට වඩා වැඩි කළොත් "අලුතින් තොග එකතු කිරීමක්ද, නැතිනම් ගණන් නිවැරදි කිරීමක්ද?" කියා අසයි — එවිට වාර්තා නිවැරදිව සටහන් වේ.'
+                      : 'When increasing stock, QuickBill asks whether it is a New Restock or a Count Correction so reports stay accurate.',
+                ),
+                const SizedBox(height: 12),
+                _guideStep(
+                  icon: Icons.price_change_rounded,
+                  color: Colors.orange,
+                  title: isSi
+                      ? '3. මිල වෙනස් කරද්දී (Batch ක්‍රමය)'
+                      : '3. Changing Cost / Selling Price',
+                  body: isSi
+                      ? 'දැනට තොග ඉතිරිව ඇති භාණ්ඩයක මිල වෙනස් කළොත්, පරණ තොගය පරණ මිලටම තබා අලුත් මිලට නව Batch එකක් හදන්නත්, නැතිනම් සියල්ලටම අලුත් මිල දාන්නත් පුළුවන්.'
+                      : 'If stock remains, you can preserve old stock at the old price and create a New Batch at the new price, or update all stock.',
+                ),
+                const SizedBox(height: 12),
+                _guideStep(
+                  icon: Icons.layers_rounded,
+                  color: Colors.purple,
+                  title: isSi
+                      ? '4. Batches බැලීම සහ වෙනස් කිරීම'
+                      : '4. Viewing & Editing Batches',
+                  body: isSi
+                      ? 'භාණ්ඩ නම ළඟ ඇති "N Batches ▸" click කළ විට පරණ හා අලුත් Batches සියල්ල වෙන වෙනම පහළින් පෙන්වයි. ඕනෑම Batch එකක Stock හෝ මිල click කර edit කළ හැක.'
+                      : 'Click "N Batches ▸" next to a product name to expand all individual batches aligned below and click any batch cell to edit.',
+                ),
+                const SizedBox(height: 12),
+                _guideStep(
+                  icon: Icons.search_rounded,
+                  color: Colors.teal,
+                  title: isSi
+                      ? '5. Singlish වලින් ඉක්මන් සෙවීම'
+                      : '5. Fast Singlish Search',
+                  body: isSi
+                      ? 'සිංහල keyboard නැතිව "sini", "kiri", "parippu" වගේ type කරලත් සිංහල භාණ්ඩ ඉක්මනින් සොයාගත හැක.'
+                      : 'Type Singlish words like "sini" or "kiri" to find Sinhala-named products instantly.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(isSi ? 'හරි, තේරුණා!' : 'Got it!'),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _guideStep({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String body,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, size: 18, color: color),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 13.5)),
+              const SizedBox(height: 3),
+              Text(body,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.grey.shade500,
+                      height: 1.35)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

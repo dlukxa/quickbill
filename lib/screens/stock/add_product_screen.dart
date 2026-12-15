@@ -64,7 +64,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   final _minStockController = TextEditingController(text: '10.0');
 
   // Multi-Mode Selling
-  bool _allowLoose = true;
+  bool _allowLoose = false;
   bool _allowPack = false;
   final _packSizeController = TextEditingController(text: '1.0');
   String _packSizeUnit = 'kg';
@@ -698,75 +698,9 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                         SinhalaSuggestionBanner(
                           controller: _nameController,
                           onApplied: () {
-                            if (_nameSinhalaController.text.trim().isEmpty) {
-                              _nameSinhalaController.text = _nameController.text;
-                            }
                             setState(() {});
                           },
                         ),
-                        // Bilingual & Alias Section Toggle
-                        InkWell(
-                          onTap: () => setState(() => _showAdvancedBilingual = !_showAdvancedBilingual),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _showAdvancedBilingual ? Icons.expand_less : Icons.expand_more,
-                                  size: 20,
-                                  color: AppTheme.primaryGreen,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'සිංහල / English & Search Aliases (Optional)',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.primaryGreen,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (_showAdvancedBilingual) ...[
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            controller: _nameSinhalaController,
-                            decoration: InputDecoration(
-                              labelText: 'Sinhala Name (සිංහල නම)',
-                              hintText: 'උදා: කිරි තේ',
-                              suffixIcon: SinhalaConvertSuffix(
-                                controller: _nameSinhalaController,
-                                onConverted: () => setState(() {}),
-                              ),
-                            ),
-                          ),
-                          SinhalaSuggestionBanner(
-                            controller: _nameSinhalaController,
-                            onApplied: () => setState(() {}),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _nameEnglishController,
-                            decoration: const InputDecoration(
-                              labelText: 'English Name',
-                              hintText: 'e.g. Milk Tea',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _searchAliasesController,
-                            decoration: const InputDecoration(
-                              labelText: 'Search Aliases (Singlish / Keywords)',
-                              hintText: 'e.g. kiri the, milk tea, hot tea',
-                              helperText: 'Comma-separated keywords for cashiers to find this item',
-                              helperStyle: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
                         if (_isDetecting) ...[
                           const SizedBox(height: 8),
                           Row(

@@ -29,6 +29,10 @@ class AppSettings {
   final int printerPort; // e.g. 9100
   final String? selectedPrinterName; // Name of OS-installed printer for Windows/macOS
   final bool autoPrintReceipt;
+  final bool skipPostSaleDialog;
+  final bool showQuickItemChips;
+  final List<int> quickItemAmounts;
+  final bool showQuickCashNoBillButton;
   final bool autoOpenCashDrawerOnCashStart;
   final bool autoOpenCashDrawerOnSaleComplete;
   final String cashDrawerTriggerType; // 'printer', 'com_port'
@@ -178,6 +182,10 @@ class AppSettings {
     this.printerPort = 9100,
     this.selectedPrinterName,
     this.autoPrintReceipt = false,
+    this.skipPostSaleDialog = false,
+    this.showQuickItemChips = true,
+    this.quickItemAmounts = const [5, 10, 20, 50],
+    this.showQuickCashNoBillButton = true,
     this.autoOpenCashDrawerOnCashStart = false,
     this.autoOpenCashDrawerOnSaleComplete = true,
     this.cashDrawerTriggerType = 'printer',
@@ -301,6 +309,10 @@ class AppSettings {
     String? selectedPrinterName,
     bool clearSelectedPrinter = false,
     bool? autoPrintReceipt,
+    bool? skipPostSaleDialog,
+    bool? showQuickItemChips,
+    List<int>? quickItemAmounts,
+    bool? showQuickCashNoBillButton,
     bool? autoOpenCashDrawerOnCashStart,
     bool? autoOpenCashDrawerOnSaleComplete,
     String? cashDrawerTriggerType,
@@ -382,6 +394,10 @@ class AppSettings {
       printerPort: printerPort ?? this.printerPort,
       selectedPrinterName: clearSelectedPrinter ? null : (selectedPrinterName ?? this.selectedPrinterName),
       autoPrintReceipt: autoPrintReceipt ?? this.autoPrintReceipt,
+      skipPostSaleDialog: skipPostSaleDialog ?? this.skipPostSaleDialog,
+      showQuickItemChips: showQuickItemChips ?? this.showQuickItemChips,
+      quickItemAmounts: quickItemAmounts ?? this.quickItemAmounts,
+      showQuickCashNoBillButton: showQuickCashNoBillButton ?? this.showQuickCashNoBillButton,
       autoOpenCashDrawerOnCashStart: autoOpenCashDrawerOnCashStart ?? this.autoOpenCashDrawerOnCashStart,
       autoOpenCashDrawerOnSaleComplete: autoOpenCashDrawerOnSaleComplete ?? this.autoOpenCashDrawerOnSaleComplete,
       cashDrawerTriggerType: cashDrawerTriggerType ?? this.cashDrawerTriggerType,
@@ -465,6 +481,10 @@ class AppSettings {
       'printer_port': printerPort,
       'selected_printer_name': selectedPrinterName,
       'auto_print_receipt': autoPrintReceipt,
+      'skip_post_sale_dialog': skipPostSaleDialog,
+      'show_quick_item_chips': showQuickItemChips,
+      'quick_item_amounts': quickItemAmounts.join(','),
+      'show_quick_cash_no_bill_button': showQuickCashNoBillButton,
       'auto_open_cash_drawer_on_cash_start': autoOpenCashDrawerOnCashStart,
       'auto_open_cash_drawer_on_sale_complete': autoOpenCashDrawerOnSaleComplete,
       'cash_drawer_trigger_type': cashDrawerTriggerType,
@@ -548,6 +568,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyPrinterPort = 'printer_port';
   static const String _keySelectedPrinterName = 'selected_printer_name';
   static const String _keyAutoPrintReceipt = 'auto_print_receipt';
+  static const String _keySkipPostSaleDialog = 'skip_post_sale_dialog';
+  static const String _keyShowQuickItemChips = 'show_quick_item_chips';
+  static const String _keyQuickItemAmounts = 'quick_item_amounts';
+  static const String _keyShowQuickCashNoBillButton = 'show_quick_cash_no_bill_button';
   static const String _keyAutoOpenCashDrawerOnCashStart = 'auto_open_cash_drawer_on_cash_start';
   static const String _keyAutoOpenCashDrawerOnSaleComplete = 'auto_open_cash_drawer_on_sale_complete';
   static const String _keyCashDrawerTriggerType = 'cash_drawer_trigger_type';
@@ -633,6 +657,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       printerPort: 9100,
       selectedPrinterName: null,
       autoPrintReceipt: false,
+      skipPostSaleDialog: false,
+      showQuickItemChips: true,
+      quickItemAmounts: const [5, 10, 20, 50],
+      showQuickCashNoBillButton: true,
       autoOpenCashDrawerOnCashStart: false,
       autoOpenCashDrawerOnSaleComplete: true,
       cashDrawerTriggerType: 'printer',
@@ -721,6 +749,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       printerPort: _prefs.getInt(_keyPrinterPort) ?? 9100,
       selectedPrinterName: _prefs.getString(_keySelectedPrinterName),
       autoPrintReceipt: _prefs.getBool(_keyAutoPrintReceipt) ?? false,
+      skipPostSaleDialog: _prefs.getBool(_keySkipPostSaleDialog) ?? false,
+      showQuickItemChips: _prefs.getBool(_keyShowQuickItemChips) ?? true,
+      quickItemAmounts: _parseQuickAmounts(_prefs.getString(_keyQuickItemAmounts)),
+      showQuickCashNoBillButton: _prefs.getBool(_keyShowQuickCashNoBillButton) ?? true,
       autoOpenCashDrawerOnCashStart: _prefs.getBool(_keyAutoOpenCashDrawerOnCashStart) ?? false,
       autoOpenCashDrawerOnSaleComplete: _prefs.getBool(_keyAutoOpenCashDrawerOnSaleComplete) ?? true,
       cashDrawerTriggerType: _prefs.getString(_keyCashDrawerTriggerType) ?? 'printer',
@@ -976,9 +1008,42 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
+  static List<int> _parseQuickAmounts(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const [5, 10, 20, 50];
+    final parsed = raw
+        .split(',')
+        .map((e) => int.tryParse(e.trim()))
+        .whereType<int>()
+        .where((v) => v > 0)
+        .toList();
+    return parsed.isEmpty ? const [5, 10, 20, 50] : parsed;
+  }
+
   Future<void> updateAutoPrintReceipt(bool enabled) async {
     await _prefs.setBool(_keyAutoPrintReceipt, enabled);
     state = state.copyWith(autoPrintReceipt: enabled);
+  }
+
+  Future<void> updateSkipPostSaleDialog(bool enabled) async {
+    await _prefs.setBool(_keySkipPostSaleDialog, enabled);
+    state = state.copyWith(skipPostSaleDialog: enabled);
+  }
+
+  Future<void> updateShowQuickItemChips(bool enabled) async {
+    await _prefs.setBool(_keyShowQuickItemChips, enabled);
+    state = state.copyWith(showQuickItemChips: enabled);
+  }
+
+  Future<void> updateQuickItemAmounts(List<int> amounts) async {
+    final clean = amounts.where((v) => v > 0).toList();
+    final effective = clean.isEmpty ? const [5, 10, 20, 50] : clean;
+    await _prefs.setString(_keyQuickItemAmounts, effective.join(','));
+    state = state.copyWith(quickItemAmounts: effective);
+  }
+
+  Future<void> updateShowQuickCashNoBillButton(bool enabled) async {
+    await _prefs.setBool(_keyShowQuickCashNoBillButton, enabled);
+    state = state.copyWith(showQuickCashNoBillButton: enabled);
   }
 
   Future<void> updateAutoOpenCashDrawerOnCashStart(bool enabled) async {
@@ -1511,7 +1576,12 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       await _prefs.setInt(_keyPrinterPort, data[_keyPrinterPort]);
     }
     if (data.containsKey(_keySelectedPrinterName)) {
-      await _prefs.setString(_keySelectedPrinterName, data[_keySelectedPrinterName]);
+      final printerVal = data[_keySelectedPrinterName]?.toString().trim();
+      if (printerVal != null && printerVal.isNotEmpty) {
+        await _prefs.setString(_keySelectedPrinterName, printerVal);
+      } else {
+        await _prefs.remove(_keySelectedPrinterName);
+      }
     }
     if (data.containsKey(_keyAutoPrintReceipt)) {
       final val = data[_keyAutoPrintReceipt];

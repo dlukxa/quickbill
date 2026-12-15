@@ -123,8 +123,20 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     required String name,
     required double price,
     double quantity = 1.0,
+    bool mergeSameNameAndPrice = false,
   }) {
-    // Quick items are always unique, don't merge duplicates
+    if (mergeSameNameAndPrice) {
+      final idx = state.indexWhere((item) =>
+          item.isQuickItem &&
+          item.customItemName == name &&
+          (item.customItemPrice ?? 0) == price &&
+          item.discount == 0);
+      if (idx >= 0) {
+        state[idx].quantity += quantity;
+        state = [...state];
+        return;
+      }
+    }
     state = [
       ...state,
       CartItem(
@@ -170,6 +182,51 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     }
   }
  
+  /// Maximum allowed quantity in the row's active unit, accounting for
+  /// stock already reserved by other rows of the same product/batch in the cart.
+  double maxAllowedQuantityForIndex(int idx) {
+    if (idx < 0 || idx >= state.length) return 0.0;
+    final item = state[idx];
+    if (item.isQuickItem || item.itemType == 'service') return double.infinity;
+    if (item.product?.type == 'service' || item.product?.type == 'package') {
+      return double.infinity;
+    }
+    if (item.product == null) return double.infinity;
+
+    final totalBaseStock = item.batchStock ?? item.product!.calculatedStock;
+    double otherBaseUsed = 0.0;
+    for (int i = 0; i < state.length; i++) {
+      if (i == idx) continue;
+      final other = state[i];
+      if (other.isQuickItem || other.product?.id != item.product?.id) continue;
+      if (item.batchId != null && other.batchId != item.batchId) continue;
+      otherBaseUsed += other.baseQuantity;
+    }
+    final remainingBase =
+        (totalBaseStock - otherBaseUsed).clamp(0.0, double.infinity);
+
+    if (item.sellingMode == 'pack') {
+      final size = item.packSize ?? item.product?.packSize ?? 1.0;
+      final sizeUnit =
+          item.packSizeUnit ?? item.product?.packSizeUnit ?? item.productBaseUnit;
+      final packBaseSize = UnitConversionService.convertToBaseQuantity(
+          size, sizeUnit, item.productBaseUnit);
+      return packBaseSize > 0 ? (remainingBase / packBaseSize) : 0.0;
+    }
+    return UnitConversionService.convertFromBaseQuantity(
+        remainingBase, item.itemUnit, item.productBaseUnit);
+  }
+
+  /// Whether row [idx] can step up without exceeding available stock.
+  bool canIncrementIndex(int idx) {
+    if (idx < 0 || idx >= state.length) return false;
+    final item = state[idx];
+    final maxQty = maxAllowedQuantityForIndex(idx);
+    if (maxQty.isInfinite) return true;
+    final step = UnitConversionService.getStepIncrement(item.quantity, item.itemUnit);
+    return item.quantity + step <= maxQty + 0.0001;
+  }
+
   // Update quantity (handle batch, services, and quick items)
   void updateQuantity({int? productId, int? serviceId, required double quantity, int? batchId, int? index}) {
     int idx = -1;
@@ -185,10 +242,11 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     }
     
     if (idx >= 0) {
+      final maxQty = maxAllowedQuantityForIndex(idx);
       if (quantity <= 0) {
         removeItem(productId: productId, serviceId: serviceId, batchId: batchId, index: index);
-      } else if (quantity <= state[idx].availableStock) {
-        state[idx].quantity = quantity;
+      } else if (quantity <= maxQty + 0.0001) {
+        state[idx].quantity = quantity > maxQty ? maxQty : quantity;
         
         // Recalculate discount
         final item = state[idx];
@@ -222,8 +280,10 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
       );
     }
     
-    if (idx >= 0 && state[idx].canIncrement) {
-      state[idx].increment();
+    if (idx >= 0 && canIncrementIndex(idx)) {
+      final step = UnitConversionService.getStepIncrement(
+          state[idx].quantity, state[idx].itemUnit);
+      state[idx].quantity += step;
       
       // Recalculate discount accurately for per-unit, percentage, or product discount rules
       final item = state[idx];

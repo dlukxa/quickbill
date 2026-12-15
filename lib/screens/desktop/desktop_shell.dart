@@ -28,6 +28,7 @@ import 'desktop_settings_view.dart';
 import 'desktop_suppliers_view.dart';
 import 'desktop_timeline_view.dart';
 import '../../widgets/store_logo_widget.dart';
+import '../../widgets/hover_highlight.dart';
 
 import '../../providers/desktop_nav_provider.dart';
 export '../../providers/desktop_nav_provider.dart';
@@ -486,87 +487,129 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           preferBelow: false,
           verticalOffset: 20,
           waitDuration: const Duration(milliseconds: 250),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => _navigateTo(index),
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                width: 48,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: isSelected ? AppTheme.primaryGreen : Colors.transparent,
+          child: HoverHighlight(
+            hoverScale: 1.04,
+            builder: (context, isHovered) {
+              final bg = isSelected
+                  ? AppTheme.primaryGreen
+                  : (isHovered
+                      ? AppTheme.primaryGreen.withValues(alpha: 0.14)
+                      : Colors.transparent);
+              return Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => _navigateTo(index),
                   borderRadius: BorderRadius.circular(10),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: AppTheme.primaryGreen.withValues(alpha: 0.35),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Center(
-                  child: Icon(
-                    icon,
-                    color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-                    size: 21,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    width: 48,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: isHovered && !isSelected
+                          ? Border.all(
+                              color: AppTheme.primaryGreen.withValues(alpha: 0.4))
+                          : null,
+                      boxShadow: isSelected
+                          ? [
+                              BoxShadow(
+                                color: AppTheme.primaryGreen.withValues(alpha: 0.35),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Center(
+                      child: Icon(
+                        icon,
+                        color: isSelected
+                            ? Colors.white
+                            : (isHovered
+                                ? AppTheme.primaryGreen
+                                : const Color(0xFF94A3B8)),
+                        size: 21,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       );
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
-        color: isSelected ? AppTheme.primaryGreen : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        boxShadow: isSelected
-            ? [
-                BoxShadow(
-                  color: AppTheme.primaryGreen.withValues(alpha: 0.35),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => _navigateTo(index),
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+    return HoverHighlight(
+      builder: (context, isHovered) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final bg = isSelected
+            ? AppTheme.primaryGreen
+            : (isHovered
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : AppTheme.primaryGreen.withValues(alpha: 0.08))
+                : Colors.transparent);
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          margin: const EdgeInsets.only(bottom: 4),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+            border: isHovered && !isSelected
+                ? Border.all(
+                    color: AppTheme.primaryGreen.withValues(alpha: 0.32))
+                : null,
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: AppTheme.primaryGreen.withValues(alpha: 0.35),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () => _navigateTo(index),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                child: Row(
+                  children: [
+                    Icon(
+                      icon,
                       color: isSelected
                           ? Colors.white
-                          : (Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0xFFCBD5E1)
-                              : const Color(0xFF334155)),
-                      fontSize: 13,
+                          : (isHovered
+                              ? AppTheme.primaryGreen
+                              : const Color(0xFF94A3B8)),
+                      size: 20,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: isSelected || isHovered
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: isSelected
+                              ? Colors.white
+                              : (isHovered
+                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                  : (isDark
+                                      ? const Color(0xFFCBD5E1)
+                                      : const Color(0xFF334155))),
+                          fontSize: 13,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
@@ -595,6 +638,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
         ),
       ),
+    );
+      },
     );
   }
 

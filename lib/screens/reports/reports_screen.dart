@@ -638,17 +638,25 @@ class ReportsScreen extends ConsumerWidget {
   Widget _buildPresetFilters(
       BuildContext context, WidgetRef ref, ReportDateRange current) {
     final l10n = AppLocalizations.of(context)!;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          _PresetChip(
-            label: l10n.today,
-            preset: ReportPreset.day,
-            selected: current.preset == ReportPreset.day,
-            onTap: () => ref.read(reportDateRangeProvider.notifier).state =
-                ReportDateRange.fromPreset(ReportPreset.day),
-          ),
+    final isSi = ref.watch(settingsProvider).languageCode == 'si';
+    return Wrap(
+      spacing: 4,
+      runSpacing: 6,
+      children: [
+        _PresetChip(
+          label: l10n.today,
+          preset: ReportPreset.day,
+          selected: current.preset == ReportPreset.day,
+          onTap: () => ref.read(reportDateRangeProvider.notifier).state =
+              ReportDateRange.fromPreset(ReportPreset.day),
+        ),
+        _PresetChip(
+          label: isSi ? 'ඊයේ' : 'Yesterday',
+          preset: ReportPreset.yesterday,
+          selected: current.preset == ReportPreset.yesterday,
+          onTap: () => ref.read(reportDateRangeProvider.notifier).state =
+              ReportDateRange.fromPreset(ReportPreset.yesterday),
+        ),
           _PresetChip(
             label: l10n.thisWeek,
             preset: ReportPreset.week,
@@ -678,8 +686,7 @@ class ReportsScreen extends ConsumerWidget {
                 ReportDateRange.fromPreset(ReportPreset.year),
           ),
         ],
-      ),
-    );
+      );
   }
 
   Widget _buildPeriodHeader(

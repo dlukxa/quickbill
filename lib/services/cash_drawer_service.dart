@@ -429,6 +429,12 @@ class CashDrawerService {
     );
   }
 
+  /// Sends raw ESC/POS bytes (e.g. raster receipt or drawer pulse) directly to
+  /// an installed Windows printer via Win32 `winspool.drv` FFI.
+  bool sendRawBytesToWindowsPrinter(String printerName, List<int> bytes) {
+    return _sendRawBytesWin32Ffi(printerName, bytes);
+  }
+
   /// Sends RAW ESC/POS drawer kick bytes directly via Win32 `winspool.drv` FFI.
   /// Supports both v3 (`"RAW"`) and v4 (`"XPS_PASS"`) Windows printer drivers,
   /// including mandatory `StartPagePrinter` / `EndPagePrinter` framing.

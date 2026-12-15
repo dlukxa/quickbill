@@ -9,6 +9,7 @@ import '../../services/database_service.dart';
 import '../../utils/formatters.dart';
 import '../../utils/pos_l10n.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
+import '../returns/sales_history_screen.dart';
 
 /// Unified chronological vertical Timeline of all business events in QuickBill:
 /// Sales, Purchases/GRNs, Stock/Batch movements, Distributor Returns,
@@ -373,6 +374,8 @@ class _DesktopTimelineViewState extends ConsumerState<DesktopTimelineView> {
         final title = (ev['title'] as String?) ?? '';
         final subtitle = (ev['subtitle'] as String?) ?? '';
         final amount = (ev['amount'] as num?)?.toDouble() ?? 0.0;
+        final refCode = (ev['ref_code'] ?? '').toString();
+        final isSaleClickable = type == 'sale' && refCode.isNotEmpty;
         final timeStr = (ev['event_time'] as String?) ?? '';
         final dt = DateTime.tryParse(timeStr);
         final formattedTime = dt != null
@@ -415,80 +418,114 @@ class _DesktopTimelineViewState extends ConsumerState<DesktopTimelineView> {
               const SizedBox(width: 12),
               // Event card
               Expanded(
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: cardBg,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: InkWell(
+                    onTap: isSaleClickable
+                        ? () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => SalesHistoryScreen(
+                                  initialSearchQuery: refCode,
+                                ),
+                              ),
+                            );
+                          }
+                        : null,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: borderColor),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: color.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: color,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  formattedTime,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              title,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                                color: textPrimary,
-                              ),
-                            ),
-                            if (subtitle.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                subtitle,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: textSecondary,
-                                ),
-                              ),
-                            ],
-                          ],
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isSaleClickable
+                              ? color.withValues(alpha: 0.35)
+                              : borderColor,
                         ),
                       ),
-                      if (amount > 0)
-                        Text(
-                          Formatters.currency(amount),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.bold,
-                            color: color,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: color.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        label,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: color,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      formattedTime,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: textSecondary,
+                                      ),
+                                    ),
+                                    if (isSaleClickable) ...[
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        posL10n.isSi
+                                            ? 'බිල බලන්න →'
+                                            : 'View Bill →',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: color,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  title,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                                if (subtitle.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    subtitle,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
+                          if (amount > 0)
+                            Text(
+                              Formatters.currency(amount),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                                color: color,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

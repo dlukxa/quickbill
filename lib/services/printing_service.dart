@@ -275,8 +275,46 @@ class PrintingService {
     double? change,
   }) async {
     try {
+      final bool useRasterImage = containsSinhala(sale, items, settings);
+
+      // On Windows, if a thermal POS printer is targeted, print directly as
+      // chunked ESC/POS RAW raster via winspool.drv FFI so long receipts NEVER
+      // get clipped by Windows printer driver page-height limits (e.g. 297mm).
+      if (Platform.isWindows) {
+        try {
+          final candidates = await CashDrawerService.instance
+              .resolveTargetPrinterCandidates(settings.selectedPrinterName);
+          final thermalTarget = candidates
+              .where((name) => CashDrawerService.looksLikeThermalPrinter(name))
+              .firstOrNull;
+
+          if (thermalTarget != null) {
+            final pngBytes = await ReceiptImageGenerator.instance.generateReceiptImage(
+              sale: sale,
+              items: items,
+              settings: settings,
+              cashReceived: cashReceived,
+              change: change,
+              pixelRatio: 1.5,
+            );
+            final int targetDots = settings.is58mm ? 384 : 576;
+            final escPosBytes = ReceiptRasterConverter.instance.convertPngToEscPosRaster(
+              pngBytes,
+              targetWidth: targetDots,
+            );
+            if (escPosBytes.isNotEmpty) {
+              final sent = CashDrawerService.instance
+                  .sendRawBytesToWindowsPrinter(thermalTarget, escPosBytes);
+              if (sent) return;
+            }
+          }
+        } catch (e) {
+          debugPrint('Windows RAW thermal raster print fallback to PDF: $e');
+        }
+      }
+
       Uint8List pdfBytes;
-      if (containsSinhala(sale, items, settings)) {
+      if (useRasterImage) {
         // Render via Flutter high-resolution offscreen widget for 100% Sinhala Unicode shaping
         final pngBytes = await ReceiptImageGenerator.instance.generateReceiptImage(
           sale: sale,

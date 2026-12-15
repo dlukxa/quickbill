@@ -5,6 +5,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
 
 import '../../config/theme.dart';
+import '../../providers/preference_provider.dart';
 import '../../providers/report_provider.dart';
 import '../../providers/branch_provider.dart';
 import '../../services/export_service.dart';
@@ -43,15 +44,16 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
     final isConsolidated = ref.watch(isConsolidatedProvider);
     final selectedBranch = ref.watch(branchProvider).selectedBranch;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSi = ref.watch(settingsProvider).languageCode == 'si';
 
     return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Category Intelligence',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            Text(
+              isSi ? 'කාණ්ඩ විශ්ලේෂණය (Category Intelligence)' : 'Category Intelligence',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
             Text(
               isConsolidated ? 'All Branches (ඒකාබද්ධ)' : (selectedBranch?.name ?? 'Main Branch'),
@@ -195,62 +197,91 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
             onRefresh: () async {
               ref.invalidate(categoryAnalyticsDashboardProvider);
             },
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                // Period & Branch Banner
-                _buildPeriodBanner(context, ref, dateRange, isDark),
-                const SizedBox(height: 16),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    // Period & Branch Banner
+                    _buildPeriodBanner(context, ref, dateRange, isDark, isSi),
+                    const SizedBox(height: 16),
 
-                // Top KPI Matrix
-                _buildKpiMatrix(
-                  totalCategories: totalCategories,
-                  topRevenueCat: topRevenueCat,
-                  topValuationCat: topValuationCat,
-                  topMarginCat: topMarginCat,
-                  isDark: isDark,
-                ),
-                const SizedBox(height: 20),
-
-                // Visual Distribution Chart Section
-                _buildChartSection(categories, isDark),
-                const SizedBox(height: 24),
-
-                // Category List Toolbar
-                _buildListToolbar(isDark, filteredList.length),
-                const SizedBox(height: 12),
-
-                // Category Cards Grid / List
-                if (filteredList.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          const Icon(Icons.search_off_rounded, size: 48, color: Colors.grey),
-                          const SizedBox(height: 12),
-                          const Text('No categories match current filters.'),
-                          TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _searchQuery = '';
-                                _searchController.clear();
-                                _filterTag = 'all';
-                              });
-                            },
-                            child: const Text('Reset Filters'),
-                          ),
-                        ],
-                      ),
+                    // Top KPI Matrix
+                    _buildKpiMatrix(
+                      totalCategories: totalCategories,
+                      topRevenueCat: topRevenueCat,
+                      topValuationCat: topValuationCat,
+                      topMarginCat: topMarginCat,
+                      isDark: isDark,
+                      isSi: isSi,
                     ),
-                  )
-                else
-                  ...filteredList.map((catItem) {
-                    return _buildCategoryCard(catItem, isDark);
-                  }),
+                    const SizedBox(height: 20),
 
-                const SizedBox(height: 30),
-              ],
+                    // Visual Distribution Chart Section
+                    _buildChartSection(categories, isDark, isSi),
+                    const SizedBox(height: 24),
+
+                    // Category List Toolbar
+                    _buildListToolbar(isDark, filteredList.length, isSi),
+                    const SizedBox(height: 14),
+
+                    // Category Cards Grid / List (2 Columns on Desktop)
+                    if (filteredList.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              const Icon(Icons.search_off_rounded, size: 48, color: Colors.grey),
+                              const SizedBox(height: 12),
+                              Text(isSi
+                                  ? 'තෝරාගත් පෙරහන් වලට ගැළපෙන කාණ්ඩ නොමැත.'
+                                  : 'No categories match current filters.'),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _searchController.clear();
+                                    _filterTag = 'all';
+                                  });
+                                },
+                                child: Text(isSi ? 'පෙරහන් ඉවත් කරන්න' : 'Reset Filters'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final cols = constraints.maxWidth >= 900 ? 2 : 1;
+                          if (cols == 1) {
+                            return Column(
+                              children: filteredList
+                                  .map((catItem) => _buildCategoryCard(catItem, isDark, isSi))
+                                  .toList(),
+                            );
+                          }
+                          const spacing = 14.0;
+                          final cardW = (constraints.maxWidth - spacing) / 2;
+                          return Wrap(
+                            spacing: spacing,
+                            runSpacing: 2,
+                            children: filteredList
+                                .map((catItem) => SizedBox(
+                                      width: cardW,
+                                      child: _buildCategoryCard(catItem, isDark, isSi),
+                                    ))
+                                .toList(),
+                          );
+                        },
+                      ),
+
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
             ),
           );
         },
@@ -263,7 +294,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
   // ===========================================================================
   // DATE RANGE BANNER
   // ===========================================================================
-  Widget _buildPeriodBanner(BuildContext context, WidgetRef ref, ReportDateRange range, bool isDark) {
+  Widget _buildPeriodBanner(BuildContext context, WidgetRef ref, ReportDateRange range, bool isDark, bool isSi) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
@@ -276,7 +307,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
           const Icon(Icons.calendar_today_rounded, size: 16, color: AppTheme.primaryBlue),
           const SizedBox(width: 8),
           Text(
-            'Sales Period: ${DateFormat('dd MMM').format(range.start)} - ${DateFormat('dd MMM yyyy').format(range.end)}',
+            '${isSi ? "විකුණුම් කාලසීමාව" : "Sales Period"}: ${DateFormat('dd MMM').format(range.start)} - ${DateFormat('dd MMM yyyy').format(range.end)}',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
           ),
           const Spacer(),
@@ -284,13 +315,15 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _buildPresetButton(ref, 'Today', ReportPreset.day, range.preset),
+                _buildPresetButton(ref, isSi ? 'අද' : 'Today', ReportPreset.day, range.preset),
                 const SizedBox(width: 4),
-                _buildPresetButton(ref, 'This Week', ReportPreset.week, range.preset),
+                _buildPresetButton(ref, isSi ? 'ඊයේ' : 'Yesterday', ReportPreset.yesterday, range.preset),
                 const SizedBox(width: 4),
-                _buildPresetButton(ref, 'This Month', ReportPreset.month, range.preset),
+                _buildPresetButton(ref, isSi ? 'මෙම සතිය' : 'This Week', ReportPreset.week, range.preset),
                 const SizedBox(width: 4),
-                _buildPresetButton(ref, 'Year', ReportPreset.year, range.preset),
+                _buildPresetButton(ref, isSi ? 'මෙම මාසය' : 'This Month', ReportPreset.month, range.preset),
+                const SizedBox(width: 4),
+                _buildPresetButton(ref, isSi ? 'වර්ෂය' : 'Year', ReportPreset.year, range.preset),
               ],
             ),
           ),
@@ -334,6 +367,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
     required Map<String, dynamic> topValuationCat,
     required Map<String, dynamic> topMarginCat,
     required bool isDark,
+    required bool isSi,
   }) {
     final topRevName = context.getLocalizedCategory(topRevenueCat['category'] as String? ?? 'General');
     final topRevVal = (topRevenueCat['sales_revenue'] as num?)?.toDouble() ?? 0.0;
@@ -353,9 +387,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
             children: [
               Expanded(
                 child: _buildMetricTile(
-                  title: 'ACTIVE CATEGORIES',
+                  title: isSi ? 'ක්‍රියාකාරී කාණ්ඩ' : 'ACTIVE CATEGORIES',
                   mainValue: '$totalCategories',
-                  subtitle: 'Categories in Store',
+                  subtitle: isSi ? 'කඩේ ඇති කාණ්ඩ ගණන' : 'Categories in Store',
                   color: AppTheme.primaryBlue,
                   icon: Icons.category_rounded,
                 ),
@@ -363,9 +397,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
               const SizedBox(width: 12),
               Expanded(
                 child: _buildMetricTile(
-                  title: 'TOP REVENUE CATEGORY',
+                  title: isSi ? 'වැඩිම ආදායම් කාණ්ඩය' : 'TOP REVENUE CATEGORY',
                   mainValue: topRevName,
-                  subtitle: '${Formatters.currency(topRevVal)} Sales',
+                  subtitle: '${Formatters.currency(topRevVal)} ${isSi ? "විකුණුම්" : "Sales"}',
                   color: AppTheme.primaryGreen,
                   icon: Icons.trending_up_rounded,
                 ),
@@ -373,9 +407,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
               const SizedBox(width: 12),
               Expanded(
                 child: _buildMetricTile(
-                  title: 'HIGHEST STOCK VALUE',
+                  title: isSi ? 'වැඩිම තොග වටිනාකම' : 'HIGHEST STOCK VALUE',
                   mainValue: topValName,
-                  subtitle: '${Formatters.currency(topValAmount)} Retail Stock',
+                  subtitle: '${Formatters.currency(topValAmount)} ${isSi ? "තොග" : "Retail Stock"}',
                   color: const Color(0xFF6366F1),
                   icon: Icons.account_balance_wallet_rounded,
                 ),
@@ -383,9 +417,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
               const SizedBox(width: 12),
               Expanded(
                 child: _buildMetricTile(
-                  title: 'MOST PROFITABLE',
+                  title: isSi ? 'වැඩිම ලාභ කාණ්ඩය' : 'MOST PROFITABLE',
                   mainValue: topMarginName,
-                  subtitle: '${topMarginVal.toStringAsFixed(1)}% Gross Margin',
+                  subtitle: '${topMarginVal.toStringAsFixed(1)}% ${isSi ? "දළ ලාභය" : "Gross Margin"}',
                   color: const Color(0xFFEC4899),
                   icon: Icons.auto_graph_rounded,
                 ),
@@ -511,7 +545,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
   // ===========================================================================
   // CHART SECTION (VALUATION vs SALES SHARE)
   // ===========================================================================
-  Widget _buildChartSection(List<Map<String, dynamic>> categories, bool isDark) {
+  Widget _buildChartSection(List<Map<String, dynamic>> categories, bool isDark, bool isSi) {
     final double totalValuation = categories.fold(
       0.0,
       (sum, item) => sum + ((item['retail_value'] as num?)?.toDouble() ?? 0.0),
@@ -556,7 +590,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'CATEGORY DISTRIBUTION SHARE',
+                isSi ? 'කාණ්ඩ අනුව බෙදී යාම' : 'CATEGORY DISTRIBUTION SHARE',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -565,14 +599,14 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
                 ),
               ),
               SegmentedButton<String>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: 'valuation',
-                    label: Text('Stock Value', style: TextStyle(fontSize: 11)),
+                    label: Text(isSi ? 'තොග වටිනාකම' : 'Stock Value', style: const TextStyle(fontSize: 11)),
                   ),
                   ButtonSegment(
                     value: 'sales',
-                    label: Text('Sales Revenue', style: TextStyle(fontSize: 11)),
+                    label: Text(isSi ? 'විකුණුම් ආදායම' : 'Sales Revenue', style: const TextStyle(fontSize: 11)),
                   ),
                 ],
                 selected: {_chartView},
@@ -714,7 +748,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
   // ===========================================================================
   // LIST TOOLBAR & FILTERS
   // ===========================================================================
-  Widget _buildListToolbar(bool isDark, int resultCount) {
+  Widget _buildListToolbar(bool isDark, int resultCount, bool isSi) {
     return Column(
       children: [
         Row(
@@ -726,7 +760,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
                 onChanged: (val) => setState(() => _searchQuery = val),
                 showSuggestionBanner: false,
                 decoration: InputDecoration(
-                  hintText: 'Search category (e.g. "sini", "බීම", "grocery")...',
+                  hintText: isSi
+                      ? 'කාණ්ඩය සොයන්න (උදා: "sini", "බීම", "කිරි")...'
+                      : 'Search category (e.g. "sini", "බීම", "grocery")...',
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
@@ -747,12 +783,12 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
             // Sort Dropdown
             DropdownButton<String>(
               value: _sortBy,
-              items: const [
-                DropdownMenuItem(value: 'valuation_desc', child: Text('Sort: Highest Stock Value', style: TextStyle(fontSize: 13))),
-                DropdownMenuItem(value: 'sales_desc', child: Text('Sort: Highest Sales', style: TextStyle(fontSize: 13))),
-                DropdownMenuItem(value: 'margin_desc', child: Text('Sort: Highest Margin %', style: TextStyle(fontSize: 13))),
-                DropdownMenuItem(value: 'units_desc', child: Text('Sort: Most Units', style: TextStyle(fontSize: 13))),
-                DropdownMenuItem(value: 'risk_desc', child: Text('Sort: Most Low/Out of Stock', style: TextStyle(fontSize: 13))),
+              items: [
+                DropdownMenuItem(value: 'valuation_desc', child: Text(isSi ? 'වැඩිම තොග වටිනාකම' : 'Sort: Highest Stock Value', style: const TextStyle(fontSize: 13))),
+                DropdownMenuItem(value: 'sales_desc', child: Text(isSi ? 'වැඩිම විකුණුම්' : 'Sort: Highest Sales', style: const TextStyle(fontSize: 13))),
+                DropdownMenuItem(value: 'margin_desc', child: Text(isSi ? 'වැඩිම ලාභ %' : 'Sort: Highest Margin %', style: const TextStyle(fontSize: 13))),
+                DropdownMenuItem(value: 'units_desc', child: Text(isSi ? 'වැඩිම ඒකක ගණන' : 'Sort: Most Units', style: const TextStyle(fontSize: 13))),
+                DropdownMenuItem(value: 'risk_desc', child: Text(isSi ? 'අඩු / ඉවර තොග' : 'Sort: Most Low/Out of Stock', style: const TextStyle(fontSize: 13))),
               ],
               onChanged: (val) {
                 if (val != null) setState(() => _sortBy = val);
@@ -767,13 +803,13 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              _buildFilterTag('All Categories ($resultCount)', 'all'),
+              _buildFilterTag(isSi ? 'සියලු කාණ්ඩ ($resultCount)' : 'All Categories ($resultCount)', 'all'),
               const SizedBox(width: 6),
-              _buildFilterTag('Top Sellers', 'top_sellers'),
+              _buildFilterTag(isSi ? 'වැඩියෙන්ම විකිණෙන' : 'Top Sellers', 'top_sellers'),
               const SizedBox(width: 6),
-              _buildFilterTag('High Margin (≥30%)', 'high_margin'),
+              _buildFilterTag(isSi ? 'ඉහළ ලාභ (≥30%)' : 'High Margin (≥30%)', 'high_margin'),
               const SizedBox(width: 6),
-              _buildFilterTag('Attention Needed (Low/Out)', 'attention_needed'),
+              _buildFilterTag(isSi ? 'අවධානය අවශ්‍ය (අඩු/ඉවර)' : 'Attention Needed (Low/Out)', 'attention_needed'),
             ],
           ),
         ),
@@ -801,7 +837,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
   // ===========================================================================
   // CATEGORY CARD
   // ===========================================================================
-  Widget _buildCategoryCard(Map<String, dynamic> catItem, bool isDark) {
+  Widget _buildCategoryCard(Map<String, dynamic> catItem, bool isDark, bool isSi) {
     final rawCat = catItem['category'] as String? ?? 'General';
     final localizedCat = context.getLocalizedCategory(rawCat);
     final icon = CategoryIconUtil.getIconForMainCategory(rawCat);
@@ -851,7 +887,9 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
                       Text(
-                        '$rawCat • $productCount Products • ${NumberFormat('#,###').format(totalUnits)} units in stock',
+                        isSi
+                            ? 'භාණ්ඩ $productCount • ඒකක ${NumberFormat('#,###').format(totalUnits)}'
+                            : '$rawCat • $productCount Products • ${NumberFormat('#,###').format(totalUnits)} units in stock',
                         style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
                       ),
                     ],
@@ -864,7 +902,7 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
                       Formatters.currency(retail),
                       style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.primaryBlue),
                     ),
-                    const Text('Retail Stock Value', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                    Text(isSi ? 'තොග වටිනාකම' : 'Retail Stock Value', style: const TextStyle(fontSize: 10, color: Colors.grey)),
                   ],
                 ),
                 const SizedBox(width: 8),
@@ -883,26 +921,26 @@ class _CategoryDashboardScreenState extends ConsumerState<CategoryDashboardScree
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildMiniMetric('Cost Investment', Formatters.currency(cost)),
-                  _buildMiniMetric('Est. Margin', '${Formatters.currency(margin)} (${marginPct.toStringAsFixed(1)}%)',
+                  _buildMiniMetric(isSi ? 'ගත් මිල (Cost)' : 'Cost Investment', Formatters.currency(cost)),
+                  _buildMiniMetric(isSi ? 'ඇස්තමේන්තු ලාභය' : 'Est. Margin', '${Formatters.currency(margin)} (${marginPct.toStringAsFixed(1)}%)',
                       color: marginPct >= 20 ? AppTheme.primaryGreen : AppTheme.warningOrange),
-                  _buildMiniMetric('Period Sales', Formatters.currency(salesRevenue),
-                      sublabel: '${NumberFormat('#,###').format(unitsSold)} sold'),
+                  _buildMiniMetric(isSi ? 'කාලසීමාවේ විකුණුම්' : 'Period Sales', Formatters.currency(salesRevenue),
+                      sublabel: '${NumberFormat('#,###').format(unitsSold)} ${isSi ? "විකුණා ඇත" : "sold"}'),
                 ],
               ),
             ),
             const SizedBox(height: 12),
 
             // Stock Health Distribution Bar
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('Stock Health: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                const SizedBox(width: 6),
-                _buildHealthCountBadge(healthyCount, 'Healthy', AppTheme.primaryGreen),
-                const SizedBox(width: 6),
-                _buildHealthCountBadge(lowCount, 'Low Stock', AppTheme.warningOrange),
-                const SizedBox(width: 6),
-                _buildHealthCountBadge(outCount, 'Out of Stock', Colors.red),
+                Text(isSi ? 'තොග තත්ත්වය: ' : 'Stock Health: ', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                _buildHealthCountBadge(healthyCount, isSi ? 'සාමාන්‍ය' : 'Healthy', AppTheme.primaryGreen),
+                _buildHealthCountBadge(lowCount, isSi ? 'අඩු තොග' : 'Low Stock', AppTheme.warningOrange),
+                _buildHealthCountBadge(outCount, isSi ? 'ඉවරයි' : 'Out of Stock', Colors.red),
               ],
             ),
           ],
