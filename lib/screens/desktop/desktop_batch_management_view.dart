@@ -7,6 +7,7 @@ import '../../providers/branch_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../services/database_service.dart';
 import '../../utils/formatters.dart';
+import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
 import '../../widgets/inventory/supplier_return_dialog.dart';
 
 class DesktopBatchManagementView extends ConsumerStatefulWidget {
@@ -194,6 +195,7 @@ class _DesktopBatchManagementViewState
                             DataColumn(label: Text('EXP')),
                             DataColumn(label: Text('Cost')),
                             DataColumn(label: Text('Selling')),
+                            DataColumn(label: Text('Discount')),
                             DataColumn(label: Text('Stock')),
                             DataColumn(label: Text('Supplier')),
                             DataColumn(label: Text('Status')),
@@ -208,6 +210,14 @@ class _DesktopBatchManagementViewState
                             final sellPrice = batch.sellingPrice ??
                                 (r['product_price'] as num?)?.toDouble() ??
                                 0.0;
+                            final netSellPrice = batch.netSellingPrice(
+                                (r['product_price'] as num?)?.toDouble() ??
+                                    0.0);
+                            final discountLabel = !batch.hasBatchDiscount
+                                ? '-'
+                                : (batch.discountType == 'percentage'
+                                    ? '${Formatters.number(batch.discountValue)}%'
+                                    : 'Rs. ${Formatters.number(batch.discountValue)}');
                             void openHistory() => _showBatchHistoryDialog(
                                   context,
                                   batch,
@@ -236,24 +246,64 @@ class _DesktopBatchManagementViewState
                                           batch.purchasePrice!)
                                       : '-')),
                                   DataCell(
-                                      Text(Formatters.currency(sellPrice))),
+                                      Text(batch.hasBatchDiscount
+                                          ? '${Formatters.currency(netSellPrice)} (${Formatters.currency(sellPrice)})'
+                                          : Formatters.currency(sellPrice))),
+                                  DataCell(Text(
+                                    discountLabel,
+                                    style: TextStyle(
+                                      fontWeight: batch.hasBatchDiscount
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                      color: batch.hasBatchDiscount
+                                          ? Colors.orange.shade700
+                                          : null,
+                                    ),
+                                  )),
                                   DataCell(Text(
                                       '${Formatters.quantity(batch.stock)} $unit')),
                                   DataCell(Text(batch.supplierName ?? '-')),
                                   DataCell(Text(status.toUpperCase())),
                                   DataCell(
-                                    batch.stock > 0
-                                        ? TextButton.icon(
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Edit Batch',
+                                          icon: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 18,
+                                            color: AppTheme.primaryBlue,
+                                          ),
+                                          onPressed: () async {
+                                            final changed =
+                                                await showDialog<bool>(
+                                              context: context,
+                                              builder: (_) =>
+                                                  QuickEditBatchDialog(
+                                                      batch: batch),
+                                            );
+                                            if (changed == true && mounted) {
+                                              setState(() {});
+                                            }
+                                          },
+                                        ),
+                                        if (batch.stock > 0)
+                                          TextButton.icon(
                                             onPressed: () async {
                                               final prod = await DatabaseService
                                                   .instance
-                                                  .getProductById(batch.productId);
-                                              if (!context.mounted || prod == null) {
+                                                  .getProductById(
+                                                      batch.productId);
+                                              if (!context.mounted ||
+                                                  prod == null) {
                                                 return;
                                               }
-                                              final changed = await showDialog<bool>(
+                                              final changed =
+                                                  await showDialog<bool>(
                                                 context: context,
-                                                builder: (_) => SupplierReturnDialog(
+                                                builder: (_) =>
+                                                    SupplierReturnDialog(
                                                   initialProduct: prod,
                                                   initialBatch: batch,
                                                   initialReason: batch.isExpired
@@ -270,8 +320,9 @@ class _DesktopBatchManagementViewState
                                               size: 16,
                                             ),
                                             label: const Text('Return'),
-                                          )
-                                        : const Text('-'),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ]);
                           }).toList(),

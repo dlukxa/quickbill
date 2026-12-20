@@ -56,6 +56,7 @@ void main() {
       'branch_id': 1,
       'product_id': prodId,
       'batch_number': 'B-TL-1',
+      'barcode': 'B-TL-1-BC',
       'purchase_price': 350.0,
       'selling_price': 500.0,
       'stock': 20.0,

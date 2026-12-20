@@ -134,6 +134,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   int _lastFilteredTotal = 0;
 
   void _triggerFlyToCart(BuildContext itemCtx, String label, Color color) {
+    if (!ref.read(settingsProvider).enableAnimations) return;
     final overlay = Overlay.maybeOf(context);
     final itemBox = itemCtx.findRenderObject() as RenderBox?;
     final cartBox =
@@ -2574,8 +2575,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             hintText: l10n.searchHint,
                             hintStyle: GoogleFonts.notoSansSinhala(color: hintColor, fontSize: 13),
                             prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF10B981), size: 20),
-                            suffixIcon: Row(
-                              mainAxisSize: MainAxisSize.min,
+                            suffixIcon: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                               children: [
                                 Tooltip(
                                   message: l10n.scanMultiplierTooltip,
@@ -2671,6 +2675,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                     ),
                                   ),
                               ],
+                              ),
                             ),
                             filled: true,
                             fillColor: inputBg,

@@ -38,6 +38,9 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
   final _barcodeController = TextEditingController();
   final _stockController = TextEditingController();
   final _purchasePriceController = TextEditingController();
+  final _sellingPriceController = TextEditingController();
+  final _discountController = TextEditingController();
+  String _discountType = 'fixed';
   final _factoryController = TextEditingController();
   final _expiryController = TextEditingController();
   final _mfgController = TextEditingController();
@@ -56,6 +59,11 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
       _barcodeController.text = widget.batch!.barcode;
       _stockController.text = widget.batch!.stock.toString();
       _purchasePriceController.text = widget.batch!.purchasePrice?.toString() ?? '';
+      _sellingPriceController.text = (widget.batch!.sellingPrice ?? widget.product.price).toString();
+      _discountType = widget.batch!.discountType;
+      _discountController.text = widget.batch!.discountValue > 0
+          ? widget.batch!.discountValue.toString()
+          : '';
       _factoryController.text = widget.batch!.factoryLocation ?? '';
       _selectedExpiryDate = widget.batch!.expiryDate;
       if (_selectedExpiryDate != null) {
@@ -69,6 +77,10 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
       // Default expiry 6 months from now
       _selectedExpiryDate = DateTime.now().add(const Duration(days: 180));
       _expiryController.text = DateFormat('yyyy-MM-dd').format(_selectedExpiryDate!);
+      _sellingPriceController.text = widget.product.price.toString();
+      if (widget.product.costPrice != null) {
+        _purchasePriceController.text = widget.product.costPrice!.toString();
+      }
       // Auto generate batch number
       _generateBatchNumber();
     }
@@ -90,6 +102,8 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
     _barcodeController.dispose();
     _stockController.dispose();
     _purchasePriceController.dispose();
+    _sellingPriceController.dispose();
+    _discountController.dispose();
     _factoryController.dispose();
     _expiryController.dispose();
     _mfgController.dispose();
@@ -360,6 +374,19 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
         }
       }
 
+      final sellPriceVal = _sellingPriceController.text.trim().isEmpty
+          ? widget.product.price
+          : (double.tryParse(_sellingPriceController.text.trim()) ?? widget.product.price);
+      final discVal = double.tryParse(_discountController.text.trim()) ?? 0.0;
+      if (discVal < 0 || (_discountType == 'percentage' && discVal > 100) || (_discountType == 'fixed' && discVal > sellPriceVal)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Invalid batch discount amount.')),
+          );
+        }
+        return;
+      }
+
       if (widget.batch != null) {
         // Update existing batch
         final updatedBatch = widget.batch!.copyWith(
@@ -369,9 +396,13 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
           purchasePrice: _purchasePriceController.text.isEmpty 
               ? null 
               : double.parse(_purchasePriceController.text),
+          sellingPrice: sellPriceVal,
+          discountValue: discVal <= 0 ? 0.0 : discVal,
+          discountType: _discountType,
           expiryDate: _selectedExpiryDate,
           productionDate: _selectedMfgDate,
           factoryLocation: _factoryController.text.isEmpty ? null : _factoryController.text,
+          updatedAt: DateTime.now(),
         );
         await ref.read(batchActionsProvider).updateBatch(updatedBatch);
       } else {
@@ -385,6 +416,9 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
           purchasePrice: _purchasePriceController.text.isEmpty 
               ? null 
               : double.parse(_purchasePriceController.text),
+          sellingPrice: sellPriceVal,
+          discountValue: discVal <= 0 ? 0.0 : discVal,
+          discountType: _discountType,
           expiryDate: _selectedExpiryDate,
           productionDate: _selectedMfgDate,
           factoryLocation: _factoryController.text.isEmpty ? null : _factoryController.text,
@@ -628,6 +662,53 @@ class _AddBatchScreenState extends ConsumerState<AddBatchScreen> {
                                   labelText: AppLocalizations.of(context)!.costPriceLabel,
                                   prefixText: '${globalAppRegion.currencySymbol} ',
                                 ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        // Batch Selling Price & Batch Discount (Isolated to this batch only!)
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: TextFormField(
+                                controller: _sellingPriceController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: InputDecoration(
+                                  labelText: 'විකුණුම් මිල (Selling Price)',
+                                  prefixText: '${globalAppRegion.currencySymbol} ',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 2,
+                              child: TextFormField(
+                                controller: _discountController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: InputDecoration(
+                                  labelText: 'Batch වට්ටම (Discount)',
+                                  prefixText: _discountType == 'fixed'
+                                      ? '${globalAppRegion.currencySymbol} '
+                                      : null,
+                                  suffixText: _discountType == 'percentage' ? '%' : null,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 78,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _discountType,
+                                isExpanded: true,
+                                items: const [
+                                  DropdownMenuItem(value: 'fixed', child: Text('Rs.')),
+                                  DropdownMenuItem(value: 'percentage', child: Text('%')),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setState(() => _discountType = v);
+                                },
                               ),
                             ),
                           ],

@@ -480,29 +480,36 @@ class SmartIntelligenceService {
   Future<void> _rebuildBasketCache(int branchId) async {
     final db = await DatabaseService.instance.database;
     final rows = await db.rawQuery('''
+      WITH recent_sales AS (
+        SELECT id FROM sales
+        WHERE branch_id = ? AND deleted = 0
+        ORDER BY id DESC LIMIT 400
+      ),
+      p1_totals AS (
+        SELECT si.product_id, COUNT(DISTINCT si.sale_id) AS total_bills
+        FROM sale_items si
+        INNER JOIN recent_sales rs ON rs.id = si.sale_id
+        GROUP BY si.product_id
+      )
       SELECT
         a.product_id AS p1,
         b.product_id AS p2,
-        COUNT(*) AS pair_count,
+        COUNT(DISTINCT a.sale_id) AS pair_count,
+        pt.total_bills AS p1_total,
         p.name,
         p.name_sinhala,
         p.price
       FROM sale_items a
+      INNER JOIN recent_sales rs ON rs.id = a.sale_id
+      INNER JOIN p1_totals pt ON pt.product_id = a.product_id
       INNER JOIN sale_items b
         ON a.sale_id = b.sale_id AND a.product_id != b.product_id
-      INNER JOIN sales s
-        ON s.id = a.sale_id AND s.branch_id = ? AND s.deleted = 0
       INNER JOIN products p
         ON p.id = b.product_id AND p.deleted = 0 AND p.stock > 0
-      WHERE a.sale_id IN (
-        SELECT id FROM sales
-        WHERE branch_id = ? AND deleted = 0
-        ORDER BY id DESC LIMIT 400
-      )
       GROUP BY a.product_id, b.product_id
-      HAVING pair_count >= 2
-      ORDER BY pair_count DESC
-    ''', [branchId, branchId]);
+      HAVING pair_count >= 2 AND (pair_count * 1.0 / p1_total) >= 0.80
+      ORDER BY (pair_count * 1.0 / p1_total) DESC, pair_count DESC
+    ''', [branchId]);
 
     final Map<int, List<SmartUpsellSuggestion>> map = {};
     for (final r in rows) {

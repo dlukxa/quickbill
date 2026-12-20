@@ -42,6 +42,27 @@ class CategoryProductImage extends StatelessWidget {
     final isCompact = (width != null && width! <= 56) || (height != null && height! <= 56);
     final shouldShowLabel = (showLabel ?? (!isCompact && (height == null || height! >= 75)));
 
+    return _buildProceduralFallback(
+      icon: icon,
+      gradientColors: gradientColors,
+      resolvedCat: resolvedCat,
+      isCompact: isCompact,
+      shouldShowLabel: shouldShowLabel,
+      themeDark: themeDark,
+      context: context,
+    );
+  }
+
+  Widget _buildProceduralFallback({
+    required IconData icon,
+    required List<Color> gradientColors,
+    required String resolvedCat,
+    required bool isCompact,
+    required bool shouldShowLabel,
+    required bool themeDark,
+    required BuildContext context,
+  }) {
+
     return Container(
       width: width,
       height: height,

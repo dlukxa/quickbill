@@ -10,6 +10,7 @@ import '../../models/product.dart';
 import '../../models/product_batch.dart';
 import '../../services/database_service.dart';
 import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
+import '../../providers/batch_provider.dart';
 import '../../providers/discount_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
@@ -112,6 +113,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   final ScrollController _bodyVScrollCtrl = ScrollController();
 
   final Set<int> _savingProductIds = {};
+  final Set<int> _savingBatchIds = {};
   Map<int, List<ProductBatch>> _batchesByProductId = {};
   final Set<int> _expandedBatchProductIds = {};
   CellPosition? _recentlySavedCell;
@@ -202,10 +204,22 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   // Cell Navigation & Editing Engine
   // ──────────────────────────────────────────────────────────────────────────
 
+  bool _isBatchColumnEditable(int col) {
+    return col == ExcelColumns.name ||
+        col == ExcelColumns.barcode ||
+        col == ExcelColumns.stock ||
+        col == ExcelColumns.costPrice ||
+        col == ExcelColumns.price ||
+        col == ExcelColumns.discount;
+  }
+
   void _activateCell(int row, int col) {
     if (widget.isReadOnly) return;
-    if (row < 0 || row >= widget.products.length) return;
+    final displayRows = _buildDisplayRows();
+    if (row < 0 || row >= displayRows.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
+    final targetRow = displayRows[row];
+    if (targetRow.isSecondaryBatch && !_isBatchColumnEditable(col)) return;
 
     if (_editingCell != null && _editingCell != CellPosition(row, col)) {
       _commitEdit();
@@ -218,62 +232,128 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
   void _startEditing(int row, int col) {
     if (widget.isReadOnly) return;
-    if (row < 0 || row >= widget.products.length) return;
+    final displayRows = _buildDisplayRows();
+    if (row < 0 || row >= displayRows.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
 
-    final product = widget.products[row];
+    final rowData = displayRows[row];
+    final product = rowData.product;
+    final batch = rowData.batch;
+    final isBatchRow = rowData.isSecondaryBatch && batch != null;
+
+    if (isBatchRow && !_isBatchColumnEditable(col)) return;
+
     String initialText = '';
 
-    switch (col) {
-      case ExcelColumns.name:
-        initialText = product.name;
-        break;
-      case ExcelColumns.barcode:
-        initialText = product.baseBarcode ?? '';
-        break;
-      case ExcelColumns.stock:
-        if (product.trackBatches) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Batch-tracked stock must be adjusted via Batch Management.'),
-            ),
-          );
+    if (isBatchRow) {
+      switch (col) {
+        case ExcelColumns.name:
+          initialText = batch.batchNumber;
+          break;
+        case ExcelColumns.barcode:
+          initialText = batch.barcode;
+          break;
+        case ExcelColumns.stock:
+          initialText = batch.stock == batch.stock.roundToDouble()
+              ? batch.stock.toInt().toString()
+              : batch.stock.toString();
+          break;
+        case ExcelColumns.costPrice:
+          final c = batch.purchasePrice ?? product.costPrice;
+          initialText = c != null
+              ? (c == c.roundToDouble() ? c.toInt().toString() : c.toString())
+              : '';
+          break;
+        case ExcelColumns.price:
+          final s = batch.sellingPrice ?? product.price;
+          initialText = s == s.roundToDouble() ? s.toInt().toString() : s.toString();
+          break;
+        case ExcelColumns.discount:
+          if (batch.discountValue > 0) {
+            final valStr = batch.discountValue == batch.discountValue.roundToDouble()
+                ? batch.discountValue.toInt().toString()
+                : batch.discountValue.toString();
+            initialText = batch.discountType == 'percentage' ? '$valStr%' : valStr;
+          } else {
+            initialText = '0';
+          }
+          break;
+        default:
           return;
-        }
-        initialText = product.calculatedStock == product.calculatedStock.roundToDouble()
-            ? product.calculatedStock.toInt().toString()
-            : product.calculatedStock.toString();
-        break;
-      case ExcelColumns.minStock:
-        initialText = product.minStock == product.minStock.roundToDouble()
-            ? product.minStock.toInt().toString()
-            : product.minStock.toString();
-        break;
-      case ExcelColumns.costPrice:
-        initialText = product.costPrice != null
-            ? (product.costPrice == product.costPrice!.roundToDouble()
-                ? product.costPrice!.toInt().toString()
-                : product.costPrice!.toString())
-            : '';
-        break;
-      case ExcelColumns.price:
-        initialText = product.price == product.price.roundToDouble()
-            ? product.price.toInt().toString()
-            : product.price.toString();
-        break;
-      case ExcelColumns.discount:
-        final activeDiscount = ref.read(discountsProvider.notifier).getActiveDiscountSync(product.id ?? 0);
-        if (activeDiscount != null) {
-          final valStr = activeDiscount.discountValue == activeDiscount.discountValue.roundToDouble()
-              ? activeDiscount.discountValue.toInt().toString()
-              : activeDiscount.discountValue.toString();
-          initialText = activeDiscount.discountType == 'percentage' ? '$valStr%' : valStr;
-        } else {
-          initialText = '0';
-        }
-        break;
-      default:
-        initialText = '';
+      }
+    } else {
+      switch (col) {
+        case ExcelColumns.name:
+          initialText = product.name;
+          break;
+        case ExcelColumns.barcode:
+          initialText = product.baseBarcode ?? '';
+          break;
+        case ExcelColumns.stock:
+          if (product.trackBatches) {
+            if (product.id != null) {
+              setState(() {
+                if (_expandedBatchProductIds.contains(product.id!)) {
+                  _expandedBatchProductIds.remove(product.id!);
+                } else {
+                  _expandedBatchProductIds.add(product.id!);
+                }
+              });
+            }
+            return;
+          }
+          initialText = product.calculatedStock == product.calculatedStock.roundToDouble()
+              ? product.calculatedStock.toInt().toString()
+              : product.calculatedStock.toString();
+          break;
+        case ExcelColumns.minStock:
+          initialText = product.minStock == product.minStock.roundToDouble()
+              ? product.minStock.toInt().toString()
+              : product.minStock.toString();
+          break;
+        case ExcelColumns.costPrice:
+          initialText = product.costPrice != null
+              ? (product.costPrice == product.costPrice!.roundToDouble()
+                  ? product.costPrice!.toInt().toString()
+                  : product.costPrice!.toString())
+              : '';
+          break;
+        case ExcelColumns.price:
+          initialText = product.price == product.price.roundToDouble()
+              ? product.price.toInt().toString()
+              : product.price.toString();
+          break;
+        case ExcelColumns.discount:
+          if (product.trackBatches) {
+            if (product.id != null) {
+              setState(() => _expandedBatchProductIds.add(product.id!));
+            }
+            final isSi = ref.read(settingsProvider).languageCode == 'si';
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  isSi
+                      ? 'Batch එකෙන් Batch එකට වෙන වෙනම වට්ටම් දැමීමට පහත Batch පේළි වල Discount cell එක click කරන්න.'
+                      : 'Click the Discount cell on any individual Batch row below to set a batch-specific discount.',
+                ),
+                duration: const Duration(seconds: 2),
+              ),
+            );
+            return;
+          }
+          final activeDiscount = ref.read(discountsProvider.notifier).getActiveDiscountSync(product.id ?? 0);
+          if (activeDiscount != null) {
+            final valStr = activeDiscount.discountValue == activeDiscount.discountValue.roundToDouble()
+                ? activeDiscount.discountValue.toInt().toString()
+                : activeDiscount.discountValue.toString();
+            initialText = activeDiscount.discountType == 'percentage' ? '$valStr%' : valStr;
+          } else {
+            initialText = '0';
+          }
+          break;
+        default:
+          initialText = '';
+      }
     }
 
     setState(() {
@@ -305,13 +385,27 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     final row = _editingCell!.row;
     final col = _editingCell!.col;
 
-    if (row >= widget.products.length) {
+    final displayRows = _buildDisplayRows();
+    if (row < 0 || row >= displayRows.length) {
       _cancelEdit();
       return true;
     }
 
-    final product = widget.products[row];
+    final rowData = displayRows[row];
+    final product = rowData.product;
+    final batch = rowData.batch;
+    final isBatchRow = rowData.isSecondaryBatch && batch != null;
     final text = _editController.text.trim();
+
+    if (isBatchRow) {
+      return await _commitBatchCellEdit(
+        row: row,
+        col: col,
+        product: product,
+        batch: batch,
+        text: text,
+      );
+    }
 
     // Validation & Update
     try {
@@ -578,6 +672,277 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       return true;
     } catch (e) {
       _showError('Save failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> _commitBatchCellEdit({
+    required int row,
+    required int col,
+    required Product product,
+    required ProductBatch batch,
+    required String text,
+  }) async {
+    if (batch.id == null) {
+      _cancelEdit();
+      return true;
+    }
+
+    try {
+      final batchActions = ref.read(batchActionsProvider);
+      bool changed = false;
+
+      Future<void> saveBatchUpdate(Future<void> Function() fn) async {
+        setState(() => _savingBatchIds.add(batch.id!));
+        try {
+          await fn();
+          await _loadBatches();
+          ref.invalidate(productsProvider);
+        } finally {
+          if (mounted) {
+            setState(() => _savingBatchIds.remove(batch.id!));
+          }
+        }
+      }
+
+      switch (col) {
+        case ExcelColumns.name:
+          if (text.isEmpty) {
+            _showError('Batch number cannot be empty');
+            return false;
+          }
+          if (text != batch.batchNumber) {
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatch(
+                batch.copyWith(batchNumber: text, updatedAt: DateTime.now()),
+              );
+            });
+            changed = true;
+          }
+          break;
+
+        case ExcelColumns.barcode:
+          if (text.isEmpty) {
+            _showError('Batch barcode cannot be empty');
+            return false;
+          }
+          if (text != batch.barcode) {
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatch(
+                batch.copyWith(barcode: text, updatedAt: DateTime.now()),
+              );
+            });
+            changed = true;
+          }
+          break;
+
+        case ExcelColumns.stock:
+          final newStock = double.tryParse(text);
+          if (newStock == null || newStock < 0) {
+            _showError('Batch stock must be non-negative');
+            return false;
+          }
+          if ((newStock - batch.stock).abs() > 0.0001) {
+            final diff = newStock - batch.stock;
+            String historyType = 'adjustment';
+            String historyNotes =
+                'Excel View: Batch ${batch.batchNumber} Correction (${batch.stock} -> $newStock)';
+
+            if (diff > 0 && mounted) {
+              final isSi = ref.read(settingsProvider).languageCode == 'si';
+              final diffStr = diff == diff.roundToDouble()
+                  ? diff.toInt().toString()
+                  : diff.toStringAsFixed(2);
+              final oldStr = batch.stock == batch.stock.roundToDouble()
+                  ? batch.stock.toInt().toString()
+                  : batch.stock.toStringAsFixed(2);
+              final newStr = newStock == newStock.roundToDouble()
+                  ? newStock.toInt().toString()
+                  : newStock.toStringAsFixed(2);
+
+              final choice = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Row(
+                    children: [
+                      const Icon(Icons.layers_rounded,
+                          color: AppTheme.primaryGreen),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          isSi
+                              ? 'Batch තොගය වැඩි වීම — කුමන ආකාරයේ වෙනසක්ද?'
+                              : 'Batch Stock Increased — New Restock or Correction?',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${product.name} • Batch: ${batch.batchNumber}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryGreen.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$oldStr  ➔  $newStr  (+$diffStr)',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.primaryGreen,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, null),
+                      child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.edit_note_rounded, size: 17),
+                      label: Text(
+                        isSi ? 'ගණන් නිවැරදි කිරීමක්' : 'Count Correction',
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'adjustment'),
+                    ),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add_box_rounded, size: 17),
+                      label: Text(
+                        isSi ? 'අලුතින් තොග එකතු කිරීමක්' : 'New Stock Added',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryGreen,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'purchase'),
+                    ),
+                  ],
+                ),
+              );
+
+              if (choice == null) return false;
+              historyType = choice;
+              if (choice == 'purchase') {
+                historyNotes =
+                    'Excel View: Batch ${batch.batchNumber} New Stock Added (+$diffStr)';
+              }
+            }
+
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatchStock(
+                batch.id!,
+                newStock,
+                historyType,
+                notes: historyNotes,
+                productId: batch.productId,
+              );
+            });
+            changed = true;
+          }
+          break;
+
+        case ExcelColumns.costPrice:
+          final newCost = text.isEmpty ? null : double.tryParse(text);
+          if (newCost != null && newCost < 0) {
+            _showError('Cost price cannot be negative');
+            return false;
+          }
+          if (newCost != batch.purchasePrice) {
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatch(
+                batch.copyWith(
+                  purchasePrice: newCost,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+            });
+            changed = true;
+          }
+          break;
+
+        case ExcelColumns.price:
+          final newPrice = double.tryParse(text);
+          if (newPrice == null || newPrice < 0) {
+            _showError('Selling price must be non-negative');
+            return false;
+          }
+          final curSell = batch.sellingPrice ?? product.price;
+          if ((newPrice - curSell).abs() > 0.0001) {
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatch(
+                batch.copyWith(
+                  sellingPrice: newPrice,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+            });
+            changed = true;
+          }
+          break;
+
+        case ExcelColumns.discount:
+          final rawDisc = text.trim().toLowerCase();
+          final isPercentage = rawDisc.contains('%');
+          final cleanedDisc = rawDisc
+              .replaceAll('%', '')
+              .replaceAll('rs.', '')
+              .replaceAll('rs', '')
+              .trim();
+          final discountVal = double.tryParse(cleanedDisc) ?? 0.0;
+          if (discountVal < 0) {
+            _showError('Discount cannot be negative');
+            return false;
+          }
+          if (isPercentage && discountVal > 100) {
+            _showError('Percentage discount cannot exceed 100%');
+            return false;
+          }
+          final sellBase = batch.sellingPrice ?? product.price;
+          if (!isPercentage && discountVal > sellBase) {
+            _showError('Discount cannot exceed batch selling price');
+            return false;
+          }
+          final nextType = isPercentage ? 'percentage' : 'fixed';
+          if ((discountVal - batch.discountValue).abs() > 0.0001 ||
+              (discountVal > 0 && nextType != batch.discountType)) {
+            await saveBatchUpdate(() async {
+              await batchActions.updateBatch(
+                batch.copyWith(
+                  discountValue: discountVal <= 0 ? 0.0 : discountVal,
+                  discountType: nextType,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+            });
+            changed = true;
+          }
+          break;
+      }
+
+      if (changed) {
+        _triggerSavedFeedback(CellPosition(row, col));
+      }
+
+      setState(() {
+        _editingCell = null;
+        _cellErrorMessage = null;
+      });
+      return true;
+    } catch (e) {
+      _showError('Batch save failed: $e');
       return false;
     }
   }
@@ -898,6 +1263,28 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   // Keyboard Shortcuts (Enter, Tab, Shift-Tab, Esc)
   // ──────────────────────────────────────────────────────────────────────────
 
+  int _findDisplayRowForProduct(int? productId) {
+    if (productId == null) return -1;
+    final rows = _buildDisplayRows();
+    return rows.indexWhere((r) => !r.isSecondaryBatch && r.product.id == productId);
+  }
+
+  int? _nextEditableColInRow(int row, int fromCol, {required bool forward}) {
+    final rows = _buildDisplayRows();
+    if (row < 0 || row >= rows.length) return null;
+    final isBatch = rows[row].isSecondaryBatch;
+    int c = forward ? fromCol + 1 : fromCol - 1;
+    while (c >= ExcelColumns.firstEditable && c <= ExcelColumns.lastEditable) {
+      if (isBatch) {
+        if (_isBatchColumnEditable(c)) return c;
+      } else {
+        if (c != ExcelColumns.category && c != ExcelColumns.unit) return c;
+      }
+      c += forward ? 1 : -1;
+    }
+    return null;
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
@@ -912,9 +1299,14 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         final currentRow = _editingCell!.row;
         final currentCol = _editingCell!.col;
         _commitEdit().then((ok) {
-          if (ok && currentRow < widget.products.length - 1) {
-            _activateCell(currentRow + 1, currentCol);
-            _startEditing(currentRow + 1, currentCol);
+          final totalRows = _buildDisplayRows().length;
+          if (ok && currentRow < totalRows - 1) {
+            final nextRow = currentRow + 1;
+            final nextIsBatch = _buildDisplayRows()[nextRow].isSecondaryBatch;
+            if (!nextIsBatch || _isBatchColumnEditable(currentCol)) {
+              _activateCell(nextRow, currentCol);
+              _startEditing(nextRow, currentCol);
+            }
           }
         });
         return KeyEventResult.handled;
@@ -931,23 +1323,27 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
       _commitEdit().then((ok) {
         if (!ok) return;
+        final totalRows = _buildDisplayRows().length;
         if (!isShift) {
-          // Tab forward
-          if (curCol < ExcelColumns.lastEditable) {
-            _activateCell(curRow, curCol + 1);
-            _startEditing(curRow, curCol + 1);
-          } else if (curRow < widget.products.length - 1) {
+          final nextCol = _nextEditableColInRow(curRow, curCol, forward: true);
+          if (nextCol != null) {
+            _activateCell(curRow, nextCol);
+            _startEditing(curRow, nextCol);
+          } else if (curRow < totalRows - 1) {
             _activateCell(curRow + 1, ExcelColumns.firstEditable);
             _startEditing(curRow + 1, ExcelColumns.firstEditable);
           }
         } else {
-          // Shift+Tab backward
-          if (curCol > ExcelColumns.firstEditable) {
-            _activateCell(curRow, curCol - 1);
-            _startEditing(curRow, curCol - 1);
+          final prevCol = _nextEditableColInRow(curRow, curCol, forward: false);
+          if (prevCol != null) {
+            _activateCell(curRow, prevCol);
+            _startEditing(curRow, prevCol);
           } else if (curRow > 0) {
-            _activateCell(curRow - 1, ExcelColumns.lastEditable);
-            _startEditing(curRow - 1, ExcelColumns.lastEditable);
+            final prevRowLast =
+                _nextEditableColInRow(curRow - 1, ExcelColumns.lastEditable + 1, forward: false) ??
+                    ExcelColumns.price;
+            _activateCell(curRow - 1, prevRowLast);
+            _startEditing(curRow - 1, prevRowLast);
           }
         }
       });
@@ -968,7 +1364,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
             product.copyWith(category: newCategory),
           );
     });
-    final row = widget.products.indexWhere((p) => p.id == product.id);
+    final row = _findDisplayRowForProduct(product.id);
     if (row != -1) {
       _triggerSavedFeedback(CellPosition(row, ExcelColumns.category));
     }
@@ -981,7 +1377,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
             product.copyWith(unit: newUnit),
           );
     });
-    final row = widget.products.indexWhere((p) => p.id == product.id);
+    final row = _findDisplayRowForProduct(product.id);
     if (row != -1) {
       _triggerSavedFeedback(CellPosition(row, ExcelColumns.unit));
     }
@@ -994,7 +1390,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
             product.copyWith(taxStatus: newStatus),
           );
     });
-    final row = widget.products.indexWhere((p) => p.id == product.id);
+    final row = _findDisplayRowForProduct(product.id);
     if (row != -1) {
       _triggerSavedFeedback(CellPosition(row, ExcelColumns.tax));
     }
@@ -1307,6 +1703,8 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                             final isSecondary = row.isSecondaryBatch;
                             if (isSecondary && batch != null) {
                               return _buildAlignedChildBatchRow(
+                                rowIndex: rowIndex,
+                                activeBorderColor: activeBorderColor,
                                 product: product,
                                 batch: batch,
                                 isDark: isDark,
@@ -2012,6 +2410,8 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   }
 
   Widget _buildAlignedChildBatchRow({
+    required int rowIndex,
+    required Color activeBorderColor,
     required Product product,
     required ProductBatch batch,
     required bool isDark,
@@ -2036,9 +2436,12 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         : const Color(0xFFF1F5F9);
     final costVal = batch.purchasePrice ?? product.costPrice;
     final sellVal = batch.sellingPrice ?? product.price;
+    final netVal = batch.netSellingPrice(product.price);
     final stockColor = batch.stock <= 0
         ? AppTheme.errorRed
         : AppTheme.primaryGreen;
+    final isBatchSaving = batch.id != null && _savingBatchIds.contains(batch.id!);
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
 
     Future<void> openQuickEdit() async {
       final updated = await showDialog<bool>(
@@ -2051,17 +2454,63 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       }
     }
 
-    Future<void> openBatchList() async {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => BatchListScreen(product: product)),
+    Future<void> pickExpiryDate() async {
+      if (widget.isReadOnly || batch.id == null) return;
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: batch.expiryDate ?? DateTime.now().add(const Duration(days: 180)),
+        firstDate: DateTime(2015),
+        lastDate: DateTime(2050),
       );
-      await _loadBatches();
-      ref.invalidate(productsProvider);
+      if (picked != null && mounted) {
+        setState(() => _savingBatchIds.add(batch.id!));
+        try {
+          await ref.read(batchActionsProvider).updateBatch(
+                batch.copyWith(expiryDate: picked, updatedAt: DateTime.now()),
+              );
+          await _loadBatches();
+          ref.invalidate(productsProvider);
+        } finally {
+          if (mounted) setState(() => _savingBatchIds.remove(batch.id!));
+        }
+      }
+    }
+
+    Future<void> confirmDeleteBatch() async {
+      if (batch.id == null || product.id == null) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isSi ? 'Batch එක ඉවත් කරන්නද?' : 'Delete Batch?'),
+          content: Text(
+            isSi
+                ? 'Batch "${batch.batchNumber}" ඉවත් කිරීමට ඔබට විශ්වාසද?'
+                : 'Are you sure you want to delete batch "${batch.batchNumber}"?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(isSi ? 'නැත' : 'Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.errorRed,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(isSi ? 'ඉවත් කරන්න' : 'Delete'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true && mounted) {
+        await ref.read(batchActionsProvider).deleteBatch(batch.id!, product.id!);
+        await _loadBatches();
+      }
     }
 
     return Container(
-      height: 44,
+      height: 46,
       decoration: BoxDecoration(
         color: rowBg,
         border: Border(
@@ -2071,35 +2520,40 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       child: Row(
         children: [
           SizedBox(width: colSelectWidth),
-          // Batch Name / Number aligned under Name column
-          _buildDataCell(
+          // Batch Name / Number (Inline Editable!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.name,
             width: colNameWidth,
-            child: InkWell(
-              onTap: openBatchList,
-              child: Row(
-                children: [
-                  const SizedBox(width: 14),
-                  const Icon(Icons.subdirectory_arrow_right_rounded,
-                      size: 16, color: Colors.purple),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Batch: ${batch.batchNumber}',
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: textPrimary,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+            isSaving: isBatchSaving,
+            activeBorderColor: activeBorderColor,
+            child: Row(
+              children: [
+                const SizedBox(width: 8),
+                const Icon(Icons.subdirectory_arrow_right_rounded,
+                    size: 16, color: Colors.purple),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    'Batch: ${batch.batchNumber}',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
                     ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          // Batch Barcode aligned under Barcode column
-          _buildDataCell(
+          // Batch Barcode (Inline Editable!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.barcode,
             width: colBarcodeWidth,
+            isSaving: isBatchSaving,
+            activeBorderColor: activeBorderColor,
             child: Text(
               batch.barcode,
               style: GoogleFonts.jetBrainsMono(
@@ -2107,90 +2561,152 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          // Expiry aligned under Category column
+          // Expiry aligned under Category column (Click to pick date!)
           _buildDataCell(
             width: colCategoryWidth,
-            child: Text(
-              batch.expiryDate != null
-                  ? 'Exp: ${batch.expiryDate!.year}-${batch.expiryDate!.month.toString().padLeft(2, '0')}-${batch.expiryDate!.day.toString().padLeft(2, '0')}'
-                  : '—',
-              style: TextStyle(fontSize: 11.5, color: textSecondary),
-              overflow: TextOverflow.ellipsis,
+            child: InkWell(
+              onTap: widget.isReadOnly ? null : pickExpiryDate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.event_outlined,
+                      size: 13,
+                      color: batch.isExpired
+                          ? AppTheme.errorRed
+                          : (batch.expiresSoon ? Colors.orange : textSecondary),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        batch.expiryDate != null
+                            ? '${batch.expiryDate!.year}-${batch.expiryDate!.month.toString().padLeft(2, '0')}-${batch.expiryDate!.day.toString().padLeft(2, '0')}'
+                            : (isSi ? '+ කල් ඉකුත් දිනය' : '+ Set EXP'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: batch.isExpired || batch.expiresSoon
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: batch.isExpired
+                              ? AppTheme.errorRed
+                              : (batch.expiresSoon
+                                  ? Colors.orange
+                                  : textSecondary),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-          // Batch Stock aligned under Stock column (click to edit)
-          _buildDataCell(
+          // Batch Stock (Inline Editable!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.stock,
             width: colStockWidth,
-            child: InkWell(
-              onTap: openQuickEdit,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '${Formatters.number(batch.stock)} ${product.unit}',
-                  style: GoogleFonts.inter(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: stockColor,
-                  ),
-                ),
+            isSaving: isBatchSaving,
+            alignRight: true,
+            activeBorderColor: activeBorderColor,
+            child: Text(
+              '${Formatters.number(batch.stock)} ${product.unit}',
+              textAlign: TextAlign.right,
+              style: GoogleFonts.inter(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: stockColor,
               ),
             ),
           ),
           SizedBox(width: colMinStockWidth),
-          // Batch Cost aligned under Cost column (click to edit)
-          _buildDataCell(
+          // Batch Cost (Inline Editable!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.costPrice,
             width: colCostWidth,
-            child: InkWell(
-              onTap: openQuickEdit,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  costVal != null
-                      ? Formatters.number(costVal, decimalPlaces: 2)
-                      : '—',
-                  style: GoogleFonts.inter(
-                      fontSize: 12, color: textSecondary),
-                ),
-              ),
+            isSaving: isBatchSaving,
+            alignRight: true,
+            activeBorderColor: activeBorderColor,
+            child: Text(
+              costVal != null
+                  ? Formatters.number(costVal, decimalPlaces: 2)
+                  : '—',
+              textAlign: TextAlign.right,
+              style: GoogleFonts.inter(fontSize: 12, color: textSecondary),
             ),
           ),
-          // Batch Selling Price aligned under Sell Price column (click to edit)
-          _buildDataCell(
+          // Batch Selling Price (Inline Editable!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.price,
             width: colPriceWidth,
-            child: InkWell(
-              onTap: openQuickEdit,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
+            isSaving: isBatchSaving,
+            alignRight: true,
+            activeBorderColor: activeBorderColor,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
                   Formatters.number(sellVal, decimalPlaces: 2),
                   style: GoogleFonts.inter(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: textPrimary,
+                    fontSize: batch.hasBatchDiscount ? 10.5 : 12.5,
+                    fontWeight: batch.hasBatchDiscount
+                        ? FontWeight.w500
+                        : FontWeight.w700,
+                    color: batch.hasBatchDiscount ? textSecondary : textPrimary,
+                    decoration: batch.hasBatchDiscount
+                        ? TextDecoration.lineThrough
+                        : null,
                   ),
                 ),
-              ),
+                if (batch.hasBatchDiscount)
+                  Text(
+                    Formatters.number(netVal, decimalPlaces: 2),
+                    style: GoogleFonts.inter(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.primaryGreen,
+                    ),
+                  ),
+              ],
             ),
           ),
-          SizedBox(width: colDiscountWidth + colUnitWidth + colTaxWidth),
-          // Edit Batch / Open Batches actions
+          // Batch-specific Discount (Inline Editable — e.g. 20 or 10%!)
+          _buildInteractiveCell(
+            rowIndex: rowIndex,
+            colIndex: ExcelColumns.discount,
+            width: colDiscountWidth,
+            isSaving: isBatchSaving,
+            activeBorderColor: activeBorderColor,
+            child: _buildBatchDiscountDisplay(batch),
+          ),
+          SizedBox(width: colUnitWidth + colTaxWidth),
+          // Edit & Delete Batch actions
           _buildDataCell(
             width: colActionsWidth,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                TextButton.icon(
+                IconButton(
                   onPressed: openQuickEdit,
-                  icon: const Icon(Icons.edit_outlined, size: 14),
-                  label: Text(
-                      ref.read(settingsProvider).languageCode == 'si'
-                          ? 'වෙනස්'
-                          : 'Edit',
-                      style: const TextStyle(fontSize: 11.5)),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    minimumSize: const Size(0, 30),
-                  ),
+                  tooltip: isSi ? 'Batch සංස්කරණය' : 'Edit Batch',
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  color: AppTheme.primaryBlue,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                ),
+                IconButton(
+                  onPressed: widget.isReadOnly ? null : confirmDeleteBatch,
+                  tooltip: isSi ? 'Batch ඉවත් කරන්න' : 'Delete Batch',
+                  icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                  color: AppTheme.errorRed,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                 ),
               ],
             ),
@@ -2239,7 +2755,69 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     );
   }
 
+  Widget _buildBatchDiscountDisplay(ProductBatch batch) {
+    if (batch.discountValue <= 0) {
+      return Center(
+        child: Text(
+          '—',
+          style: GoogleFonts.inter(fontSize: 12, color: Colors.grey),
+        ),
+      );
+    }
+    final isPct = batch.discountType == 'percentage';
+    final valStr = batch.discountValue == batch.discountValue.roundToDouble()
+        ? batch.discountValue.toInt().toString()
+        : batch.discountValue.toStringAsFixed(2);
+    final label = isPct ? '$valStr%' : 'Rs. $valStr';
+
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.orange.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Colors.orange.shade800,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDiscountDisplay(Product product) {
+    if (product.trackBatches && product.id != null) {
+      final batches = _batchesByProductId[product.id!] ?? const <ProductBatch>[];
+      final discountedCount = batches.where((b) => b.discountValue > 0).length;
+      if (discountedCount > 0) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        return Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.purple.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              isSi ? 'Batches ($discountedCount)' : '$discountedCount Batch',
+              style: GoogleFonts.inter(
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold,
+                color: Colors.purple,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        );
+      }
+      return Center(
+        child: Text('—', style: GoogleFonts.inter(fontSize: 12, color: Colors.grey)),
+      );
+    }
     try {
       final activeDiscount = ref.watch(discountsProvider.notifier).getActiveDiscountSync(product.id ?? 0);
       if (activeDiscount == null || activeDiscount.discountValue <= 0) {

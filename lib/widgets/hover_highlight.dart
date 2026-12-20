@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/preference_provider.dart';
 
 /// Smooth, subtle desktop hover wrapper with cursor feedback, border glow,
 /// background tint, and optional micro-lift for NavBar items, POS cards, and chips.
-class HoverHighlight extends StatefulWidget {
+/// Respects both `enableHoverEffects` and `disableAnimations` settings.
+class HoverHighlight extends ConsumerStatefulWidget {
   final Widget Function(BuildContext context, bool isHovered) builder;
   final VoidCallback? onTap;
   final double hoverScale;
@@ -19,18 +22,27 @@ class HoverHighlight extends StatefulWidget {
   });
 
   @override
-  State<HoverHighlight> createState() => _HoverHighlightState();
+  ConsumerState<HoverHighlight> createState() => _HoverHighlightState();
 }
 
-class _HoverHighlightState extends State<HoverHighlight> {
+class _HoverHighlightState extends ConsumerState<HoverHighlight> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    Widget child = widget.builder(context, _hovered);
-    if (widget.hoverScale != 1.0) {
+    final enableHoverEffects = ref.watch(
+      settingsProvider.select((s) => s.enableHoverEffects),
+    );
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final effectiveHovered = enableHoverEffects && _hovered;
+
+    Widget child = widget.builder(context, effectiveHovered);
+    if (widget.hoverScale != 1.0 &&
+        enableHoverEffects &&
+        !disableAnimations) {
       child = AnimatedScale(
-        scale: _hovered ? widget.hoverScale : 1.0,
+        scale: effectiveHovered ? widget.hoverScale : 1.0,
         duration: widget.duration,
         curve: Curves.easeOutCubic,
         child: child,
@@ -45,8 +57,12 @@ class _HoverHighlightState extends State<HoverHighlight> {
     }
     return MouseRegion(
       cursor: widget.cursor,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: enableHoverEffects
+          ? (_) => setState(() => _hovered = true)
+          : null,
+      onExit: enableHoverEffects
+          ? (_) => setState(() => _hovered = false)
+          : null,
       child: child,
     );
   }

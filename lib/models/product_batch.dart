@@ -11,6 +11,8 @@ class ProductBatch {
   final DateTime? purchaseDate;
   final double? purchasePrice;
   final double? sellingPrice;
+  final double discountValue;
+  final String discountType; // 'fixed' or 'percentage'
   final double stock;
   final double? initialStock;
   final String? notes;
@@ -32,6 +34,8 @@ class ProductBatch {
     this.purchaseDate,
     this.purchasePrice,
     this.sellingPrice,
+    this.discountValue = 0.0,
+    this.discountType = 'fixed',
     this.stock = 0,
     this.initialStock,
     this.notes,
@@ -69,6 +73,21 @@ class ProductBatch {
     return 'good';
   }
 
+  bool get hasBatchDiscount => discountValue > 0;
+
+  double effectiveDiscountAmount(double basePrice) {
+    if (discountValue <= 0) return 0.0;
+    final raw = discountType == 'percentage'
+        ? basePrice * (discountValue / 100.0)
+        : discountValue;
+    return raw.clamp(0.0, basePrice);
+  }
+
+  double netSellingPrice(double fallbackProductPrice) {
+    final base = sellingPrice ?? fallbackProductPrice;
+    return (base - effectiveDiscountAmount(base)).clamp(0.0, double.infinity);
+  }
+
   // Generate batch number automatically
   static String generateBatchNumber(String factoryCode, DateTime date) {
     return '${factoryCode.toUpperCase()}-${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}-${date.millisecondsSinceEpoch.toString().substring(8)}';
@@ -88,6 +107,8 @@ class ProductBatch {
       'purchase_date': purchaseDate?.toIso8601String(),
       'purchase_price': purchasePrice,
       'selling_price': sellingPrice,
+      'discount_value': discountValue,
+      'discount_type': discountType,
       'stock': stock,
       'initial_stock': initialStock,
       'notes': notes,
@@ -122,6 +143,8 @@ class ProductBatch {
       sellingPrice: map['selling_price'] != null
           ? (map['selling_price'] as num?)?.toDouble()
           : null,
+      discountValue: (map['discount_value'] as num?)?.toDouble() ?? 0.0,
+      discountType: (map['discount_type'] as String?) ?? 'fixed',
       stock: (map['stock'] as num?)?.toDouble() ?? 0.0,
       initialStock: (map['initial_stock'] as num?)?.toDouble(),
       notes: map['notes'] as String?,
@@ -143,6 +166,8 @@ class ProductBatch {
     DateTime? purchaseDate,
     double? purchasePrice,
     double? sellingPrice,
+    double? discountValue,
+    String? discountType,
     double? stock,
     double? initialStock,
     String? notes,
@@ -164,6 +189,8 @@ class ProductBatch {
       purchaseDate: purchaseDate ?? this.purchaseDate,
       purchasePrice: purchasePrice ?? this.purchasePrice,
       sellingPrice: sellingPrice ?? this.sellingPrice,
+      discountValue: discountValue ?? this.discountValue,
+      discountType: discountType ?? this.discountType,
       stock: stock ?? this.stock,
       initialStock: initialStock ?? this.initialStock,
       notes: notes ?? this.notes,

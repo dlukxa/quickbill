@@ -64,6 +64,9 @@ class _AnimateInState extends State<AnimateIn> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return widget.child;
+    }
     return FadeTransition(
       opacity: _fadeAnimation,
       child: SlideTransition(

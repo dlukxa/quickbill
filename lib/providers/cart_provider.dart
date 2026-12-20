@@ -35,41 +35,74 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
       (item) => !item.isQuickItem && item.product?.id == product.id && item.batchId == batch?.id && item.itemUnit == effectiveUnit && item.sellingMode == effectiveMode,
     );
 
-    // Calculate discount automatically if not provided manually
+    // Calculate discount automatically if not provided manually.
+    // Batch-level discounts stay strictly isolated to their own batch and never affect other batches.
     double discount = manualDiscount ?? 0.0;
-    final activePrice = customPrice ?? (effectiveMode == 'pack' && product.packPrice != null ? product.packPrice! : product.price);
-    if (manualDiscount == null && product.id != null) {
-      final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(product.id!);
-      if (discountRule != null) {
-        if (discountRule.discountType == 'percentage') {
-          discount = (activePrice * (discountRule.discountValue / 100));
-        } else {
-          discount = discountRule.discountValue;
+    double? batchPerUnitDiscount;
+    double? batchDiscountPercent;
+    final activePrice = customPrice ??
+        (effectiveMode == 'pack' && product.packPrice != null
+            ? product.packPrice!
+            : (batch?.sellingPrice ?? product.price));
+    if (manualDiscount == null) {
+      if (batch != null) {
+        if (batch.discountValue > 0) {
+          if (batch.discountType == 'percentage') {
+            discount = activePrice * (batch.discountValue / 100.0);
+            batchDiscountPercent = batch.discountValue;
+          } else {
+            discount = batch.discountValue;
+            batchPerUnitDiscount = batch.discountValue;
+          }
+        }
+      } else if (product.id != null) {
+        final discountRule = ref
+            .read(discountsProvider.notifier)
+            .getActiveDiscountSync(product.id!);
+        if (discountRule != null) {
+          if (discountRule.discountType == 'percentage') {
+            discount = (activePrice * (discountRule.discountValue / 100));
+          } else {
+            discount = discountRule.discountValue;
+          }
         }
       }
     }
- 
+
     if (existingIndex >= 0) {
       // Product already in cart with same unit and mode, increase quantity
       final item = state[existingIndex];
       state[existingIndex].quantity += quantity;
-      
+
       // Recalculate discount based on updated quantity (preserving per-unit or % rules!)
       if (manualDiscount != null) {
-        state[existingIndex].discount = manualDiscount.clamp(0.0, state[existingIndex].subtotal);
+        state[existingIndex].discount =
+            manualDiscount.clamp(0.0, state[existingIndex].subtotal);
       } else if (item.perUnitDiscount != null && item.perUnitDiscount! > 0) {
         final calc = item.perUnitDiscount! * state[existingIndex].pricingQuantity;
-        state[existingIndex].discount = ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
-      } else if (item.appliedDiscountPercent != null && item.appliedDiscountPercent! > 0) {
-        final calc = state[existingIndex].subtotal * (item.appliedDiscountPercent! / 100.0);
-        state[existingIndex].discount = ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
-      } else if (!item.isQuickItem && item.product?.id != null) {
-        final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
+        state[existingIndex].discount =
+            ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
+      } else if (item.appliedDiscountPercent != null &&
+          item.appliedDiscountPercent! > 0) {
+        final calc =
+            state[existingIndex].subtotal * (item.appliedDiscountPercent! / 100.0);
+        state[existingIndex].discount =
+            ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
+      } else if (item.batchId == null &&
+          !item.isQuickItem &&
+          item.product?.id != null) {
+        final discountRule = ref
+            .read(discountsProvider.notifier)
+            .getActiveDiscountSync(item.product!.id!);
         if (discountRule != null) {
           final calc = discountRule.discountType == 'percentage'
-              ? (item.itemPrice * state[existingIndex].pricingQuantity * (discountRule.discountValue / 100))
-              : (discountRule.discountValue * state[existingIndex].pricingQuantity);
-          state[existingIndex].discount = ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
+              ? (item.itemPrice *
+                  state[existingIndex].pricingQuantity *
+                  (discountRule.discountValue / 100))
+              : (discountRule.discountValue *
+                  state[existingIndex].pricingQuantity);
+          state[existingIndex].discount =
+              ((calc * 100).round() / 100).clamp(0.0, state[existingIndex].subtotal);
         }
       }
       state = [...state]; // Trigger rebuild
@@ -81,13 +114,18 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         selectedUnit: effectiveUnit,
         sellingMode: effectiveMode,
         packSize: packSize ?? (effectiveMode == 'pack' ? product.packSize : null),
-        packSizeUnit: packSizeUnit ?? (effectiveMode == 'pack' ? product.packSizeUnit : null),
-        customSellingPrice: customPrice ?? (effectiveMode == 'pack' ? product.packPrice : null),
+        packSizeUnit:
+            packSizeUnit ?? (effectiveMode == 'pack' ? product.packSizeUnit : null),
+        customSellingPrice: customPrice ??
+            (effectiveMode == 'pack' ? product.packPrice : batch?.sellingPrice),
         batchId: batch?.id,
         batchNumber: batch?.batchNumber,
         batchStock: batch?.stock,
+        perUnitDiscount: batchPerUnitDiscount,
+        appliedDiscountPercent: batchDiscountPercent,
       );
-      final rawLineDiscount = manualDiscount ?? (discount * draftItem.pricingQuantity);
+      final rawLineDiscount =
+          manualDiscount ?? (discount * draftItem.pricingQuantity);
       final safeLineDiscount = ((rawLineDiscount * 100).round() / 100)
           .clamp(0.0, draftItem.subtotal);
       state = [
@@ -250,15 +288,36 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         
         // Recalculate discount
         final item = state[idx];
-        if (!item.isQuickItem && item.product?.id != null) {
-          final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
+        if (item.perUnitDiscount != null && item.perUnitDiscount! > 0) {
+          final calc = item.perUnitDiscount! * item.pricingQuantity;
+          item.discount = ((calc * 100).round() / 100).clamp(0.0, item.subtotal);
+        } else if (item.appliedDiscountPercent != null &&
+            item.appliedDiscountPercent! > 0) {
+          final calc = item.subtotal * (item.appliedDiscountPercent! / 100.0);
+          item.discount = ((calc * 100).round() / 100).clamp(0.0, item.subtotal);
+        } else if (item.batchId == null &&
+            !item.isQuickItem &&
+            item.product?.id != null) {
+          final discountRule = ref
+              .read(discountsProvider.notifier)
+              .getActiveDiscountSync(item.product!.id!);
           if (discountRule != null) {
             if (discountRule.discountType == 'percentage') {
-              state[idx].discount = (item.itemPrice * item.pricingQuantity * (discountRule.discountValue / 100));
+              state[idx].discount = ((item.itemPrice *
+                          item.pricingQuantity *
+                          (discountRule.discountValue / 100)) *
+                      100)
+                  .round() /
+                  100;
             } else {
-              state[idx].discount = discountRule.discountValue * item.pricingQuantity;
+              state[idx].discount =
+                  ((discountRule.discountValue * item.pricingQuantity) * 100)
+                      .round() /
+                      100;
             }
           }
+        } else {
+          item.discount = item.discount.clamp(0.0, item.subtotal);
         }
         
         state = [...state];
@@ -293,7 +352,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
       } else if (item.appliedDiscountPercent != null && item.appliedDiscountPercent! > 0) {
         final calc = item.subtotal * (item.appliedDiscountPercent! / 100.0);
         item.discount = ((calc * 100).round() / 100).clamp(0.0, item.subtotal);
-      } else if (!item.isQuickItem && item.product?.id != null) {
+      } else if (item.batchId == null && !item.isQuickItem && item.product?.id != null) {
         final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(item.product!.id!);
         if (discountRule != null) {
           if (discountRule.discountType == 'percentage') {
@@ -388,7 +447,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         } else if (updated.appliedDiscountPercent != null && updated.appliedDiscountPercent! > 0) {
           final calc = updated.subtotal * (updated.appliedDiscountPercent! / 100.0);
           updated.discount = ((calc * 100).round() / 100).clamp(0.0, updated.subtotal);
-        } else if (!updated.isQuickItem && updated.product?.id != null) {
+        } else if (updated.batchId == null && !updated.isQuickItem && updated.product?.id != null) {
           final discountRule = ref.read(discountsProvider.notifier).getActiveDiscountSync(updated.product!.id!);
           if (discountRule != null) {
             final calc = discountRule.discountType == 'percentage'

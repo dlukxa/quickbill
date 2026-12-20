@@ -33,6 +33,8 @@ class AppSettings {
   final bool showQuickItemChips;
   final List<int> quickItemAmounts;
   final bool showQuickCashNoBillButton;
+  final bool enableAnimations;
+  final bool enableHoverEffects;
   final bool autoOpenCashDrawerOnCashStart;
   final bool autoOpenCashDrawerOnSaleComplete;
   final String cashDrawerTriggerType; // 'printer', 'com_port'
@@ -186,6 +188,8 @@ class AppSettings {
     this.showQuickItemChips = true,
     this.quickItemAmounts = const [5, 10, 20, 50],
     this.showQuickCashNoBillButton = true,
+    this.enableAnimations = true,
+    this.enableHoverEffects = true,
     this.autoOpenCashDrawerOnCashStart = false,
     this.autoOpenCashDrawerOnSaleComplete = true,
     this.cashDrawerTriggerType = 'printer',
@@ -313,6 +317,8 @@ class AppSettings {
     bool? showQuickItemChips,
     List<int>? quickItemAmounts,
     bool? showQuickCashNoBillButton,
+    bool? enableAnimations,
+    bool? enableHoverEffects,
     bool? autoOpenCashDrawerOnCashStart,
     bool? autoOpenCashDrawerOnSaleComplete,
     String? cashDrawerTriggerType,
@@ -398,6 +404,8 @@ class AppSettings {
       showQuickItemChips: showQuickItemChips ?? this.showQuickItemChips,
       quickItemAmounts: quickItemAmounts ?? this.quickItemAmounts,
       showQuickCashNoBillButton: showQuickCashNoBillButton ?? this.showQuickCashNoBillButton,
+      enableAnimations: enableAnimations ?? this.enableAnimations,
+      enableHoverEffects: enableHoverEffects ?? this.enableHoverEffects,
       autoOpenCashDrawerOnCashStart: autoOpenCashDrawerOnCashStart ?? this.autoOpenCashDrawerOnCashStart,
       autoOpenCashDrawerOnSaleComplete: autoOpenCashDrawerOnSaleComplete ?? this.autoOpenCashDrawerOnSaleComplete,
       cashDrawerTriggerType: cashDrawerTriggerType ?? this.cashDrawerTriggerType,
@@ -485,6 +493,8 @@ class AppSettings {
       'show_quick_item_chips': showQuickItemChips,
       'quick_item_amounts': quickItemAmounts.join(','),
       'show_quick_cash_no_bill_button': showQuickCashNoBillButton,
+      'enable_animations': enableAnimations,
+      'enable_hover_effects': enableHoverEffects,
       'auto_open_cash_drawer_on_cash_start': autoOpenCashDrawerOnCashStart,
       'auto_open_cash_drawer_on_sale_complete': autoOpenCashDrawerOnSaleComplete,
       'cash_drawer_trigger_type': cashDrawerTriggerType,
@@ -572,6 +582,8 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyShowQuickItemChips = 'show_quick_item_chips';
   static const String _keyQuickItemAmounts = 'quick_item_amounts';
   static const String _keyShowQuickCashNoBillButton = 'show_quick_cash_no_bill_button';
+  static const String _keyEnableAnimations = 'enable_animations';
+  static const String _keyEnableHoverEffects = 'enable_hover_effects';
   static const String _keyAutoOpenCashDrawerOnCashStart = 'auto_open_cash_drawer_on_cash_start';
   static const String _keyAutoOpenCashDrawerOnSaleComplete = 'auto_open_cash_drawer_on_sale_complete';
   static const String _keyCashDrawerTriggerType = 'cash_drawer_trigger_type';
@@ -661,6 +673,8 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       showQuickItemChips: true,
       quickItemAmounts: const [5, 10, 20, 50],
       showQuickCashNoBillButton: true,
+      enableAnimations: true,
+      enableHoverEffects: true,
       autoOpenCashDrawerOnCashStart: false,
       autoOpenCashDrawerOnSaleComplete: true,
       cashDrawerTriggerType: 'printer',
@@ -753,6 +767,8 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       showQuickItemChips: _prefs.getBool(_keyShowQuickItemChips) ?? true,
       quickItemAmounts: _parseQuickAmounts(_prefs.getString(_keyQuickItemAmounts)),
       showQuickCashNoBillButton: _prefs.getBool(_keyShowQuickCashNoBillButton) ?? true,
+      enableAnimations: _prefs.getBool(_keyEnableAnimations) ?? true,
+      enableHoverEffects: _prefs.getBool(_keyEnableHoverEffects) ?? true,
       autoOpenCashDrawerOnCashStart: _prefs.getBool(_keyAutoOpenCashDrawerOnCashStart) ?? false,
       autoOpenCashDrawerOnSaleComplete: _prefs.getBool(_keyAutoOpenCashDrawerOnSaleComplete) ?? true,
       cashDrawerTriggerType: _prefs.getString(_keyCashDrawerTriggerType) ?? 'printer',
@@ -1044,6 +1060,16 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   Future<void> updateShowQuickCashNoBillButton(bool enabled) async {
     await _prefs.setBool(_keyShowQuickCashNoBillButton, enabled);
     state = state.copyWith(showQuickCashNoBillButton: enabled);
+  }
+
+  Future<void> updateEnableAnimations(bool enabled) async {
+    await _prefs.setBool(_keyEnableAnimations, enabled);
+    state = state.copyWith(enableAnimations: enabled);
+  }
+
+  Future<void> updateEnableHoverEffects(bool enabled) async {
+    await _prefs.setBool(_keyEnableHoverEffects, enabled);
+    state = state.copyWith(enableHoverEffects: enabled);
   }
 
   Future<void> updateAutoOpenCashDrawerOnCashStart(bool enabled) async {
@@ -1587,6 +1613,16 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       final val = data[_keyAutoPrintReceipt];
       final bool autoPrint = (val is bool) ? val : (val == 1 || val == 'true');
       await _prefs.setBool(_keyAutoPrintReceipt, autoPrint);
+    }
+    if (data.containsKey(_keyEnableAnimations)) {
+      final val = data[_keyEnableAnimations];
+      final bool anim = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyEnableAnimations, anim);
+    }
+    if (data.containsKey(_keyEnableHoverEffects)) {
+      final val = data[_keyEnableHoverEffects];
+      final bool hover = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyEnableHoverEffects, hover);
     }
     if (data.containsKey(_keyAutoOpenCashDrawerOnCashStart)) {
       final val = data[_keyAutoOpenCashDrawerOnCashStart];

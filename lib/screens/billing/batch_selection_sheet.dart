@@ -198,6 +198,7 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                     final expiresSoon = batch.expiresSoon;
                     final isRecommended = !isExpired && batches.indexWhere((b) => !b.isExpired && b.stock > 0) == index;
                     final effectivePrice = batch.sellingPrice ?? widget.product.price;
+                    final netBatchPrice = batch.netSellingPrice(widget.product.price);
 
                     // Determine Old vs New badge when multiple batches exist
                     String? ageBadgeText;
@@ -383,12 +384,54 @@ class _BatchSelectionSheetState extends ConsumerState<BatchSelectionSheet> {
                               ),
                             ),
                             
-                            // Selling price & Stock quantity
+                            // Selling price, Batch Discount & Stock quantity
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
+                                if (batch.hasBatchDiscount) ...[
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5, vertical: 1.5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.orange
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          batch.discountType == 'percentage'
+                                              ? '-${Formatters.number(batch.discountValue)}%'
+                                              : '-Rs. ${Formatters.number(batch.discountValue)}',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.orange.shade800,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        Formatters.currency(effectivePrice),
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: subColor,
+                                          decoration:
+                                              TextDecoration.lineThrough,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                ],
                                 Text(
-                                  Formatters.currency(effectivePrice),
+                                  Formatters.currency(
+                                      batch.hasBatchDiscount
+                                          ? netBatchPrice
+                                          : effectivePrice),
                                   style: GoogleFonts.plusJakartaSans(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 15,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'dart:async';
 import 'dart:io';
 import '../../config/theme.dart';
 import '../../models/employee.dart';
@@ -17,6 +18,7 @@ import '../../services/startup_logger.dart';
 import '../../services/windows_update_service.dart';
 import '../../widgets/update_dialog.dart';
 import '../../utils/pos_l10n.dart';
+import 'desktop_ask_view.dart';
 import 'desktop_customers_view.dart';
 import 'desktop_batch_management_view.dart';
 import 'desktop_dashboard_view.dart';
@@ -52,6 +54,8 @@ class DesktopShell extends ConsumerStatefulWidget {
 class _DesktopShellState extends ConsumerState<DesktopShell> {
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _isDragging = false;
+  Timer? _backupDelayTimer;
+  Timer? _updateDelayTimer;
 
   static const double _kCollapsedWidth = 68.0;
   static const double _kMinExpandedWidth = 180.0;
@@ -77,13 +81,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     });
 
     // Run silent once-per-day offline SQLite backup in background
-    Future.delayed(const Duration(seconds: 6), () {
+    _backupDelayTimer = Timer(const Duration(seconds: 6), () {
       AutoBackupService.instance.runDailyBackupIfDue();
     });
 
     // Check for Windows desktop updates in background
     if (Platform.isWindows) {
-      Future.delayed(const Duration(seconds: 4), () async {
+      _updateDelayTimer = Timer(const Duration(seconds: 4), () async {
         if (!mounted) return;
         try {
           final updateInfo = await WindowsUpdateService.instance.checkForUpdate();
@@ -126,6 +130,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   @override
   void dispose() {
+    _backupDelayTimer?.cancel();
+    _updateDelayTimer?.cancel();
     try {
       ref.read(syncServiceProvider).stopSync();
     } catch (_) {}
@@ -149,6 +155,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     final key = event.logicalKey;
+
+    // Switch to Ask QuickBill tab: Ctrl+K / Cmd+K
+    if (key == LogicalKeyboardKey.keyK &&
+        (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed)) {
+      _navigateTo(10);
+      return KeyEventResult.handled;
+    }
 
     // Toggle sidebar collapse: F11 or Ctrl+[ / Cmd+[ or Ctrl+B / Cmd+B
     if (key == LogicalKeyboardKey.f11 ||
@@ -278,6 +291,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             _buildNavItem(6, posL10n.expensesNav, Icons.payments_rounded, 'F7', showCollapsed, selectedIndex),
                             _buildNavItem(8, 'Batches', Icons.layers_rounded, 'F8', showCollapsed, selectedIndex),
                             _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
+                            _buildNavItem(10, 'අහන්න (Ask)', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
                             const SizedBox(height: 8),
                             const Divider(height: 1, color: Color(0xFF334155)),
                             const SizedBox(height: 8),
@@ -360,6 +374,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   const DesktopSettingsView(),
                   const DesktopBatchManagementView(),
                   const DesktopTimelineView(),
+                  DesktopAskView(onNavigateTo: _navigateTo),
                 ],
               ),
             ),

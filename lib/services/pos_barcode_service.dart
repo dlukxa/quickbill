@@ -339,6 +339,7 @@ class PosBarcodeService {
     final isPackOnly =
         p.allowPack && !p.allowLoose && p.packPrice != null && p.packPrice! > 0;
     final unitPrice = isPackOnly ? p.packPrice! : (b.sellingPrice ?? p.price);
+    final netPrice = isPackOnly ? unitPrice : b.netSellingPrice(p.price);
     ref.read(cartProvider.notifier).addProduct(
       p,
       quantity: quantity,
@@ -361,7 +362,7 @@ class PosBarcodeService {
       barcode: clean,
       quantityAdded: quantity,
       totalQuantityInCart: cartItem.quantity,
-      priceDisplay: Formatters.currency(unitPrice),
+      priceDisplay: Formatters.currency(netPrice),
     );
   }
 

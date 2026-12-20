@@ -1166,6 +1166,36 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
             SwitchListTile(
               title: Text(
                 settings.languageCode == 'si'
+                    ? 'Animations (චලන ප්‍රයෝග) සක්‍රීය කරන්න'
+                    : 'Enable UI Animations & Motion Effects',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'OFF කළහොත් සියලු screen transitions, hover scale සහ fly-to-cart animations නවත්වා වේගය වැඩි කරයි'
+                    : 'Turn OFF to disable transitions, hover scaling, and fly-to-cart animations for maximum speed',
+              ),
+              value: settings.enableAnimations,
+              onChanged: (val) => notifier.updateEnableAnimations(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'Hover Effects (මූසිකය ගෙන යාමේ ප්‍රයෝග) සක්‍රීය කරන්න'
+                    : 'Enable Hover Effects (Highlight & Glow)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'OFF කළහොත් NavBar, POS භාණ්ඩ සහ Quick Items මත මූසිකය ගෙන යන විට highlight/zoom වීම නවතී'
+                    : 'Turn OFF to disable mouse hover highlights, glows, and micro-scaling on NavBar, POS cards & Quick Items',
+              ),
+              value: settings.enableHoverEffects,
+              onChanged: (val) => notifier.updateEnableHoverEffects(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
                     ? 'බිල අවසන් වූ සැණින් Auto-Print කරන්න'
                     : 'Auto-Print Receipt on Sale Complete',
                 style: const TextStyle(fontWeight: FontWeight.w600),

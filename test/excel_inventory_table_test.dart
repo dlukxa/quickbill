@@ -95,7 +95,6 @@ void main() {
       await tester.pump();
 
       // Verify Column Headers
-      expect(find.text('Sinhala Name'), findsOneWidget);
       expect(find.text('Min Stock'), findsOneWidget);
       expect(find.text('Unit'), findsOneWidget);
 
@@ -103,11 +102,6 @@ void main() {
       expect(find.text('Highland Fresh Milk 1L'), findsOneWidget);
       expect(find.text('Munchee Super Cream Cracker'), findsOneWidget);
       expect(find.text('Ceylon Black Tea 400g'), findsOneWidget);
-
-      // Verify Sinhala names rendered
-      expect(find.text('හයිලන්ඩ් නැවුම් කිරි 1L'), findsOneWidget);
-      expect(find.text('ක්‍රීම් ක්‍රැකර්'), findsOneWidget);
-      expect(find.text('තේ කොළ 400g'), findsOneWidget);
 
       // Verify Barcodes
       expect(find.text('4792011001'), findsOneWidget);
@@ -337,9 +331,9 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
 
-      // Should advance to Sinhala Name (col 2)
+      // Should advance to Barcode (next editable column after Product)
       final activeField = tester.widget<TextField>(find.byType(TextField));
-      expect(activeField.controller?.text, equals('හයිලන්ඩ් නැවුම් කිරි 1L'));
+      expect(activeField.controller?.text, equals('4792011001'));
     });
   });
 }

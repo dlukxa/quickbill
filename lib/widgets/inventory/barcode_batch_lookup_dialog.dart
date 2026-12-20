@@ -308,10 +308,11 @@ class QuickEditBatchDialog extends ConsumerStatefulWidget {
 
 class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
   late final TextEditingController _batchNoController;
+  late final TextEditingController _barcodeController;
   late final TextEditingController _costController;
   late final TextEditingController _priceController;
   late final TextEditingController _qtyController;
-  final _discountController = TextEditingController();
+  late final TextEditingController _discountController;
   String _discountType = 'fixed';
   DateTime? _mfgDate;
   DateTime? _expDate;
@@ -322,12 +323,22 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
     super.initState();
     _batchNoController =
         TextEditingController(text: widget.batch.batchNumber);
+    _barcodeController = TextEditingController(text: widget.batch.barcode);
     _costController = TextEditingController(
         text: (widget.batch.purchasePrice ?? 0).toStringAsFixed(2));
     _priceController = TextEditingController(
         text: (widget.batch.sellingPrice ?? 0).toStringAsFixed(2));
     _qtyController = TextEditingController(
         text: widget.batch.stock.toString());
+    _discountType = widget.batch.discountType;
+    _discountController = TextEditingController(
+      text: widget.batch.discountValue > 0
+          ? (widget.batch.discountValue ==
+                  widget.batch.discountValue.roundToDouble()
+              ? widget.batch.discountValue.toInt().toString()
+              : widget.batch.discountValue.toString())
+          : '',
+    );
     _mfgDate = widget.batch.productionDate;
     _expDate = widget.batch.expiryDate;
   }
@@ -335,9 +346,11 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
   @override
   void dispose() {
     _batchNoController.dispose();
+    _barcodeController.dispose();
     _costController.dispose();
     _priceController.dispose();
     _qtyController.dispose();
+    _discountController.dispose();
     super.dispose();
   }
 
@@ -408,11 +421,17 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
         batchNumber: _batchNoController.text.trim().isEmpty
             ? widget.batch.batchNumber
             : _batchNoController.text.trim(),
+        barcode: _barcodeController.text.trim().isEmpty
+            ? widget.batch.barcode
+            : _barcodeController.text.trim(),
         purchasePrice: cost,
-        sellingPrice: effectivePrice,
+        sellingPrice: price,
+        discountValue: discVal <= 0 ? 0.0 : discVal,
+        discountType: _discountType,
         stock: qty,
         productionDate: _mfgDate,
         expiryDate: _expDate,
+        updatedAt: DateTime.now(),
       );
       await ref.read(batchActionsProvider).updateBatch(updated);
       if (mounted) Navigator.of(context).pop(true);
@@ -437,6 +456,15 @@ class _QuickEditBatchDialogState extends ConsumerState<QuickEditBatchDialog> {
               controller: _batchNoController,
               decoration: InputDecoration(
                 labelText: isSi ? 'Batch අංකය' : 'Batch Number',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _barcodeController,
+              decoration: InputDecoration(
+                labelText: isSi ? 'Batch බාර්කෝඩ් අංකය' : 'Batch Barcode',
                 border: const OutlineInputBorder(),
                 isDense: true,
               ),

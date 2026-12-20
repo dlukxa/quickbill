@@ -535,6 +535,8 @@ class DatabaseService {
         purchase_date TEXT,
         purchase_price REAL,
         selling_price REAL,
+        discount_value REAL DEFAULT 0.0,
+        discount_type TEXT DEFAULT 'fixed',
         stock REAL NOT NULL DEFAULT 0.0,
         initial_stock REAL,
         notes TEXT,
@@ -4079,7 +4081,9 @@ class DatabaseService {
         limit: 1,
       );
 
+      double oldStock = 0.0;
       if (oldBatchMaps.isNotEmpty) {
+        oldStock = (oldBatchMaps.first['stock'] as num?)?.toDouble() ?? 0.0;
         final oldBarcode = (oldBatchMaps.first['barcode'] as String?)?.trim();
         final newBarcode = batch.barcode.trim();
 
@@ -4129,6 +4133,21 @@ class DatabaseService {
       // 3. Update/insert the new barcode in lookup table
       await _safeSetBarcodeLookup(
           txn, batch.barcode, batch.productId, batch.id);
+
+      // 4. Record batch_stock_history delta if stock changed so Timeline & Cloud Sync track it
+      final stockDiff = batch.stock - oldStock;
+      if (oldBatchMaps.isNotEmpty && stockDiff.abs() > 0.0001) {
+        final batchHistoryId = await _insertWithId(txn, 'batch_stock_history', {
+          'batch_id': batch.id!,
+          'product_id': batch.productId,
+          'quantity_change': stockDiff,
+          'type': stockDiff > 0 ? 'purchase' : 'adjustment',
+          'notes': 'Batch ${batch.batchNumber} stock updated ($oldStock -> ${batch.stock})',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+        await _addToSyncQueue('batch_stock_history', batchHistoryId, 'INSERT',
+            executor: txn);
+      }
 
       await _addToSyncQueue('product_batches', batch.id!, 'UPDATE',
           executor: txn);
@@ -6515,6 +6534,8 @@ class DatabaseService {
       'product_batches': {
         'branch_id': 'INTEGER NOT NULL DEFAULT 1',
         'selling_price': 'REAL',
+        'discount_value': 'REAL DEFAULT 0.0',
+        'discount_type': "TEXT DEFAULT 'fixed'",
       },
       'purchase_items': {
         'received_quantity': 'REAL',

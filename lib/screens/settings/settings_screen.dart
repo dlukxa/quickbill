@@ -955,18 +955,62 @@ class _PreferenceSettingsPage extends ConsumerWidget {
           _SectionHeader(title: AppLocalizations.of(context)!.appearance),
           AppCard(
             padding: EdgeInsets.zero,
-            child: SwitchListTile(
-              secondary: Icon(
-                settings.isDarkMode ? Icons.dark_mode : Icons.light_mode,
-                color: AppTheme.primaryGreen,
-              ),
-              title: Text(AppLocalizations.of(context)!.darkMode),
-              subtitle: Text(settings.isDarkMode 
-                ? AppLocalizations.of(context)!.darkThemeEnabled 
-                : AppLocalizations.of(context)!.lightThemeEnabled),
-              value: settings.isDarkMode,
-              activeThumbColor: AppTheme.primaryGreen,
-              onChanged: (value) => notifier.updateDarkMode(value),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: Icon(
+                    settings.isDarkMode ? Icons.dark_mode : Icons.light_mode,
+                    color: AppTheme.primaryGreen,
+                  ),
+                  title: Text(AppLocalizations.of(context)!.darkMode),
+                  subtitle: Text(settings.isDarkMode 
+                    ? AppLocalizations.of(context)!.darkThemeEnabled 
+                    : AppLocalizations.of(context)!.lightThemeEnabled),
+                  value: settings.isDarkMode,
+                  activeThumbColor: AppTheme.primaryGreen,
+                  onChanged: (value) => notifier.updateDarkMode(value),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(
+                    Icons.animation_rounded,
+                    color: AppTheme.primaryGreen,
+                  ),
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'Animations (චලන ප්‍රයෝග)'
+                        : 'UI Animations',
+                  ),
+                  subtitle: Text(
+                    settings.languageCode == 'si'
+                        ? 'OFF කළහොත් සියලු animations නවත්වා වේගය වැඩි කරයි'
+                        : 'Turn OFF to disable animations for faster navigation',
+                  ),
+                  value: settings.enableAnimations,
+                  activeThumbColor: AppTheme.primaryGreen,
+                  onChanged: (value) => notifier.updateEnableAnimations(value),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(
+                    Icons.mouse_rounded,
+                    color: AppTheme.primaryGreen,
+                  ),
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'Hover Effects (මූසික ප්‍රයෝග)'
+                        : 'Hover Effects',
+                  ),
+                  subtitle: Text(
+                    settings.languageCode == 'si'
+                        ? 'OFF කළහොත් hover highlight සහ zoom වීම නවතී'
+                        : 'Turn OFF to disable hover highlights and scaling',
+                  ),
+                  value: settings.enableHoverEffects,
+                  activeThumbColor: AppTheme.primaryGreen,
+                  onChanged: (value) => notifier.updateEnableHoverEffects(value),
+                ),
+              ],
             ),
           ),
           if (isOwner) ...[

@@ -179,6 +179,12 @@ class QuickBillApp extends ConsumerWidget {
           Locale('dv'), // Dhivehi (Maldives)
         ],
         locale: Locale(settings.languageCode),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: !settings.enableAnimations,
+          ),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const DesktopWrapper(),
       );
     }
@@ -207,6 +213,12 @@ class QuickBillApp extends ConsumerWidget {
         Locale('dv'), // Dhivehi (Maldives)
       ],
       locale: Locale(settings.languageCode),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          disableAnimations: !settings.enableAnimations,
+        ),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: settings.hasSelectedLanguage ? const AuthWrapper() : const LanguageSelectionScreen(),
       onUnknownRoute: (routeSettings) => MaterialPageRoute(
         builder: (_) => settings.hasSelectedLanguage ? const AuthWrapper() : const LanguageSelectionScreen(),
