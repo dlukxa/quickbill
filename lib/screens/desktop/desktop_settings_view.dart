@@ -10,6 +10,8 @@ import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/business_modules_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../settings/add_employee_screen.dart';
+import 'desktop_staff_access_view.dart';
 import '../../providers/preference_provider.dart';
 import 'package:printing/printing.dart';
 import '../../services/backup_service.dart';
@@ -1960,9 +1962,6 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
   // TAB 5: STAFF & PERMISSIONS
   // ==========================================
   Widget _buildStaffTab(Color cardBg, Color borderColor, bool isDark) {
-    final employeesAsync = ref.watch(employeeListProvider);
-    final currentEmp = ref.watch(currentEmployeeProvider).value;
-
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1970,74 +1969,36 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _buildTabHeader('Staff & PIN Security', 'Manage cashier accounts, manager roles and access PIN codes'),
-              ElevatedButton.icon(
-                onPressed: () => _openAddEmployeeDialog(context),
-                icon: const Icon(Icons.person_add_rounded, size: 16, color: Colors.white),
-                label: const Text('Add Staff Member', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryGreen),
+              Expanded(
+                child: _buildTabHeader('Staff & PIN Security', 'Select a staff member to configure their access, role presets, and PIN'),
+              ),
+              const SizedBox(width: 12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const AddEmployeeScreen()),
+                      );
+                    },
+                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 16),
+                    label: const Text('Add with Permissions'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: () => _openAddEmployeeDialog(context),
+                    icon: const Icon(Icons.person_add_rounded, size: 16, color: Colors.white),
+                    label: const Text('Add Staff Member', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryGreen),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 24),
-          _buildCard(cardBg, borderColor, [
-            employeesAsync.when(
-              data: (employees) {
-                if (employees.isEmpty) {
-                  return const Center(child: Text('No staff members registered.'));
-                }
-                return ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: employees.length,
-                  separatorBuilder: (_, __) => const Divider(),
-                  itemBuilder: (context, index) {
-                    final emp = employees[index];
-                    final isCurrent = emp.id == currentEmp?.id;
-
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.15),
-                        child: Text(
-                          emp.name.isNotEmpty ? emp.name[0].toUpperCase() : 'E',
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primaryGreen),
-                        ),
-                      ),
-                      title: Row(
-                        children: [
-                          Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          if (isCurrent) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppTheme.primaryGreen.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text('Current User', style: TextStyle(fontSize: 10, color: AppTheme.primaryGreen, fontWeight: FontWeight.bold)),
-                            ),
-                          ],
-                        ],
-                      ),
-                      subtitle: Text('Role: ${emp.role.name.toUpperCase()} • Status: ${emp.status.name.toUpperCase()}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (emp.role != EmployeeRole.owner)
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline_rounded, color: Colors.red),
-                              onPressed: () => _confirmDeleteEmployee(context, emp.id!),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(child: Text('Error: $e')),
-            ),
-          ]),
+          const SizedBox(height: 20),
+          const DesktopStaffAccessView(embedded: true),
           const SizedBox(height: 24),
           _buildCashierSecurityCard(cardBg, borderColor, isDark),
         ],

@@ -40,6 +40,10 @@ class EmployeeListScreen extends ConsumerWidget {
               return AppCard(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: ListTile(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AddEmployeeScreen(employee: employee)),
+                  ),
                   leading: CircleAvatar(
                     backgroundColor: employee.rawRole == EmployeeRole.owner ? AppTheme.primaryBlue : AppTheme.primaryPurple,
                     child: Icon(

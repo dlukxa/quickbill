@@ -28,6 +28,11 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
   late bool _canViewReports;
   late bool _canManageInventory;
   late bool _canManageEmployees;
+  late bool _canProcessReturn;
+  late bool _canEditPrice;
+  late bool _canManageCashDrawer;
+  late bool _canCloseShift;
+  late bool _canViewCostPrice;
   bool _isSaving = false;
 
   @override
@@ -46,6 +51,27 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
     _canViewReports = emp?.rawPermissions.canViewReports ?? false;
     _canManageInventory = emp?.rawPermissions.canManageInventory ?? false;
     _canManageEmployees = emp?.rawPermissions.canManageEmployees ?? false;
+    _canProcessReturn = emp?.rawPermissions.canProcessReturn ?? false;
+    _canEditPrice = emp?.rawPermissions.canEditPrice ?? false;
+    _canManageCashDrawer = emp?.rawPermissions.canManageCashDrawer ?? false;
+    _canCloseShift = emp?.rawPermissions.canCloseShift ?? false;
+    _canViewCostPrice = emp?.rawPermissions.canViewCostPrice ?? false;
+  }
+
+  void _applyPreset(EmployeePermissions preset) {
+    setState(() {
+      _canGiveDiscount = preset.canGiveDiscount;
+      _canDeleteBill = preset.canDeleteBill;
+      _canViewReports = preset.canViewReports;
+      _canManageInventory = preset.canManageInventory;
+      _canManageEmployees = preset.canManageEmployees;
+      _canProcessReturn = preset.canProcessReturn;
+      _canEditPrice = preset.canEditPrice;
+      _canManageCashDrawer = preset.canManageCashDrawer;
+      _canCloseShift = preset.canCloseShift;
+      _canViewCostPrice = preset.canViewCostPrice;
+      _discountController.text = preset.maxDiscountPercent.toString();
+    });
   }
 
   @override
@@ -67,6 +93,11 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
         canViewReports: _canViewReports,
         canManageInventory: _canManageInventory,
         canManageEmployees: _canManageEmployees,
+        canProcessReturn: _canProcessReturn,
+        canEditPrice: _canEditPrice,
+        canManageCashDrawer: _canManageCashDrawer,
+        canCloseShift: _canCloseShift,
+        canViewCostPrice: _canViewCostPrice,
         maxDiscountPercent: double.tryParse(_discountController.text) ?? 5.0,
       );
 
@@ -219,6 +250,28 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ActionChip(
+                              avatar: const Icon(Icons.point_of_sale, size: 16),
+                              label: const Text('Cashier'),
+                              onPressed: () => _applyPreset(EmployeePermissions.cashier()),
+                            ),
+                            ActionChip(
+                              avatar: const Icon(Icons.inventory_2_outlined, size: 16),
+                              label: const Text('Stock Keeper'),
+                              onPressed: () => _applyPreset(EmployeePermissions.stockKeeper()),
+                            ),
+                            ActionChip(
+                              avatar: const Icon(Icons.manage_accounts_outlined, size: 16),
+                              label: const Text('Manager'),
+                              onPressed: () => _applyPreset(EmployeePermissions.manager()),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
                         const Divider(),
                         _buildPermissionSwitch(
                           title: 'Give Discounts',
@@ -253,8 +306,38 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
                           onChanged: (val) => setState(() => _canManageInventory = val),
                         ),
                         _buildPermissionSwitch(
-                          title: 'Returns & Deletions',
-                          subtitle: 'Can delete bills and process refunds',
+                          title: 'View Cost Price & Profit',
+                          subtitle: 'Can see buy prices and profit margins',
+                          value: _canViewCostPrice,
+                          onChanged: (val) => setState(() => _canViewCostPrice = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Edit Item Price on Bill',
+                          subtitle: 'Can manually override selling price at checkout',
+                          value: _canEditPrice,
+                          onChanged: (val) => setState(() => _canEditPrice = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Process Returns & Refunds',
+                          subtitle: 'Can process customer returns and exchanges',
+                          value: _canProcessReturn,
+                          onChanged: (val) => setState(() => _canProcessReturn = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Cash Drawer (In / Out)',
+                          subtitle: 'Can open drawer and record cash in/out',
+                          value: _canManageCashDrawer,
+                          onChanged: (val) => setState(() => _canManageCashDrawer = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Close Shift (Z-Report)',
+                          subtitle: 'Can close daily shift and view Z-report',
+                          value: _canCloseShift,
+                          onChanged: (val) => setState(() => _canCloseShift = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Delete Bills',
+                          subtitle: 'Can void or delete completed bills',
                           value: _canDeleteBill,
                           onChanged: (val) => setState(() => _canDeleteBill = val),
                         ),

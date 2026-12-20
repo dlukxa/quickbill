@@ -27,7 +27,9 @@ import 'desktop_inventory_view.dart';
 import 'desktop_pos_screen.dart';
 import 'desktop_sales_view.dart';
 import 'desktop_settings_view.dart';
+import 'desktop_staff_access_view.dart';
 import 'desktop_suppliers_view.dart';
+import 'desktop_switch_account_screen.dart';
 import 'desktop_timeline_view.dart';
 import '../../widgets/store_logo_widget.dart';
 import '../../widgets/hover_highlight.dart';
@@ -228,6 +230,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ref.read(currentEmployeeProvider.notifier).logout();
   }
 
+  void _openSwitchAccount() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const DesktopSwitchAccountScreen(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -283,19 +293,30 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           ),
                           children: [
                             _buildNavItem(0, posL10n.posTerminal, Icons.point_of_sale_rounded, 'F1', showCollapsed, selectedIndex),
-                            _buildNavItem(1, posL10n.dashboardNav, Icons.analytics_rounded, 'F2', showCollapsed, selectedIndex),
-                            _buildNavItem(2, posL10n.inventoryNav, Icons.inventory_2_rounded, 'F3', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canViewReports)
+                              _buildNavItem(1, posL10n.dashboardNav, Icons.analytics_rounded, 'F2', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canManageInventory)
+                              _buildNavItem(2, posL10n.inventoryNav, Icons.inventory_2_rounded, 'F3', showCollapsed, selectedIndex),
                             _buildNavItem(3, posL10n.invoicesAndSalesNav, Icons.receipt_long_rounded, 'F4', showCollapsed, selectedIndex),
                             _buildNavItem(4, posL10n.customersNav, Icons.people_alt_rounded, 'F5', showCollapsed, selectedIndex),
-                            _buildNavItem(5, posL10n.suppliersGrnNav, Icons.local_shipping_rounded, 'F6', showCollapsed, selectedIndex),
-                            _buildNavItem(6, posL10n.expensesNav, Icons.payments_rounded, 'F7', showCollapsed, selectedIndex),
-                            _buildNavItem(8, 'Batches', Icons.layers_rounded, 'F8', showCollapsed, selectedIndex),
-                            _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
-                            _buildNavItem(10, 'අහන්න (Ask)', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
-                            const SizedBox(height: 8),
-                            const Divider(height: 1, color: Color(0xFF334155)),
-                            const SizedBox(height: 8),
-                            _buildNavItem(7, posL10n.settingsNav, Icons.settings_rounded, 'F10', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canManageInventory)
+                              _buildNavItem(5, posL10n.suppliersGrnNav, Icons.local_shipping_rounded, 'F6', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canViewReports)
+                              _buildNavItem(6, posL10n.expensesNav, Icons.payments_rounded, 'F7', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canManageInventory)
+                              _buildNavItem(8, 'Batches', Icons.layers_rounded, 'F8', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canViewReports)
+                              _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canViewReports)
+                              _buildNavItem(10, 'අහන්න (Ask)', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
+                            if (currentEmp == null || currentEmp.canManageEmployees || currentEmp.isAdmin) ...[
+                              const SizedBox(height: 8),
+                              const Divider(height: 1, color: Color(0xFF334155)),
+                              const SizedBox(height: 8),
+                              if (currentEmp == null || currentEmp.isAdmin)
+                                _buildNavItem(11, 'Staff & Access', Icons.admin_panel_settings_rounded, 'F9', showCollapsed, selectedIndex),
+                              _buildNavItem(7, posL10n.settingsNav, Icons.settings_rounded, 'F10', showCollapsed, selectedIndex),
+                            ],
                           ],
                         ),
                       ),
@@ -375,6 +396,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   const DesktopBatchManagementView(),
                   const DesktopTimelineView(),
                   DesktopAskView(onNavigateTo: _navigateTo),
+                  const DesktopStaffAccessView(),
                 ],
               ),
             ),
@@ -681,6 +703,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           Tooltip(
+            message: 'Switch Account',
+            child: IconButton(
+              icon: const Icon(Icons.switch_account_rounded, size: 18, color: Colors.lightBlueAccent),
+              onPressed: _openSwitchAccount,
+              splashRadius: 18,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            ),
+          ),
+          Tooltip(
             message: posL10n.lockTerminalTooltip,
             child: IconButton(
               icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),
@@ -742,6 +774,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   onPressed: _ejectCashDrawer,
                 ),
                 IconButton(
+                  icon: const Icon(Icons.switch_account_rounded, size: 18, color: Colors.lightBlueAccent),
+                  tooltip: 'Switch Account',
+                  onPressed: _openSwitchAccount,
+                ),
+                IconButton(
                   icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),
                   tooltip: posL10n.lockTerminalTooltip,
                   onPressed: _lockTerminal,
@@ -756,53 +793,58 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
           if (currentEmp != null) ...[
             const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xFF1E293B)
-                    : const Color(0xFFE2E8F0),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 14,
-                    backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
-                    child: Text(
-                      currentEmp.name.isNotEmpty ? currentEmp.name[0].toUpperCase() : 'U',
-                      style: const TextStyle(color: AppTheme.primaryGreen, fontWeight: FontWeight.bold, fontSize: 11),
+            InkWell(
+              onTap: _openSwitchAccount,
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
+                      child: Text(
+                        currentEmp.name.isNotEmpty ? currentEmp.name[0].toUpperCase() : 'U',
+                        style: const TextStyle(color: AppTheme.primaryGreen, fontWeight: FontWeight.bold, fontSize: 11),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          currentEmp.name,
-                          style: GoogleFonts.plusJakartaSans(
-                            color: Theme.of(context).brightness == Brightness.dark
-                        ? Colors.white
-                        : const Color(0xFF0F172A),
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            currentEmp.name,
+                            style: GoogleFonts.plusJakartaSans(
+                              color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.white
+                          : const Color(0xFF0F172A),
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          currentEmp.role.name.toUpperCase(),
-                          style: GoogleFonts.plusJakartaSans(
-                            color: const Color(0xFF94A3B8),
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
+                          Text(
+                            currentEmp.role.name.toUpperCase(),
+                            style: GoogleFonts.plusJakartaSans(
+                              color: const Color(0xFF94A3B8),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                    const Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF94A3B8)),
+                  ],
+                ),
               ),
             ),
           ],

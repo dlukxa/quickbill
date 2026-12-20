@@ -17,6 +17,11 @@ class EmployeePermissions {
   final bool canViewReports;
   final bool canManageInventory;
   final bool canManageEmployees;
+  final bool canProcessReturn;
+  final bool canEditPrice;
+  final bool canManageCashDrawer;
+  final bool canCloseShift;
+  final bool canViewCostPrice;
   final double maxDiscountPercent;
 
   const EmployeePermissions({
@@ -25,13 +30,43 @@ class EmployeePermissions {
     this.canViewReports = false,
     this.canManageInventory = false,
     this.canManageEmployees = false,
+    this.canProcessReturn = false,
+    this.canEditPrice = false,
+    this.canManageCashDrawer = false,
+    this.canCloseShift = false,
+    this.canViewCostPrice = false,
     this.maxDiscountPercent = 0,
   });
 
   factory EmployeePermissions.defaultStaff() {
+    return EmployeePermissions.cashier();
+  }
+
+  factory EmployeePermissions.cashier() {
     return const EmployeePermissions(
       canGiveDiscount: true,
       maxDiscountPercent: 5.0,
+    );
+  }
+
+  factory EmployeePermissions.stockKeeper() {
+    return const EmployeePermissions(
+      canManageInventory: true,
+    );
+  }
+
+  factory EmployeePermissions.manager() {
+    return const EmployeePermissions(
+      canGiveDiscount: true,
+      canDeleteBill: true,
+      canViewReports: true,
+      canManageInventory: true,
+      canProcessReturn: true,
+      canEditPrice: true,
+      canManageCashDrawer: true,
+      canCloseShift: true,
+      canViewCostPrice: true,
+      maxDiscountPercent: 25.0,
     );
   }
 
@@ -42,6 +77,11 @@ class EmployeePermissions {
       canViewReports: true,
       canManageInventory: true,
       canManageEmployees: true,
+      canProcessReturn: true,
+      canEditPrice: true,
+      canManageCashDrawer: true,
+      canCloseShift: true,
+      canViewCostPrice: true,
       maxDiscountPercent: 100.0,
     );
   }
@@ -53,6 +93,11 @@ class EmployeePermissions {
       'canViewReports': canViewReports,
       'canManageInventory': canManageInventory,
       'canManageEmployees': canManageEmployees,
+      'canProcessReturn': canProcessReturn,
+      'canEditPrice': canEditPrice,
+      'canManageCashDrawer': canManageCashDrawer,
+      'canCloseShift': canCloseShift,
+      'canViewCostPrice': canViewCostPrice,
       'maxDiscountPercent': maxDiscountPercent,
     });
   }
@@ -66,6 +111,11 @@ class EmployeePermissions {
         canViewReports: map['canViewReports'] ?? false,
         canManageInventory: map['canManageInventory'] ?? false,
         canManageEmployees: map['canManageEmployees'] ?? false,
+        canProcessReturn: map['canProcessReturn'] ?? false,
+        canEditPrice: map['canEditPrice'] ?? false,
+        canManageCashDrawer: map['canManageCashDrawer'] ?? false,
+        canCloseShift: map['canCloseShift'] ?? false,
+        canViewCostPrice: map['canViewCostPrice'] ?? false,
         maxDiscountPercent: (map['maxDiscountPercent'] ?? 0).toDouble(),
       );
     } catch (e) {
@@ -121,6 +171,11 @@ class Employee {
   bool get canViewReports => rawRole == EmployeeRole.owner || rawPermissions.canViewReports;
   bool get canManageInventory => rawRole == EmployeeRole.owner || rawPermissions.canManageInventory;
   bool get canManageEmployees => rawRole == EmployeeRole.owner || rawPermissions.canManageEmployees;
+  bool get canProcessReturn => rawRole == EmployeeRole.owner || rawPermissions.canProcessReturn;
+  bool get canEditPrice => rawRole == EmployeeRole.owner || rawPermissions.canEditPrice;
+  bool get canManageCashDrawer => rawRole == EmployeeRole.owner || rawPermissions.canManageCashDrawer;
+  bool get canCloseShift => rawRole == EmployeeRole.owner || rawPermissions.canCloseShift;
+  bool get canViewCostPrice => rawRole == EmployeeRole.owner || rawPermissions.canViewCostPrice;
 
   // Static helper to hash PIN
   static String hashPin(String pin) {

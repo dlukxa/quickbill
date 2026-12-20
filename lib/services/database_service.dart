@@ -6156,10 +6156,11 @@ class DatabaseService {
       }
     }
 
-    // 2. Also ensure at least one active cashier/staff profile exists
+    // 2. Seed a default cashier/staff profile ONLY if no staff record has ever been created
+    // (including soft-deleted ones, so deleting a staff member does not resurrect Cashier 1).
     final List<Map<String, dynamic>> staffExists = await db.query(
       'employees',
-      where: 'role != ? AND deleted = 0',
+      where: 'role != ?',
       whereArgs: ['owner'],
       limit: 1,
     );
