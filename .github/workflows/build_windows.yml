@@ -109,10 +109,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.9' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.9 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.10' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.10 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release v1.1.9
+            ## QuickBill POS Windows Desktop Release v1.1.10
 
             ### ✨ What's New:
             - **Day-by-Day Analytics & Smart Dashboard**: Today-vs-Yesterday deep dive with hourly comparison, money flow, top movers, lazy 30-day heatmap, WhatsApp report copy, and Sinhala UI translations across reports.
@@ -121,7 +121,7 @@ jobs:
             - **Stability Fixes**: Fixed `TextEditingController` disposal during dialog close transitions, `OverlayPortal` tooltip assertion in Quick Items, and `RenderFlex` overflow / SQLite sync edge cases.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.1.9.exe`
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.10.exe`
             - **Portable Archive**: `quickbill_windows_x64.zip`
           files: |
             build/windows_installer/QuickBill-Setup-*.exe

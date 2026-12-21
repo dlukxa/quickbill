@@ -5,11 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/theme.dart';
+import '../../main.dart';
+import '../../services/auth_service.dart';
+import '../../services/desktop_auth_service.dart';
 import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/business_modules_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../providers/pinned_products_provider.dart';
+import '../../providers/product_provider.dart';
 import '../settings/add_employee_screen.dart';
 import 'desktop_staff_access_view.dart';
 import '../../providers/preference_provider.dart';
@@ -17,6 +23,7 @@ import 'package:printing/printing.dart';
 import '../../services/backup_service.dart';
 import '../../services/cash_drawer_service.dart';
 import '../../services/export_service.dart';
+import '../../services/launch_at_startup_service.dart';
 import '../../services/local_media_storage_service.dart';
 import '../../services/printing_service.dart';
 import '../../services/pos_sound_service.dart';
@@ -1194,6 +1201,25 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               ),
               value: settings.enableHoverEffects,
               onChanged: (val) => notifier.updateEnableHoverEffects(val),
+            ),
+            if (LaunchAtStartupService.instance.isSupported)
+              _LaunchAtStartupTile(isSi: settings.languageCode == 'si'),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.push_pin_rounded, color: AppTheme.primaryGreen),
+              title: Text(
+                settings.languageCode == 'si'
+                    ? 'POS ඉක්මන් භාණ්ඩ (Quick Products)'
+                    : 'POS Quick Products (Pinned Items)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'දැනට ${ref.watch(pinnedProductsProvider).length} ක් POS ඉක්මන් බඩු වලට දාලා ඇත — වෙනස් කිරීමට click කරන්න'
+                    : '${ref.watch(pinnedProductsProvider).length} pinned — click to add or remove quick products',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _showQuickProductsManagerDialog(context, settings.languageCode == 'si'),
             ),
             SwitchListTile(
               title: Text(
@@ -2582,9 +2608,290 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                 ],
               ),
             ),
+            const SizedBox(height: 24),
+
+            // Card 3: Account & Terminal Sign Out (Protected by typed confirmation)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.logout_rounded, color: Colors.redAccent, size: 22),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Sign Out / Disconnect Shop Account',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            color: Colors.redAccent,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Unlinks this PC from the current shop account. Requires typing SIGN OUT to confirm.',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton.icon(
+                    onPressed: () => _confirmTypedSignOut(context),
+                    icon: const Icon(Icons.logout_rounded, size: 17, color: Colors.redAccent),
+                    label: const Text(
+                      'Sign Out',
+                      style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Colors.redAccent),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         );
       },
+    );
+  }
+
+  Future<void> _confirmTypedSignOut(BuildContext context) async {
+    final confirmCtrl = TextEditingController();
+    bool canSignOut = false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Confirm Sign Out'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Are you sure you want to disconnect this PC from the shop account?\n\nType SIGN OUT below to confirm:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: confirmCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'SIGN OUT',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (val) {
+                  setDialogState(() {
+                    canSignOut = val.trim().toUpperCase() == 'SIGN OUT';
+                  });
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+              onPressed: canSignOut ? () => Navigator.pop(ctx, true) : null,
+              child: const Text('Sign Out', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 450), confirmCtrl.dispose);
+
+    if (confirmed != true || !mounted) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('desktop_shop_uid');
+    await prefs.remove('active_shop_uid');
+    await prefs.remove('current_employee_id');
+    await ref.read(currentEmployeeProvider.notifier).logout();
+    await DesktopAuthService.instance.signOut();
+    try {
+      await AuthService.instance.signOut();
+    } catch (_) {}
+
+    if (context.mounted) {
+      RestartWidget.restartApp(context);
+    }
+  }
+
+  Future<void> _showQuickProductsManagerDialog(BuildContext context, bool isSi) async {
+    final searchCtrl = TextEditingController();
+    String query = '';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Consumer(
+          builder: (ctx, dialogRef, _) {
+            final products = dialogRef.watch(productsProvider).valueOrNull ?? const [];
+            final pinnedIds = dialogRef.watch(pinnedProductsProvider);
+            final filtered = products.where((p) {
+              if (query.isEmpty) return true;
+              final q = query.toLowerCase();
+              return p.name.toLowerCase().contains(q) ||
+                  (p.nameSinhala?.toLowerCase().contains(q) ?? false) ||
+                  (p.baseBarcode?.toLowerCase().contains(q) ?? false);
+            }).toList();
+
+            return AlertDialog(
+              title: Text(isSi ? 'POS ඉක්මන් භාණ්ඩ (Quick Products)' : 'Manage POS Quick Products'),
+              content: SizedBox(
+                width: 480,
+                height: 440,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: searchCtrl,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        hintText: isSi ? 'භාණ්ඩය සොයන්න...' : 'Search product...',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setDialogState(() => query = v.trim()),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                isSi ? 'භාණ්ඩ හමු නොවීය' : 'No products found',
+                                style: const TextStyle(color: Colors.grey),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (_, idx) {
+                                final p = filtered[idx];
+                                final isPinned = p.id != null && pinnedIds.contains(p.id);
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: isPinned,
+                                  activeColor: AppTheme.primaryGreen,
+                                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  subtitle: Text('Rs. ${p.price.toStringAsFixed(2)}'),
+                                  onChanged: p.id == null
+                                      ? null
+                                      : (_) => dialogRef
+                                          .read(pinnedProductsProvider.notifier)
+                                          .togglePin(p.id!),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(isSi ? 'වසන්න' : 'Done'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 450), searchCtrl.dispose);
+  }
+}
+
+class _LaunchAtStartupTile extends StatefulWidget {
+  final bool isSi;
+  const _LaunchAtStartupTile({required this.isSi});
+
+  @override
+  State<_LaunchAtStartupTile> createState() => _LaunchAtStartupTileState();
+}
+
+class _LaunchAtStartupTileState extends State<_LaunchAtStartupTile> {
+  bool _enabled = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled = await LaunchAtStartupService.instance.isEnabled();
+    if (!mounted) return;
+    setState(() {
+      _enabled = enabled;
+      _loading = false;
+    });
+  }
+
+  Future<void> _toggle(bool value) async {
+    setState(() => _loading = true);
+    final ok = await LaunchAtStartupService.instance.setEnabled(value);
+    if (!mounted) return;
+    setState(() {
+      if (ok) _enabled = value;
+      _loading = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? (value
+                  ? (widget.isSi
+                      ? 'පරිගණකය Start වෙද්දී QuickBill auto-open වෙන්න සැකසුවා'
+                      : 'QuickBill will now launch automatically at startup')
+                  : (widget.isSi
+                      ? 'Auto-launch අක්‍රීය කළා'
+                      : 'Launch at startup disabled'))
+              : (widget.isSi
+                  ? 'සැකසුම වෙනස් කිරීම අසාර්ථකයි'
+                  : 'Failed to update startup setting'),
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: Text(
+        widget.isSi
+            ? 'පරිගණකය Start වෙද්දී Auto Open වෙන්න (Launch at Startup)'
+            : 'Launch at Startup (Auto-Open on Boot)',
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        widget.isSi
+            ? 'Windows / macOS PC එක ON කරද්දීම QuickBill POS ඉබේම විවෘත වේ'
+            : 'Automatically start QuickBill POS when your computer boots',
+      ),
+      value: _enabled,
+      onChanged: _loading ? null : _toggle,
     );
   }
 }

@@ -308,7 +308,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             if (currentEmp == null || currentEmp.canViewReports)
                               _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
                             if (currentEmp == null || currentEmp.canViewReports)
-                              _buildNavItem(10, 'අහන්න (Ask)', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
+                              _buildNavItem(10, settings.languageCode == 'si' ? 'අහන්න (Ask)' : 'Ask QuickBill', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
                             if (currentEmp == null || currentEmp.canManageEmployees || currentEmp.isAdmin) ...[
                               const SizedBox(height: 8),
                               const Divider(height: 1, color: Color(0xFF334155)),
@@ -703,16 +703,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           Tooltip(
-            message: 'Switch Account',
-            child: IconButton(
-              icon: const Icon(Icons.switch_account_rounded, size: 18, color: Colors.lightBlueAccent),
-              onPressed: _openSwitchAccount,
-              splashRadius: 18,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            ),
-          ),
-          Tooltip(
             message: posL10n.lockTerminalTooltip,
             child: IconButton(
               icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),
@@ -735,13 +725,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           if (currentEmp != null) ...[
             const SizedBox(height: 4),
             Tooltip(
-              message: '${currentEmp.name} (${currentEmp.role.name.toUpperCase()})',
-              child: CircleAvatar(
-                radius: 14,
-                backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
-                child: Text(
-                  currentEmp.name.isNotEmpty ? currentEmp.name[0].toUpperCase() : 'U',
-                  style: const TextStyle(color: AppTheme.primaryGreen, fontWeight: FontWeight.bold, fontSize: 11),
+              message: '${currentEmp.name} (${currentEmp.role.name.toUpperCase()}) • Switch Account',
+              child: InkWell(
+                onTap: _openSwitchAccount,
+                customBorder: const CircleBorder(),
+                child: CircleAvatar(
+                  radius: 14,
+                  backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
+                  child: Text(
+                    currentEmp.name.isNotEmpty ? currentEmp.name[0].toUpperCase() : 'U',
+                    style: const TextStyle(color: AppTheme.primaryGreen, fontWeight: FontWeight.bold, fontSize: 11),
+                  ),
                 ),
               ),
             ),
@@ -772,11 +766,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   icon: const Icon(Icons.point_of_sale_rounded, size: 18, color: AppTheme.primaryGreen),
                   tooltip: posL10n.openCashDrawerTooltip,
                   onPressed: _ejectCashDrawer,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.switch_account_rounded, size: 18, color: Colors.lightBlueAccent),
-                  tooltip: 'Switch Account',
-                  onPressed: _openSwitchAccount,
                 ),
                 IconButton(
                   icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),

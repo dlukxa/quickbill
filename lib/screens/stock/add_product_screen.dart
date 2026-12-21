@@ -646,35 +646,42 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                             suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                InkWell(
-                                  onTap: () => setState(() {
-                                    _nameSinhalaFormatter.enabled =
-                                        !_nameSinhalaFormatter.enabled;
-                                  }),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: _nameSinhalaFormatter.enabled
-                                          ? Colors.teal.withValues(alpha: 0.15)
-                                          : Colors.grey.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
+                                Tooltip(
+                                  waitDuration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  message: singlishTypingGuideTooltip(
+                                    isSinhalaMode: _nameSinhalaFormatter.enabled,
+                                  ),
+                                  child: InkWell(
+                                    onTap: () => setState(() {
+                                      _nameSinhalaFormatter.enabled =
+                                          !_nameSinhalaFormatter.enabled;
+                                    }),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(right: 6),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
                                         color: _nameSinhalaFormatter.enabled
-                                            ? Colors.teal
-                                            : Colors.grey.shade400,
+                                            ? Colors.teal.withValues(alpha: 0.15)
+                                            : Colors.grey.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _nameSinhalaFormatter.enabled
+                                              ? Colors.teal
+                                              : Colors.grey.shade400,
+                                        ),
                                       ),
-                                    ),
-                                    child: Text(
-                                      _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: _nameSinhalaFormatter.enabled
-                                            ? Colors.teal.shade800
-                                            : Colors.grey.shade700,
+                                      child: Text(
+                                        _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: _nameSinhalaFormatter.enabled
+                                              ? Colors.teal.shade800
+                                              : Colors.grey.shade700,
+                                        ),
                                       ),
                                     ),
                                   ),

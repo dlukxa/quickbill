@@ -114,16 +114,6 @@ class ProfilePickerScreen extends ConsumerWidget {
             icon: Icon(Icons.sync_rounded, color: context.onSurface.withValues(alpha: 0.5)),
             tooltip: 'Sync Profiles',
           ),
-          IconButton(
-            onPressed: () => _handleSignOutOrUnlink(context, ref),
-            icon: Icon(
-              isStaffDevice ? Icons.link_off_rounded : Icons.logout_rounded,
-              color: isStaffDevice ? Colors.orange : Colors.red,
-            ),
-            tooltip: isDesktop
-                ? 'Disconnect POS Terminal'
-                : (isStaffDevice ? 'Unlink Device' : (l10n?.signOut ?? 'Sign Out')),
-          ),
           const SizedBox(width: 8),
         ],
       ),

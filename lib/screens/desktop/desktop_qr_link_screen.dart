@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -55,6 +56,8 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   String? _actionError;
   bool _showPassword = false;
   bool _isOwnerLoginExpanded = false;
+  bool _qrHovered = false;
+  bool _isSi = true;
   StateSetter? _dialogSetState;
 
   void _safeSetState(VoidCallback fn) {
@@ -235,8 +238,10 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
       client.close();
     }
 
-    // 2. Also try native Firestore if already initialized
-    if (Firebase.apps.isNotEmpty) {
+    // 2. Also try native Firestore only if already initialized AND authenticated
+    if (!written &&
+        Firebase.apps.isNotEmpty &&
+        FirebaseAuth.instance.currentUser != null) {
       try {
         await FirebaseFirestore.instance.collection('pc_sessions').doc(sessionId).set({
           'status': 'pending',
@@ -343,8 +348,12 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     });
 
     try {
-      // 1. Fast path for test/demo mode (supports 999999, 123456, TEST, DEMO)
+      // 1. Fast path for local offline PC shop or test/demo mode
       final upper = code.toUpperCase();
+      if (upper == 'LOCAL' || upper == 'OFFLINE') {
+        _completeLinking('local_pc_shop');
+        return;
+      }
       if (upper == 'TEST' || upper == 'DEMO' || upper == 'TESTING' || code == '123456' || code == '999999') {
         _completeLinking(kDefaultTestShopUid);
         return;
@@ -419,12 +428,22 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
 
     try {
       final creds = await DesktopAuthService.instance.signInWithGoogleBrowser();
+      _safeSetState(() => _isActionLoading = false);
       _completeLinking(creds.shopUid);
     } catch (e) {
+      final msg = e.toString().replaceAll('Exception: ', '');
       _safeSetState(() {
-        _actionError = e.toString().replaceAll('Exception: ', '');
+        _actionError = msg;
         _isActionLoading = false;
       });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Google sign-in failed: $msg'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
     }
   }
 
@@ -460,10 +479,72 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 24.0, horizontal: 16.0),
-          child: Column(
+      body: Stack(
+        children: [
+          // Subtle ambient radial glow backdrop
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -0.35),
+                    radius: 1.05,
+                    colors: [
+                      AppTheme.primaryGreen.withValues(alpha: 0.11),
+                      const Color(0xFF0F172A),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Top-right Language Toggle (සිං / EN)
+          Positioned(
+            top: 20,
+            right: 24,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => _safeSetState(() => _isSi = !_isSi),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.translate_rounded, size: 15, color: AppTheme.primaryGreen),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isSi ? 'සිංහල • EN' : 'English • සිං',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 24.0, horizontal: 16.0),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 520),
+                curve: Curves.easeOutCubic,
+                builder: (context, t, child) => Opacity(
+                  opacity: t,
+                  child: Transform.translate(
+                    offset: Offset(0, 22 * (1 - t)),
+                    child: child,
+                  ),
+                ),
+                child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               // Logo + Title
@@ -521,40 +602,120 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
                   ),
                 ),
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
 
-              // Main Connection Card
+              // Main 2-Column Split Hero Card (falls back to 1 column on narrow screens)
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 500),
+                constraints: const BoxConstraints(maxWidth: 900),
                 child: Container(
                   padding: const EdgeInsets.all(28),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B),
+                    color: const Color(0xFF1E293B).withValues(alpha: 0.92),
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: Colors.white10),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
                     boxShadow: [
                       BoxShadow(
-                        color: AppTheme.primaryGreen.withValues(alpha: 0.08),
-                        blurRadius: 40,
-                        spreadRadius: 4,
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 36,
+                        offset: const Offset(0, 14),
                       ),
                     ],
                   ),
-                  child: _buildQrView(),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth >= 680;
+                      if (!isWide) {
+                        return _buildQrView();
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          // Left: Welcome, Actions & Quick Guide
+                          Expanded(
+                            flex: 11,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _isSi ? 'ඔබේ වෙළඳසැල ආරම්භ කරන්න' : 'Start Your Shop Counter',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _isSi
+                                      ? 'තත්පර 3කින් බිල් දැමීම ආරම්භ කරන්න. Offline හෝ Cloud Sync දෙකම සහය දක්වයි.'
+                                      : 'Start billing in seconds. Works 100% offline or synced with your cloud account.',
+                                  style: GoogleFonts.inter(fontSize: 13, color: Colors.white60, height: 1.45),
+                                ),
+                                const SizedBox(height: 20),
+                                if (_actionError != null) ...[
+                                  Container(
+                                    width: double.infinity,
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                    decoration: BoxDecoration(
+                                      color: Colors.redAccent.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.45)),
+                                    ),
+                                    child: Text(
+                                      _actionError!,
+                                      style: GoogleFonts.inter(fontSize: 12, color: Colors.red.shade200),
+                                    ),
+                                  ),
+                                ],
+                                _buildPrimaryActionButtons(),
+                                const SizedBox(height: 20),
+                                _buildStep(
+                                  '1',
+                                  _isSi
+                                      ? 'Internet නැතුවත් මේ PC එකෙන්ම කෙළින්ම පටන් ගන්න'
+                                      : 'Start immediately on this PC without internet',
+                                ),
+                                const SizedBox(height: 8),
+                                _buildStep(
+                                  '2',
+                                  _isSi
+                                      ? 'Cloud Backup සඳහා Google ගිණුමෙන් පිවිසෙන්න'
+                                      : 'Sign in with Google for automatic cloud backup',
+                                ),
+                                const SizedBox(height: 8),
+                                _buildStep(
+                                  '3',
+                                  _isSi
+                                      ? 'දකුණු පැත්තේ QR එක Phone එකෙන් scan කරන්නත් පුළුවන්'
+                                      : 'Or scan the QR code on the right with QuickBill Mobile',
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 360,
+                            margin: const EdgeInsets.symmetric(horizontal: 28),
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                          // Right: Phone QR Link Panel
+                          Expanded(
+                            flex: 9,
+                            child: _buildQrView(showActions: false),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
-
-              const SizedBox(height: 32),
-
-              // Steps Helper
-              _buildStep('1', 'Open QuickBill on your phone and go to Settings > Link Desktop'),
-              const SizedBox(height: 10),
-              _buildStep('2', 'Point your camera at this screen to scan the QR code'),
-              const SizedBox(height: 10),
-              _buildStep('3', 'Select cashier & enter your 4-digit PIN to start billing!'),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
+        ],
       ),
     );
   }
@@ -633,41 +794,60 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     });
   }
 
-  Widget _buildQrView() {
+  Widget _buildQrView({bool showActions = true}) {
     return Column(
       children: [
         Text(
-          'Scan to link your shop',
+          _isSi ? 'Phone QR එකෙන් සම්බන්ධ කරන්න' : 'Link with QuickBill Mobile',
           style: GoogleFonts.plusJakartaSans(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w700,
             color: Colors.white,
           ),
+          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 4),
         Text(
-          'Open QuickBill on your phone → Settings → Open on PC',
-          style: GoogleFonts.inter(fontSize: 13, color: Colors.white54),
+          _isSi
+              ? 'Phone App → Settings → Open on PC'
+              : 'Open QuickBill on phone → Settings → Open on PC',
+          style: GoogleFonts.inter(fontSize: 12, color: Colors.white54),
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
 
-        // QR Code Container - Always rendered immediately
+        // QR Code Container - Interactive hover lift & glow
         if (_sessionId != null)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
+          MouseRegion(
+            onEnter: (_) => _safeSetState(() => _qrHovered = true),
+            onExit: (_) => _safeSetState(() => _qrHovered = false),
+            child: AnimatedScale(
+              scale: _qrHovered ? 1.035 : 1.0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: _qrHovered
+                        ? AppTheme.primaryGreen.withValues(alpha: 0.85)
+                        : Colors.transparent,
+                    width: 2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _qrHovered
+                          ? AppTheme.primaryGreen.withValues(alpha: 0.30)
+                          : Colors.black.withValues(alpha: 0.25),
+                      blurRadius: _qrHovered ? 28 : 16,
+                      offset: Offset(0, _qrHovered ? 8 : 4),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: QrImageView(
+                child: QrImageView(
               data: _secureChallenge != null
                   ? jsonEncode({
                       'type': 'quickbill_pair',
@@ -685,6 +865,8 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
               dataModuleStyle: const QrDataModuleStyle(
                 dataModuleShape: QrDataModuleShape.circle,
                 color: Color(0xFF0F172A),
+              ),
+            ),
               ),
             ),
           )
@@ -750,32 +932,34 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
           const SizedBox(height: 12),
         ],
 
-        // Sync Status Pill (Only shown if cloud sync pending/offline, does not hide QR)
+        // Reassuring Status Pill (clean customer-facing message)
         if (_syncStatus != null) ...[
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             margin: const EdgeInsets.only(bottom: 12),
             decoration: BoxDecoration(
-              color: Colors.amber.shade900.withValues(alpha: 0.25),
+              color: AppTheme.primaryGreen.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.5)),
+              border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.35)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.cloud_off_rounded, color: Colors.amber, size: 16),
+                const Icon(Icons.offline_bolt_rounded, color: AppTheme.primaryGreen, size: 16),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    _syncStatus!,
-                    style: GoogleFonts.inter(fontSize: 12, color: Colors.amber.shade200),
+                    _isSi
+                        ? '100% Offline සූදානම් • Internet නැතුවත් වැඩ කරයි'
+                        : '100% Offline Ready • Works without internet',
+                    style: GoogleFonts.inter(fontSize: 12, color: Colors.white.withValues(alpha: 0.9)),
                     textAlign: TextAlign.center,
                   ),
                 ),
                 const SizedBox(width: 8),
                 InkWell(
                   onTap: _createSession,
-                  child: const Icon(Icons.refresh_rounded, color: Colors.amber, size: 16),
+                  child: const Icon(Icons.refresh_rounded, color: AppTheme.primaryGreen, size: 16),
                 ),
               ],
             ),
@@ -802,43 +986,106 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
           ),
         ],
 
-        const SizedBox(height: 16),
+        if (showActions) ...[
+          const SizedBox(height: 16),
 
-        // Action Buttons Row
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          alignment: WrapAlignment.center,
-          children: [
-            ElevatedButton.icon(
-              onPressed: () => _linkWithCode('TEST'),
-              icon: const Icon(Icons.bolt_rounded, size: 16, color: Colors.black87),
-              label: Text(
-                'Open Instant Demo / Test Shop',
-                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87),
+          if (_actionError != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.45)),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryGreen,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: _showManualLoginDialog,
-              icon: const Icon(Icons.keyboard_rounded, size: 16, color: Colors.white70),
-              label: Text(
-                'Enter Code / Login',
-                style: GoogleFonts.inter(fontSize: 12, color: Colors.white),
-              ),
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.white24),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              child: Text(
+                _actionError!,
+                style: GoogleFonts.inter(fontSize: 12, color: Colors.red.shade200),
+                textAlign: TextAlign.center,
               ),
             ),
           ],
-        ),
+
+          _buildPrimaryActionButtons(),
+        ],
       ],
+    );
+  }
+
+  Widget _buildPrimaryActionButtons() {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElevatedButton.icon(
+            onPressed: _isActionLoading ? null : () => _linkWithCode('LOCAL'),
+            icon: const Icon(Icons.computer_rounded, size: 18, color: Colors.black87),
+            label: Text(
+              _isSi ? 'මේ PC එකෙන්ම පටන් ගන්න (Offline)' : 'Start on This PC (Offline)',
+              style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.bold, color: Colors.black87),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryGreen,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ElevatedButton.icon(
+            onPressed: _isActionLoading ? null : _signInWithGoogle,
+            icon: _isActionLoading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F172A)),
+                  )
+                : Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF4285F4).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      'G',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF4285F4),
+                      ),
+                    ),
+                  ),
+            label: Text(
+              _isActionLoading
+                  ? (_isSi ? 'Google ගිණුමෙන් පිවිසෙමින්…' : 'Signing in with Google…')
+                  : (_isSi ? 'Google ගිණුමෙන් පිවිසෙන්න' : 'Continue with Google'),
+              style: GoogleFonts.inter(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF0F172A),
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0F172A),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: _isActionLoading ? null : _showManualLoginDialog,
+            icon: const Icon(Icons.keyboard_rounded, size: 16, color: Colors.white60),
+            label: Text(
+              _isSi ? 'Code / Email Login' : 'Enter Code / Email Login',
+              style: GoogleFonts.inter(fontSize: 12.5, color: Colors.white70),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

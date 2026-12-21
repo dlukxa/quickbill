@@ -939,12 +939,19 @@ bool _isDisposed = false;
       final docRef = _firestore.collection('users').doc(uid).collection(tableName).doc(recordId.toString());
 
       if (operation == 'DELETE') {
-        await docRef.update({
-          'deleted': 1, 
+        final deletePayload = <String, dynamic>{
+          'id': recordId,
+          'deleted': 1,
           'synced': 1,
           'updated_at': DateTime.now().toIso8601String(),
           'server_timestamp': FieldValue.serverTimestamp(),
-        }).timeout(const Duration(seconds: 10));
+        };
+        if (tableName == 'employees') {
+          deletePayload['status'] = 'inactive';
+        }
+        await docRef
+            .set(deletePayload, SetOptions(merge: true))
+            .timeout(const Duration(seconds: 10));
         return true;
       }
 

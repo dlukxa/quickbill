@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/customer_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../providers/pinned_products_provider.dart';
 import '../../services/auth_service.dart';
 import '../../services/desktop_auth_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/startup_logger.dart';
+import '../../widgets/desktop_skeleton_loader.dart';
 import '../auth/profile_picker_screen.dart';
 import 'desktop_qr_link_screen.dart';
 import 'desktop_shell.dart';
@@ -56,8 +58,12 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
     StartupLogger.log('DesktopWrapper: loaded shopUid = $saved (authState: $authState)');
     if (saved != null) {
       await prefs.setString('active_shop_uid', saved);
-      _syncShopData(saved);
+      // Defer background sync slightly so the first UI frame paints smoothly without boot stalls.
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (mounted) _syncShopData(saved);
+      });
     }
+    if (!mounted) return;
     setState(() {
       _authState = authState;
       _shopUid = saved;
@@ -72,11 +78,15 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
     await prefs.setString(_kShopUidKey, shopUid);
     await prefs.setString('active_shop_uid', shopUid);
 
-    // Download employees and products from Firestore into local state
-    await _syncShopData(shopUid);
-
+    // Enter the app immediately instead of blocking on cloud sync
     if (mounted) {
       setState(() => _shopUid = shopUid);
+    }
+
+    // Download employees and products from Firestore in the background
+    if (shopUid != 'local_pc_shop') {
+      _syncShopData(shopUid);
+      ref.read(pinnedProductsProvider.notifier).refreshFromCloud();
     }
   }
 
@@ -116,16 +126,16 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
 
   @override
   Widget build(BuildContext context) {
+    Widget child;
     if (_isLoading) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF0F172A),
-        body: Center(child: CircularProgressIndicator()),
+      child = const DesktopSkeletonLoader(
+        key: ValueKey('loading_session'),
+        statusText: 'QuickBill POS ආරම්භ කරමින්…',
       );
-    }
-
-    // Revoked / Expired → show clear re-pairing screen
-    if (_authState == TerminalAuthState.revoked) {
-      return Scaffold(
+    } else if (_authState == TerminalAuthState.revoked) {
+      // Revoked / Expired → show clear re-pairing screen
+      child = Scaffold(
+        key: const ValueKey('revoked'),
         backgroundColor: const Color(0xFF0F172A),
         body: Center(
           child: Column(
@@ -151,38 +161,41 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
           ),
         ),
       );
-    }
-
-    // Not linked → show QR
-    if (_shopUid == null) {
+    } else if (_shopUid == null) {
+      // Not linked → show QR
       StartupLogger.log('DesktopWrapper: shopUid is null -> mounting DesktopQrLinkScreen');
-      return DesktopQrLinkScreen(onLinked: _onLinked);
+      child = DesktopQrLinkScreen(key: const ValueKey('qr_link'), onLinked: _onLinked);
+    } else {
+      // Linked — check if a cashier profile has been selected
+      final currentEmployeeAsync = ref.watch(currentEmployeeProvider);
+      child = currentEmployeeAsync.when(
+        data: (employee) {
+          if (employee == null) {
+            StartupLogger.log('DesktopWrapper: shopUid is $_shopUid, employee is null -> mounting ProfilePickerScreen');
+            return ProfilePickerScreen(key: const ValueKey('profile_picker'), onSignOut: _unlink);
+          }
+          StartupLogger.log('DesktopWrapper: cashier selected (${employee.name}) -> mounting DesktopShell');
+          return const DesktopShell(key: ValueKey('desktop_shell'));
+        },
+        loading: () {
+          StartupLogger.log('DesktopWrapper: loading employee session...');
+          return const DesktopSkeletonLoader(
+            key: ValueKey('loading_employee'),
+            statusText: 'වැඩබිම සූදානම් කරමින්…',
+          );
+        },
+        error: (e, st) {
+          StartupLogger.logError('DesktopWrapper: currentEmployeeProvider error', e, st);
+          return DesktopQrLinkScreen(key: const ValueKey('qr_error'), onLinked: _onLinked);
+        },
+      );
     }
 
-    // Linked — check if a cashier profile has been selected
-    final currentEmployeeAsync = ref.watch(currentEmployeeProvider);
-    return currentEmployeeAsync.when(
-      data: (employee) {
-        if (employee == null) {
-          // No cashier selected → show profile/PIN picker
-          StartupLogger.log('DesktopWrapper: shopUid is $_shopUid, employee is null -> mounting ProfilePickerScreen');
-          return ProfilePickerScreen(onSignOut: _unlink);
-        }
-        // Cashier selected → full Desktop Shell with POS, Inventory, Sales, Customers, Settings
-        StartupLogger.log('DesktopWrapper: cashier selected (${employee.name}) -> mounting DesktopShell');
-        return const DesktopShell();
-      },
-      loading: () {
-        StartupLogger.log('DesktopWrapper: loading employee session...');
-        return const Scaffold(
-          backgroundColor: Color(0xFF0F172A),
-          body: Center(child: CircularProgressIndicator()),
-        );
-      },
-      error: (e, st) {
-        StartupLogger.logError('DesktopWrapper: currentEmployeeProvider error', e, st);
-        return DesktopQrLinkScreen(onLinked: _onLinked);
-      },
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 280),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: child,
     );
   }
 }

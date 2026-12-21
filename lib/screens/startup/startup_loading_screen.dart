@@ -608,21 +608,23 @@ class _StartupLoadingScreenState extends ConsumerState<StartupLoadingScreen> wit
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: AnimatedSize(
                 duration: const Duration(milliseconds: 300),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: borderColor),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(isDark ? 0.4 : 0.06),
-                        blurRadius: 40,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Column(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
+                    decoration: BoxDecoration(
+                      color: cardColor.withValues(alpha: isDark ? 0.94 : 0.96),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: borderColor),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
+                          blurRadius: 40,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       // App logo icon (static on desktop to avoid continuous GPU shader buffer churn)
@@ -702,44 +704,61 @@ class _StartupLoadingScreenState extends ConsumerState<StartupLoadingScreen> wit
                           ),
                         ),
                         const SizedBox(height: 16),
-                        // Premium smooth progress bar
-                        Stack(
-                          children: [
-                            Container(
-                              height: 6,
-                              width: double.infinity,
-                              decoration: BoxDecoration(
-                                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                            ),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 300),
-                              height: 6,
-                              width: MediaQuery.of(context).size.width * 0.7 * _progress,
-                              decoration: BoxDecoration(
-                                gradient: AppTheme.primaryGradient,
-                                borderRadius: BorderRadius.circular(3),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppTheme.primaryGreen.withOpacity(0.3),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
+                        // Premium smooth progress bar (bounded safely to card width)
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final clamped = _progress.clamp(0.0, 1.0);
+                            return Stack(
+                              children: [
+                                Container(
+                                  height: 7,
+                                  width: constraints.maxWidth,
+                                  decoration: BoxDecoration(
+                                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+                                    borderRadius: BorderRadius.circular(4),
                                   ),
-                                ],
-                              ),
-                            ),
-                          ],
+                                ),
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 320),
+                                  curve: Curves.easeOutCubic,
+                                  height: 7,
+                                  width: constraints.maxWidth * clamped,
+                                  decoration: BoxDecoration(
+                                    gradient: AppTheme.primaryGradient,
+                                    borderRadius: BorderRadius.circular(4),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppTheme.primaryGreen.withValues(alpha: 0.35),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                         const SizedBox(height: 12),
-                        // Percentage ticker
+                        // Percentage ticker & live step pills
                         Text(
-                          '${(_progress * 100).toInt()}%',
+                          '${(_progress.clamp(0.0, 1.0) * 100).toInt()}%',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color: AppTheme.primaryGreen,
                           ),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            _buildStepPill('Database', _progress >= 0.25, isDark),
+                            _buildStepPill('Settings', _progress >= 0.60, isDark),
+                            _buildStepPill('POS Ready', _progress >= 0.95, isDark),
+                          ],
                         ),
                       ] else ...[
                         // Error Panel
@@ -878,6 +897,46 @@ class _StartupLoadingScreenState extends ConsumerState<StartupLoadingScreen> wit
                   ),
                 ),
               ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepPill(String label, bool done, bool isDark) {
+    final activeColor = AppTheme.primaryGreen;
+    final inactiveColor = isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: done
+            ? activeColor.withValues(alpha: 0.14)
+            : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: done
+              ? activeColor.withValues(alpha: 0.5)
+              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+            size: 13,
+            color: done ? activeColor : inactiveColor,
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              fontWeight: done ? FontWeight.w700 : FontWeight.w500,
+              color: done ? activeColor : inactiveColor,
             ),
           ),
         ],

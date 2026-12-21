@@ -13,6 +13,7 @@ import '../../services/desktop_auth_service.dart';
 import '../../services/smart_intelligence_service.dart';
 import '../../providers/smart_intelligence_provider.dart';
 import '../../widgets/settings/firebase_cloud_connect_panel.dart';
+import 'desktop_switch_account_screen.dart';
 import '../home/home_screen.dart';
 import '../../models/cart_item.dart';
 import '../../models/employee.dart';
@@ -2451,38 +2452,54 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     const SizedBox(width: 10),
 
                     if (employee != null) ...[
-                      Container(
-                        constraints: const BoxConstraints(maxWidth: 140),
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(
-                            color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isOwner ? Icons.shield_rounded : Icons.person_rounded,
-                              color: isOwner ? Colors.amber : AppTheme.primaryGreen,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                employee.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark ? Colors.white70 : const Color(0xFF334155),
+                      Tooltip(
+                        message: l10n.switchUser,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const DesktopSwitchAccountScreen(),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 140),
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
                                 ),
                               ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isOwner ? Icons.shield_rounded : Icons.person_rounded,
+                                    color: isOwner ? Colors.amber : AppTheme.primaryGreen,
+                                    size: 15,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      employee.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -2504,14 +2521,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       tooltip: isDark ? l10n.lightMode : l10n.darkMode,
                       isDark: isDark,
                       onTap: () => ref.read(settingsProvider.notifier).updateDarkMode(!isDark),
-                    ),
-                    const SizedBox(width: 5),
-
-                    _TopBarIconButton(
-                      icon: Icons.swap_horiz_rounded,
-                      tooltip: l10n.switchUser,
-                      isDark: isDark,
-                      onTap: () => ref.read(currentEmployeeProvider.notifier).logout(),
                     ),
                   ],
                 ),
@@ -2614,35 +2623,42 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                     ),
                                   ),
                                 ),
-                                InkWell(
-                                  onTap: () => setState(() {
-                                    _searchSinhalaFormatter.enabled =
-                                        !_searchSinhalaFormatter.enabled;
-                                  }),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: _searchSinhalaFormatter.enabled
-                                          ? Colors.teal.withValues(alpha: 0.15)
-                                          : Colors.grey.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
+                                Tooltip(
+                                  waitDuration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  message: singlishTypingGuideTooltip(
+                                    isSinhalaMode: _searchSinhalaFormatter.enabled,
+                                  ),
+                                  child: InkWell(
+                                    onTap: () => setState(() {
+                                      _searchSinhalaFormatter.enabled =
+                                          !_searchSinhalaFormatter.enabled;
+                                    }),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(right: 6),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
                                         color: _searchSinhalaFormatter.enabled
-                                            ? Colors.teal
-                                            : Colors.grey.shade400,
+                                            ? Colors.teal.withValues(alpha: 0.15)
+                                            : Colors.grey.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _searchSinhalaFormatter.enabled
+                                              ? Colors.teal
+                                              : Colors.grey.shade400,
+                                        ),
                                       ),
-                                    ),
-                                    child: Text(
-                                      _searchSinhalaFormatter.enabled ? 'සිං' : 'EN',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: _searchSinhalaFormatter.enabled
-                                            ? Colors.teal.shade800
-                                            : Colors.grey.shade700,
+                                      child: Text(
+                                        _searchSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: _searchSinhalaFormatter.enabled
+                                              ? Colors.teal.shade800
+                                              : Colors.grey.shade700,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -5492,6 +5508,43 @@ void _showProductActionSheet(BuildContext context, WidgetRef ref, Product produc
               borderRadius: BorderRadius.circular(2),
             ),
           ),
+          if (product.id != null)
+            Consumer(
+              builder: (context, tileRef, _) {
+                final isPinned = tileRef.watch(pinnedProductsProvider).contains(product.id);
+                return ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: (isPinned ? Colors.amber : AppTheme.primaryGreen).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                      color: isPinned ? Colors.amber : AppTheme.primaryGreen,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    isPinned ? 'Remove from Quick Products' : 'Add to Quick Products',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  subtitle: Text(
+                    isPinned
+                        ? 'Pinned in POS Quick Products strip'
+                        : 'Pin this item to POS Quick Products strip',
+                    style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white54 : Colors.black54),
+                  ),
+                  onTap: () {
+                    tileRef.read(pinnedProductsProvider.notifier).togglePin(product.id!);
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            ),
           ListTile(
             leading: Container(
               padding: const EdgeInsets.all(8),
@@ -5508,6 +5561,43 @@ void _showProductActionSheet(BuildContext context, WidgetRef ref, Product produc
               AddStockDialog.show(context, product: product, isDark: isDark);
             },
           ),
+          if (product.id != null)
+            Consumer(
+              builder: (context, tileRef, _) {
+                final isPinned = tileRef.watch(pinnedProductsProvider).contains(product.id);
+                return ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: (isPinned ? Colors.amber : AppTheme.primaryGreen).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                      color: isPinned ? Colors.amber : AppTheme.primaryGreen,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    isPinned ? 'Remove from Quick Products' : 'Add to Quick Products',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  subtitle: Text(
+                    isPinned
+                        ? 'Pinned in POS Quick Products strip'
+                        : 'Pin this item to POS Quick Products strip',
+                    style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white54 : Colors.black54),
+                  ),
+                  onTap: () {
+                    tileRef.read(pinnedProductsProvider.notifier).togglePin(product.id!);
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            ),
           ListTile(
             leading: Container(
               padding: const EdgeInsets.all(8),
@@ -5527,6 +5617,43 @@ void _showProductActionSheet(BuildContext context, WidgetRef ref, Product produc
               );
             },
           ),
+          if (product.id != null)
+            Consumer(
+              builder: (context, tileRef, _) {
+                final isPinned = tileRef.watch(pinnedProductsProvider).contains(product.id);
+                return ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: (isPinned ? Colors.amber : AppTheme.primaryGreen).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                      color: isPinned ? Colors.amber : AppTheme.primaryGreen,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    isPinned ? 'Remove from Quick Products' : 'Add to Quick Products',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  subtitle: Text(
+                    isPinned
+                        ? 'Pinned in POS Quick Products strip'
+                        : 'Pin this item to POS Quick Products strip',
+                    style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white54 : Colors.black54),
+                  ),
+                  onTap: () {
+                    tileRef.read(pinnedProductsProvider.notifier).togglePin(product.id!);
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            ),
           ListTile(
             leading: Container(
               padding: const EdgeInsets.all(8),
@@ -5564,37 +5691,6 @@ void _showProductActionSheet(BuildContext context, WidgetRef ref, Product produc
                 Navigator.push(context, MaterialPageRoute(builder: (_) => AddBatchScreen(product: product)));
               },
             ),
-          ListTile(
-            leading: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
-            ),
-            title: Text('Delete Product', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: Colors.red)),
-            onTap: () async {
-              Navigator.pop(context);
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: Text('Delete ${product.name}?'),
-                  content: const Text('Are you sure you want to delete this product?'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Delete', style: TextStyle(color: Colors.red)),
-                    ),
-                  ],
-                ),
-              );
-              if (confirm == true && product.id != null) {
-                ref.read(productActionsProvider).deleteProduct(product.id!);
-              }
-            },
-          ),
         ],
       ),
     ),
@@ -8436,35 +8532,42 @@ class _QuickCustomItemDialogState extends State<_QuickCustomItemDialog> {
                   suffixIcon: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      InkWell(
-                        onTap: () => setState(() {
-                          _nameSinhalaFormatter.enabled =
-                              !_nameSinhalaFormatter.enabled;
-                        }),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 8),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _nameSinhalaFormatter.enabled
-                                ? Colors.teal.withValues(alpha: 0.15)
-                                : Colors.grey.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
+                      Tooltip(
+                        waitDuration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        message: singlishTypingGuideTooltip(
+                          isSinhalaMode: _nameSinhalaFormatter.enabled,
+                        ),
+                        child: InkWell(
+                          onTap: () => setState(() {
+                            _nameSinhalaFormatter.enabled =
+                                !_nameSinhalaFormatter.enabled;
+                          }),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 8),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
                               color: _nameSinhalaFormatter.enabled
-                                  ? Colors.teal
-                                  : Colors.grey.shade400,
+                                  ? Colors.teal.withValues(alpha: 0.15)
+                                  : Colors.grey.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: _nameSinhalaFormatter.enabled
+                                    ? Colors.teal
+                                    : Colors.grey.shade400,
+                              ),
                             ),
-                          ),
-                          child: Text(
-                            _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: _nameSinhalaFormatter.enabled
-                                  ? (isDark ? Colors.tealAccent : Colors.teal.shade800)
-                                  : (isDark ? Colors.white70 : Colors.grey.shade700),
+                            child: Text(
+                              _nameSinhalaFormatter.enabled ? 'සිං' : 'EN',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: _nameSinhalaFormatter.enabled
+                                    ? (isDark ? Colors.tealAccent : Colors.teal.shade800)
+                                    : (isDark ? Colors.white70 : Colors.grey.shade700),
+                              ),
                             ),
                           ),
                         ),

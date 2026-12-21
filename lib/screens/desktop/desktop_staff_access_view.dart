@@ -6,6 +6,7 @@ import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/employee_provider.dart';
 import '../settings/add_employee_screen.dart';
+import '../settings/branch_management_screen.dart';
 import 'desktop_switch_account_screen.dart';
 
 /// Owner-only Desktop Staff & Access Control Page.
@@ -116,7 +117,9 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentEmp = ref.watch(currentEmployeeProvider).value;
     final employeesAsync = ref.watch(employeeListProvider);
-    final selectedBranch = ref.watch(branchProvider).selectedBranch;
+    final branchState = ref.watch(branchProvider);
+    final selectedBranch = branchState.selectedBranch;
+    final branches = branchState.branches;
 
     final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
     final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
@@ -437,6 +440,76 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
 
           // Body
           Expanded(child: contentView),
+
+          // Bottom Branch Switch & Management Bar (inside Staff & Access)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            decoration: BoxDecoration(
+              color: cardBg,
+              border: Border(top: BorderSide(color: borderColor)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.storefront_rounded, size: 18, color: AppTheme.primaryGreen),
+                const SizedBox(width: 8),
+                Text(
+                  'Branch:',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: context.subText,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: branches.map((b) {
+                        final isActive = b.id == selectedBranch?.id;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(b.name),
+                            selected: isActive,
+                            selectedColor: AppTheme.primaryGreen.withValues(alpha: 0.2),
+                            labelStyle: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                              color: isActive ? AppTheme.primaryGreen : null,
+                            ),
+                            side: BorderSide(
+                              color: isActive ? AppTheme.primaryGreen : borderColor,
+                            ),
+                            onSelected: (_) async {
+                              await ref.read(branchProvider.notifier).selectBranch(b);
+                              if (mounted) {
+                                setState(() {
+                                  _selectedEmployeeId = null;
+                                  _loadedEmployee = null;
+                                });
+                              }
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const BranchManagementScreen()),
+                    );
+                    await ref.read(branchProvider.notifier).refreshBranches();
+                  },
+                  icon: const Icon(Icons.add_business_rounded, size: 17),
+                  label: const Text('Manage Branches'),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -889,12 +962,29 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
     );
 
     if (confirmed == true && emp.id != null) {
-      await ref.read(employeeListProvider.notifier).deleteEmployee(emp.id!);
-      if (mounted) {
-        setState(() {
-          _selectedEmployeeId = null;
-          _loadedEmployee = null;
-        });
+      try {
+        await ref.read(employeeListProvider.notifier).deleteEmployee(emp.id!);
+        if (mounted) {
+          setState(() {
+            _selectedEmployeeId = null;
+            _loadedEmployee = null;
+          });
+          ScaffoldMessenger.of(this.context).showSnackBar(
+            SnackBar(
+              content: Text('${emp.name} deleted.'),
+              backgroundColor: AppTheme.primaryGreen,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(this.context).showSnackBar(
+            SnackBar(
+              content: Text('Delete failed: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
       }
     }
   }

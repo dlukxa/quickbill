@@ -103,8 +103,10 @@ class SinhalaTransliterator {
     'I': '\u0D93', // ඓ
     'q': '\u0DA3', // ඣ
     r'a\n': '\u0D85\u0D82', // අං
+    'ang': '\u0D85\u0D82', // අං
     r'a\h': '\u0D85\u0D83', // අඃ
     r'\n': '\u0D82', // ං
+    'ng': '\u0D82', // ං
     r'\h': '\u0D83', // ඃ
     r'\N': '\u0DAC', // ඬ
     r'\R': '\u0D8D', // ඍ

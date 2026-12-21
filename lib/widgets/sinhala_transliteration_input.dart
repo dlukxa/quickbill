@@ -262,31 +262,38 @@ class _SinglishTextFieldState extends State<SinglishTextField> {
   Widget build(BuildContext context) {
     Widget? effectiveSuffix = widget.decoration.suffixIcon;
     if (widget.showConvertBadge && widget.enabled && !widget.readOnly) {
-      final badge = InkWell(
-        onTap: () => setState(() {
-          _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
-        }),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          margin: const EdgeInsets.only(right: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: _sinhalaFormatter.enabled
-                ? Colors.teal.withValues(alpha: 0.15)
-                : Colors.grey.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
-            ),
-          ),
-          child: Text(
-            _sinhalaFormatter.enabled ? 'සිං' : 'EN',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+      final badge = Tooltip(
+        waitDuration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        message: singlishTypingGuideTooltip(
+          isSinhalaMode: _sinhalaFormatter.enabled,
+        ),
+        child: InkWell(
+          onTap: () => setState(() {
+            _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
+          }),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            margin: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
               color: _sinhalaFormatter.enabled
-                  ? Colors.teal.shade800
-                  : Colors.grey.shade700,
+                  ? Colors.teal.withValues(alpha: 0.15)
+                  : Colors.grey.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
+              ),
+            ),
+            child: Text(
+              _sinhalaFormatter.enabled ? 'සිං' : 'EN',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: _sinhalaFormatter.enabled
+                    ? Colors.teal.shade800
+                    : Colors.grey.shade700,
+              ),
             ),
           ),
         ),
@@ -434,31 +441,38 @@ class _SinglishTextFormFieldState extends State<SinglishTextFormField> {
   Widget build(BuildContext context) {
     Widget? effectiveSuffix = widget.decoration.suffixIcon;
     if (widget.showConvertBadge && widget.enabled && !widget.readOnly) {
-      final badge = InkWell(
-        onTap: () => setState(() {
-          _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
-        }),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          margin: const EdgeInsets.only(right: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: _sinhalaFormatter.enabled
-                ? Colors.teal.withValues(alpha: 0.15)
-                : Colors.grey.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
-            ),
-          ),
-          child: Text(
-            _sinhalaFormatter.enabled ? 'සිං' : 'EN',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+      final badge = Tooltip(
+        waitDuration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        message: singlishTypingGuideTooltip(
+          isSinhalaMode: _sinhalaFormatter.enabled,
+        ),
+        child: InkWell(
+          onTap: () => setState(() {
+            _sinhalaFormatter.enabled = !_sinhalaFormatter.enabled;
+          }),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            margin: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
               color: _sinhalaFormatter.enabled
-                  ? Colors.teal.shade800
-                  : Colors.grey.shade700,
+                  ? Colors.teal.withValues(alpha: 0.15)
+                  : Colors.grey.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _sinhalaFormatter.enabled ? Colors.teal : Colors.grey.shade400,
+              ),
+            ),
+            child: Text(
+              _sinhalaFormatter.enabled ? 'සිං' : 'EN',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: _sinhalaFormatter.enabled
+                    ? Colors.teal.shade800
+                    : Colors.grey.shade700,
+              ),
             ),
           ),
         ),

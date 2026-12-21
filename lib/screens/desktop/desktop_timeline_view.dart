@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../config/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -383,9 +384,25 @@ class _DesktopTimelineViewState extends ConsumerState<DesktopTimelineView> {
             : timeStr;
         final (label, icon, color) = _metaForType(type, posL10n);
         final isLast = idx == _events.length - 1 && !_hasMore;
+        final curBucket = dt != null ? _sixHourBucketKey(dt) : '';
+        final prevDt = idx > 0
+            ? DateTime.tryParse((_events[idx - 1]['event_time'] as String?) ?? '')
+            : null;
+        final prevBucket = prevDt != null ? _sixHourBucketKey(prevDt) : '';
+        final showBucketHeader = dt != null && (idx == 0 || curBucket != prevBucket);
 
-        return IntrinsicHeight(
-          child: Row(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (showBucketHeader)
+              _buildSixHourHeader(
+                dt,
+                posL10n.isSi,
+                Theme.of(context).brightness == Brightness.dark,
+                textSecondary,
+              ),
+            IntrinsicHeight(
+              child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Timeline vertical line & node
@@ -531,8 +548,81 @@ class _DesktopTimelineViewState extends ConsumerState<DesktopTimelineView> {
               ),
             ],
           ),
+        ),
+          ],
         );
       },
+    );
+  }
+
+  String _sixHourBucketKey(DateTime dt) {
+    final slot = dt.hour ~/ 6; // 0: 0-6, 1: 6-12, 2: 12-18, 3: 18-24
+    return '${dt.year}-${dt.month}-${dt.day}#$slot';
+  }
+
+  Widget _buildSixHourHeader(
+    DateTime dt,
+    bool isSi,
+    bool isDark,
+    Color textSecondary,
+  ) {
+    final dateStr = DateFormat('yyyy-MM-dd (EEE)').format(dt);
+    final slot = dt.hour ~/ 6;
+    final String windowLabel;
+    if (isSi) {
+      windowLabel = switch (slot) {
+        0 => 'අලුයම (12 AM – 6 AM)',
+        1 => 'උදෑසන (6 AM – 12 PM)',
+        2 => 'දහවල් / සවස (12 PM – 6 PM)',
+        _ => 'රාත්‍රී (6 PM – 12 AM)',
+      };
+    } else {
+      windowLabel = switch (slot) {
+        0 => 'Night / Early (12 AM – 6 AM)',
+        1 => 'Morning (6 AM – 12 PM)',
+        2 => 'Afternoon / Evening (12 PM – 6 PM)',
+        _ => 'Night (6 PM – 12 AM)',
+      };
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryGreen.withValues(alpha: isDark ? 0.14 : 0.10),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: AppTheme.primaryGreen.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.schedule_rounded, size: 14, color: AppTheme.primaryGreen),
+                const SizedBox(width: 6),
+                Text(
+                  '$dateStr  •  $windowLabel',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primaryGreen,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Divider(
+              height: 1,
+              color: textSecondary.withValues(alpha: 0.2),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

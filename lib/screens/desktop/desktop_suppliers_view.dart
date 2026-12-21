@@ -760,9 +760,10 @@ class _DesktopSuppliersViewState extends ConsumerState<DesktopSuppliersView> wit
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: SizedBox(
-          width: 500,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820, maxHeight: 740),
           child: AddSupplierScreen(supplier: supplier),
         ),
       ),

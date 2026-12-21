@@ -5,6 +5,20 @@ import '../services/sinhala_transliterator.dart';
 
 enum InputLanguageMode { english, sinhala }
 
+/// Shared hover tooltip guide for every EN / සිං Singlish transliteration toggle in QuickBill.
+String singlishTypingGuideTooltip({required bool isSinhalaMode}) {
+  final header = isSinhalaMode
+      ? 'සිංහල Typing ON (Click කරලා English වලට මාරු කරන්න)'
+      : 'English Typing ON (Click කරලා සිංහල වලට මාරු කරන්න)';
+  return '$header\n'
+      '──────────────────────────\n'
+      'ස්වර: a=අ  aa=ආ  i=ඉ  ee=ඊ  u=උ  oo=ඌ  e=එ  o=ඔ\n'
+      'අකුරු: k=ක  g=ග  t=ට  th=ත  d=ඩ  dh=ද  n=න  p=ප  m=ම\n'
+      'බිංදුව (ං): ng=ං (හෝ \\n=ං)\n'
+      'උදා: seeni → සීනි • kiri → කිරි • thogaya → තොගය\n'
+      '     labhaya → ලාභය • parippu → පරිප්පු';
+}
+
 /// Global or scoped Riverpod provider for the active Singlish/English input mode.
 final sinhalaInputModeProvider = StateProvider<InputLanguageMode>(
   (ref) => InputLanguageMode.english,
@@ -172,27 +186,32 @@ class _SinhalaInputFieldState extends ConsumerState<SinhalaInputField> {
   @override
   Widget build(BuildContext context) {
     final baseDecoration = widget.decoration ?? const InputDecoration();
-    final modePill = InkWell(
-      onTap: _toggleMode,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        margin: const EdgeInsets.only(right: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: _isSinhala
-              ? Colors.teal.withValues(alpha: 0.14)
-              : Colors.grey.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: _isSinhala ? Colors.teal : Colors.grey.shade400,
+    final modePill = Tooltip(
+      waitDuration: const Duration(milliseconds: 200),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      message: singlishTypingGuideTooltip(isSinhalaMode: _isSinhala),
+      child: InkWell(
+        onTap: _toggleMode,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: _isSinhala
+                ? Colors.teal.withValues(alpha: 0.14)
+                : Colors.grey.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: _isSinhala ? Colors.teal : Colors.grey.shade400,
+            ),
           ),
-        ),
-        child: Text(
-          _isSinhala ? 'සිං' : 'EN',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: _isSinhala ? Colors.teal.shade800 : Colors.grey.shade700,
+          child: Text(
+            _isSinhala ? 'සිං' : 'EN',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: _isSinhala ? Colors.teal.shade800 : Colors.grey.shade700,
+            ),
           ),
         ),
       ),

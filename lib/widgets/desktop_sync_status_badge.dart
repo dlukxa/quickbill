@@ -10,9 +10,14 @@ class DesktopSyncStatusBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final snap = ref.watch(syncObservabilityProvider);
+    final isSyncing = snap.state == SyncStatusState.syncing;
     final (label, color, icon) = switch (snap.state) {
       SyncStatusState.synced => ('Synced', Colors.green, Icons.cloud_done_outlined),
-      SyncStatusState.syncing => ('Syncing...', Colors.blue, Icons.sync),
+      SyncStatusState.syncing => (
+          snap.pendingCount > 0 ? 'Syncing DB (${snap.pendingCount})…' : 'Syncing DB…',
+          Colors.blue,
+          Icons.sync,
+        ),
       SyncStatusState.pending => ('Pending (${snap.pendingCount})', Colors.orange, Icons.cloud_upload_outlined),
       SyncStatusState.offline => ('Offline', Colors.grey, Icons.cloud_off_outlined),
       SyncStatusState.failed => ('Failed (${snap.failedCount})', Colors.red, Icons.error_outline),
@@ -47,7 +52,17 @@ class DesktopSyncStatusBadge extends ConsumerWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: color),
+              if (isSyncing)
+                SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: color,
+                  ),
+                )
+              else
+                Icon(icon, size: 16, color: color),
               const SizedBox(width: 6),
               Text(
                 label,

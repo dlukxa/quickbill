@@ -107,9 +107,22 @@ class BranchNotifier extends StateNotifier<BranchState> {
     );
   }
 
-  Future<void> addBranch(Branch branch) async {
-    await _db.insertBranch(branch);
+  Future<int> addBranch(
+    Branch branch, {
+    bool copyInventory = false,
+    int? sourceBranchId,
+  }) async {
+    final newId = await _db.insertBranch(branch);
+    if (copyInventory) {
+      final fromId = sourceBranchId ?? state.selectedBranch?.id ?? 1;
+      await _db.copyProductsToBranch(
+        fromBranchId: fromId,
+        toBranchId: newId,
+        copyStock: false,
+      );
+    }
     await refreshBranches();
+    return newId;
   }
 
   Future<void> updateBranch(Branch branch) async {
@@ -130,4 +143,13 @@ final branchProvider = StateNotifierProvider<BranchNotifier, BranchState>((ref) 
 final currentBranchIdProvider = Provider<int>((ref) {
   final branchState = ref.watch(branchProvider);
   return branchState.selectedBranch?.id ?? 1;
+});
+
+/// Returns the branch ID whose inventory pool the active branch reads/deducts from.
+/// If the selected branch shares inventory with another branch (`inventorySourceBranchId`),
+/// returns that source branch ID; otherwise returns its own ID.
+final effectiveInventoryBranchIdProvider = Provider<int>((ref) {
+  final branch = ref.watch(branchProvider).selectedBranch;
+  if (branch == null) return 1;
+  return branch.inventorySourceBranchId ?? branch.id ?? 1;
 });

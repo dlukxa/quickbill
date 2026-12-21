@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/theme.dart';
 import '../../providers/branch_provider.dart';
+import '../../providers/preference_provider.dart';
 import '../../services/ai/offline_nlp_query_service.dart';
 import '../../widgets/sinhala_input_field.dart';
 
@@ -54,8 +55,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
       });
     } catch (e) {
       if (!mounted) return;
+      final isSi = ref.read(settingsProvider).languageCode == 'si';
       setState(() {
-        _errorText = 'දත්ත ලබාගැනීමේ දෝෂයක්: $e';
+        _errorText = isSi ? 'දත්ත ලබාගැනීමේ දෝෂයක්: $e' : 'Failed to load data: $e';
         _isLoading = false;
       });
     }
@@ -81,6 +83,7 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
     final inputMode = ref.watch(sinhalaInputModeProvider);
     final isSinhalaMode = inputMode == InputLanguageMode.sinhala;
     _sinhalaFormatter.enabled = isSinhalaMode;
+    final isSi = ref.watch(settingsProvider).languageCode == 'si';
 
     return Scaffold(
       backgroundColor: bg,
@@ -110,7 +113,7 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'අහන්න (QuickBill Smart Lookup)',
+                        isSi ? 'අහන්න (QuickBill Smart Lookup)' : 'Ask QuickBill (Smart Lookup)',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
@@ -119,7 +122,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'තොග, ලාභය, විකුණුම්, අඩු බඩු හා expire වෙන batches ගැන සිංහලෙන් හෝ Singlish වලින් අහන්න.',
+                        isSi
+                            ? 'තොග, ලාභය, විකුණුම්, අඩු බඩු හා expire වෙන batches ගැන සිංහලෙන් හෝ Singlish වලින් අහන්න.'
+                            : 'Ask about stock value, profit, sales, low stock, expiring batches, or any product.',
                         style: TextStyle(fontSize: 13, color: textMuted),
                       ),
                     ],
@@ -189,7 +194,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                       decoration: InputDecoration(
                         isDense: true,
                         border: InputBorder.none,
-                        hintText: 'අහන්න: ලොකුම තොගය, ඇයි තොගය වැඩි?, අද ලාභය...',
+                        hintText: isSi
+                            ? 'අහන්න: ලොකුම තොගය, ඇයි තොගය වැඩි?, අද ලාභය...'
+                            : 'Ask: top stock, why inventory high, today profit...',
                         hintStyle: GoogleFonts.plusJakartaSans(
                           color: textMuted,
                           fontSize: 14,
@@ -213,9 +220,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                     ),
                   const SizedBox(width: 6),
                   Tooltip(
-                    message: isSinhalaMode
-                        ? 'සිංහල Typing (Singlish → සිංහල) — Click කරලා English වලට මාරු කරන්න'
-                        : 'English Typing — Click කරලා සිංහල (Singlish → සිංහල) වලට මාරු කරන්න',
+                    waitDuration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    message: singlishTypingGuideTooltip(isSinhalaMode: isSinhalaMode),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
                       onTap: () {
@@ -257,9 +264,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                       ),
                     ),
                     icon: const Icon(Icons.search_rounded, size: 17),
-                    label: const Text(
-                      'අහන්න',
-                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                    label: Text(
+                      isSi ? 'අහන්න' : 'Ask',
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                     ),
                   ),
                 ],
@@ -362,7 +369,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                                     Icon(Icons.bolt_rounded, size: 40, color: Colors.amber.shade600),
                                     const SizedBox(height: 12),
                                     Text(
-                                      'ප්‍රශ්නයක් අහන්න හෝ උඩ තියෙන button එකක් click කරන්න',
+                                      isSi
+                                          ? 'ප්‍රශ්නයක් අහන්න හෝ උඩ තියෙන button එකක් click කරන්න'
+                                          : 'Ask a question or click a suggestion above',
                                       style: GoogleFonts.plusJakartaSans(
                                         fontSize: 16,
                                         fontWeight: FontWeight.bold,
@@ -371,7 +380,9 @@ class _DesktopAskViewState extends ConsumerState<DesktopAskView> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      'සිංහල, Singlish හෝ English වලින් ටයිප් කරලා Enter ඔබන්න. Internet හෝ GPU අවශ්‍ය නැහැ.',
+                                      isSi
+                                          ? 'සිංහල, Singlish හෝ English වලින් ටයිප් කරලා Enter ඔබන්න. Internet හෝ GPU අවශ්‍ය නැහැ.'
+                                          : 'Type in English, Sinhala, or Singlish and press Enter. 100% offline — no internet or GPU required.',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(fontSize: 13, color: textMuted),
                                     ),

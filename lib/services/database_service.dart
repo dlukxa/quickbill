@@ -468,6 +468,8 @@ class DatabaseService {
         phone TEXT,
         business_type TEXT,
         operating_hours TEXT,
+        bill_prefix TEXT,
+        inventory_source_branch_id INTEGER,
         is_active INTEGER DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -2139,6 +2141,159 @@ class DatabaseService {
       final id = await _insertWithId(txn, 'branches', branch.toMap());
       await _addToSyncQueue('branches', id, 'INSERT', executor: txn);
       return id;
+    });
+  }
+
+  /// Copies all active products from [fromBranchId] into [toBranchId].
+  /// When [copyStock] is false (default), each copied product starts with 0 stock
+  /// so the new branch tracks its own stock levels independently.
+  Future<int> copyProductsToBranch({
+    required int fromBranchId,
+    required int toBranchId,
+    bool copyStock = false,
+  }) async {
+    if (fromBranchId == toBranchId) return 0;
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    int count = 0;
+
+    await db.transaction((txn) async {
+      final sourceProducts = await txn.query(
+        'products',
+        where: 'branch_id = ? AND deleted = 0',
+        whereArgs: [fromBranchId],
+      );
+      for (final src in sourceProducts) {
+        final copy = Map<String, dynamic>.from(src);
+        copy.remove('id');
+        copy['branch_id'] = toBranchId;
+        if (!copyStock) {
+          copy['stock'] = 0.0;
+        }
+        copy['created_at'] = now;
+        copy['updated_at'] = now;
+        copy['synced'] = 0;
+        copy['deleted'] = 0;
+        final newId = await _insertWithId(txn, 'products', copy);
+        await _addToSyncQueue('products', newId, 'INSERT', executor: txn);
+        count++;
+      }
+    });
+    return count;
+  }
+
+  /// Transfers [quantity] of a product from [fromBranchId] to [toBranchId].
+  /// Automatically finds or creates the matching product in [toBranchId]
+  /// (by `base_barcode` first, then `name`) and logs `stock_history` entries
+  /// for both branches.
+  Future<void> transferStockBetweenBranches({
+    required int fromBranchId,
+    required int toBranchId,
+    required int sourceProductId,
+    required double quantity,
+    String? notes,
+  }) async {
+    if (fromBranchId == toBranchId || quantity <= 0) {
+      throw ArgumentError('Invalid branch transfer parameters');
+    }
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      final srcRows = await txn.query(
+        'products',
+        where: 'id = ? AND branch_id = ? AND deleted = 0',
+        whereArgs: [sourceProductId, fromBranchId],
+        limit: 1,
+      );
+      if (srcRows.isEmpty) {
+        throw StateError('Source product not found in source branch');
+      }
+      final src = srcRows.first;
+      final currentSrcStock = (src['stock'] as num?)?.toDouble() ?? 0.0;
+      if (currentSrcStock < quantity) {
+        throw StateError('Insufficient stock (${currentSrcStock.toStringAsFixed(2)} available)');
+      }
+
+      // 1. Deduct from source branch
+      await txn.update(
+        'products',
+        {
+          'stock': currentSrcStock - quantity,
+          'updated_at': now,
+          'synced': 0,
+        },
+        where: 'id = ?',
+        whereArgs: [sourceProductId],
+      );
+      final outHistId = await _insertWithId(txn, 'stock_history', {
+        'branch_id': fromBranchId,
+        'product_id': sourceProductId,
+        'quantity_change': -quantity,
+        'type': 'transfer_out',
+        'notes': notes ?? 'Transfer to Branch $toBranchId',
+        'created_at': now,
+      });
+      await _addToSyncQueue('stock_history', outHistId, 'INSERT', executor: txn);
+      await _addToSyncQueue('products', sourceProductId, 'UPDATE', executor: txn);
+
+      // 2. Find or create matching product in destination branch
+      final barcode = (src['base_barcode'] as String?)?.trim();
+      List<Map<String, dynamic>> destRows = const [];
+      if (barcode != null && barcode.isNotEmpty) {
+        destRows = await txn.query(
+          'products',
+          where: 'branch_id = ? AND base_barcode = ? AND deleted = 0',
+          whereArgs: [toBranchId, barcode],
+          limit: 1,
+        );
+      }
+      if (destRows.isEmpty) {
+        destRows = await txn.query(
+          'products',
+          where: 'branch_id = ? AND name = ? AND deleted = 0',
+          whereArgs: [toBranchId, src['name']],
+          limit: 1,
+        );
+      }
+
+      int destProductId;
+      if (destRows.isNotEmpty) {
+        destProductId = destRows.first['id'] as int;
+        final curDestStock = (destRows.first['stock'] as num?)?.toDouble() ?? 0.0;
+        await txn.update(
+          'products',
+          {
+            'stock': curDestStock + quantity,
+            'updated_at': now,
+            'synced': 0,
+          },
+          where: 'id = ?',
+          whereArgs: [destProductId],
+        );
+        await _addToSyncQueue('products', destProductId, 'UPDATE', executor: txn);
+      } else {
+        final copy = Map<String, dynamic>.from(src);
+        copy.remove('id');
+        copy['branch_id'] = toBranchId;
+        copy['stock'] = quantity;
+        copy['created_at'] = now;
+        copy['updated_at'] = now;
+        copy['synced'] = 0;
+        copy['deleted'] = 0;
+        destProductId = await _insertWithId(txn, 'products', copy);
+        await _addToSyncQueue('products', destProductId, 'INSERT', executor: txn);
+      }
+
+      final inHistId = await _insertWithId(txn, 'stock_history', {
+        'branch_id': toBranchId,
+        'product_id': destProductId,
+        'quantity_change': quantity,
+        'type': 'transfer_in',
+        'notes': notes ?? 'Transfer from Branch $fromBranchId',
+        'created_at': now,
+      });
+      await _addToSyncQueue('stock_history', inHistId, 'INSERT', executor: txn);
     });
   }
 
@@ -6251,6 +6406,7 @@ class DatabaseService {
         {
           'deleted': 1,
           'status': 'inactive',
+          'synced': 0,
           'updated_at': DateTime.now().toIso8601String()
         },
         where: 'id = ?',
@@ -6531,6 +6687,8 @@ class DatabaseService {
       },
       'branches': {
         'operating_hours': 'TEXT',
+        'bill_prefix': 'TEXT',
+        'inventory_source_branch_id': 'INTEGER',
       },
       'product_batches': {
         'branch_id': 'INTEGER NOT NULL DEFAULT 1',
@@ -6855,7 +7013,10 @@ class DatabaseService {
     }
 
     // PREVENT OVERWRITING LOCAL DELETIONS & RESOLVE LAST-WRITE-WINS CONFLICTS:
-    if (data['deleted'] == 0 || data['deleted'] == false) {
+    final incomingDeleted = data['deleted'];
+    if (incomingDeleted == null ||
+        incomingDeleted == 0 ||
+        incomingDeleted == false) {
       final existing = await db.query(
         table,
         columns: ['deleted', 'synced', 'updated_at'],
@@ -6916,9 +7077,17 @@ class DatabaseService {
 
     if (table == 'employees') {
       sanitizedData.remove('is_active');
+      final preservedDeleted = sanitizedData['deleted'];
+      final preservedSynced = sanitizedData['synced'];
       try {
         final employee = Employee.fromMap(sanitizedData);
         sanitizedData = employee.toMap();
+        if (preservedDeleted != null) {
+          sanitizedData['deleted'] = preservedDeleted;
+        }
+        if (preservedSynced != null) {
+          sanitizedData['synced'] = preservedSynced;
+        }
       } catch (e) {
         debugPrint('Error sanitizing employee record: $e');
       }

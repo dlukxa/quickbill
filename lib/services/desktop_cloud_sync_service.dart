@@ -383,12 +383,16 @@ class DesktopCloudSyncService {
       }
 
       if (operation == 'DELETE') {
-        groupedDocs.putIfAbsent(table, () => {})[recordId.toString()] = {
+        final payload = <String, dynamic>{
           'id': recordId,
           'deleted': 1,
           'synced': 1,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         };
+        if (table == 'employees') {
+          payload['status'] = 'inactive';
+        }
+        groupedDocs.putIfAbsent(table, () => {})[recordId.toString()] = payload;
         processedQueueIds.add(queueId);
         continue;
       }

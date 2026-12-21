@@ -123,25 +123,36 @@ class _QuickBillLoaderAppState extends State<QuickBillLoaderApp> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_isInitialized) {
-      return MaterialApp(
-        title: 'QuickBill POS',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: ThemeMode.light,
-        home: StartupLoadingScreen(
-          onInitializationComplete: () {
-            StartupLogger.log('QuickBillLoaderApp: onInitializationComplete fired -> transitioning to QuickBillApp');
-            setState(() {
-              _isInitialized = true;
-            });
-          },
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 380),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(animation),
+          child: child,
         ),
-      );
-    }
-
-    return const QuickBillApp();
+      ),
+      child: !_isInitialized
+          ? MaterialApp(
+              key: const ValueKey('loader_app'),
+              title: 'QuickBill POS',
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: ThemeMode.system,
+              home: StartupLoadingScreen(
+                onInitializationComplete: () {
+                  StartupLogger.log('QuickBillLoaderApp: onInitializationComplete fired -> transitioning to QuickBillApp');
+                  setState(() {
+                    _isInitialized = true;
+                  });
+                },
+              ),
+            )
+          : const QuickBillApp(key: ValueKey('main_app')),
+    );
   }
 }
 
@@ -164,6 +175,10 @@ class QuickBillApp extends ConsumerWidget {
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+        themeAnimationDuration: settings.enableAnimations
+            ? const Duration(milliseconds: 350)
+            : Duration.zero,
+        themeAnimationCurve: Curves.easeInOutCubic,
         localizationsDelegates: const [
           AppLocalizations.delegate,
           FallbackMaterialLocalizationDelegate(),
