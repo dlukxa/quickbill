@@ -7,6 +7,7 @@ import '../../providers/preference_provider.dart';
 import '../../services/database_service.dart';
 import '../../config/theme.dart';
 import '../../utils/pos_l10n.dart';
+import '../../utils/pin_lockout_tracker.dart';
 
 /// Returns true when the currently logged-in user is a restricted Staff/Cashier
 /// (not the Shop Owner).
@@ -38,36 +39,63 @@ Future<bool> verifyOwnerPin(
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) {
+          const lockoutKey = 'owner_override';
           Future<void> validateAndSubmit() async {
+            final rem = PinLockoutTracker.instance.remainingLockout(lockoutKey);
+            if (rem > Duration.zero) {
+              setState(() {
+                errorText = l10n.isSi
+                    ? 'වැරදි උත්සාහයන් වැඩියි. තත්පර ${rem.inSeconds} කින් නැවත උත්සාහ කරන්න.'
+                    : 'Too many attempts. Try again in ${rem.inSeconds}s.';
+              });
+              return;
+            }
+
             final entered = pinCtrl.text.trim();
             if (entered.isEmpty) {
               setState(() => errorText = l10n.isSi ? 'PIN අංකය ඇතුළත් කරන්න' : 'Enter Owner PIN');
               return;
             }
-            bool matched = entered == settings.ownerSecurityPin;
-            if (!matched) {
-              try {
-                final db = await DatabaseService.instance.database;
-                final rows = await db.query(
-                  'employees',
-                  where: "role = 'owner' AND status = 'active' AND deleted = 0",
-                );
+            bool matched = false;
+            bool checkedOwnerProfile = false;
+            try {
+              final db = await DatabaseService.instance.database;
+              final rows = await db.query(
+                'employees',
+                where: "role = 'owner' AND status = 'active' AND deleted = 0",
+              );
+              if (rows.isNotEmpty) {
+                checkedOwnerProfile = true;
                 for (final row in rows) {
                   final owner = Employee.fromMap(row);
-                  if (owner.verifyPin(entered) || owner.pin == entered) {
+                  if (owner.verifyPin(entered)) {
                     matched = true;
                     break;
                   }
                 }
-              } catch (_) {}
+              }
+            } catch (_) {}
+
+            // Single source of truth: SQLite active Owner profile PIN when present.
+            // Fall back to legacy ownerSecurityPin only if no Owner row exists yet.
+            if (!matched && !checkedOwnerProfile) {
+              matched = entered == settings.ownerSecurityPin;
             }
 
             if (matched) {
+              PinLockoutTracker.instance.recordSuccess(lockoutKey);
               if (ctx.mounted) Navigator.pop(ctx, true);
             } else {
-              setState(() => errorText = l10n.isSi
-                  ? 'PIN අංකය වැරදියි — Owner PIN එක නැවත පරීක්ෂා කරන්න'
-                  : 'Incorrect Owner PIN. Please try again.');
+              final lockedFor = PinLockoutTracker.instance.recordFailure(lockoutKey);
+              final left = PinLockoutTracker.instance.remainingAttempts(lockoutKey);
+              pinCtrl.clear();
+              setState(() => errorText = lockedFor > Duration.zero
+                  ? (l10n.isSi
+                      ? 'වැරදි උත්සාහයන් 5ක්! තත්පර ${lockedFor.inSeconds} කට අගුළු දමා ඇත.'
+                      : 'Too many attempts. Locked for ${lockedFor.inSeconds}s.')
+                  : (l10n.isSi
+                      ? 'PIN අංකය වැරදියි (තවත් අවස්ථා $left ක් ඇත)'
+                      : 'Incorrect Owner PIN ($left attempt${left == 1 ? '' : 's'} left).'));
             }
           }
 

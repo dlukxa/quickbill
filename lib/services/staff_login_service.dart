@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/employee.dart';
@@ -10,20 +11,28 @@ class StaffLoginService {
 
   FirebaseFirestore get _firestore => FirebaseFirestore.instance;
 
-  /// Generate a 6-digit numeric code and store the handshake in Firestore
-  Future<String> generateLoginCode(Employee employee, String ownerUid, String ownerEmail, String ownerPassword) async {
+  /// Generates a cryptographically random 6-digit numeric pairing code and
+  /// stores a short-lived (2-minute), password-free handshake in Firestore.
+  /// Never stores plaintext owner passwords in Firestore.
+  Future<String> generateLoginCode(
+    Employee employee,
+    String ownerUid,
+    String ownerEmail,
+  ) async {
     if (Platform.isWindows || Platform.isLinux || Firebase.apps.isEmpty) {
       throw Exception('Online staff pairing is not available in offline desktop mode.');
     }
-    final code = _generateRandomCode();
-    final expiry = DateTime.now().add(const Duration(minutes: 10));
+    final code = _generateSecureCode();
+    final now = DateTime.now();
+    final expiry = now.add(const Duration(minutes: 2));
 
     await _firestore.collection('temp_logins').doc(code).set({
       'employee_id': employee.id,
       'employee_name': employee.name,
+      'branch_id': employee.branchId,
       'owner_uid': ownerUid,
       'owner_email': ownerEmail,
-      'owner_password': ownerPassword, // Encrypted/hashed in a real app, but here we use it for the handshake
+      'created_at': Timestamp.fromDate(now),
       'expires_at': Timestamp.fromDate(expiry),
       'used': false,
     });
@@ -31,57 +40,59 @@ class StaffLoginService {
     return code;
   }
 
-  /// Validate a code and return the credentials if successful
+  /// Validates a 6-digit staff pairing code and marks it single-use immediately.
   Future<Map<String, dynamic>?> validateLoginCode(String rawCode) async {
     if (Platform.isWindows || Platform.isLinux || Firebase.apps.isEmpty) return null;
     final code = rawCode.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) return null;
+
     try {
       final docRef = _firestore.collection('temp_logins').doc(code);
       final doc = await docRef.get(const GetOptions(source: Source.serverAndCache));
 
       if (!doc.exists) {
-        print('STAFF_LOGIN_DEBUG: Code $code does not exist in Firestore.');
+        debugPrint('StaffLoginService: Code does not exist.');
         return null;
       }
 
       final data = doc.data()!;
-      final expiry = (data['expires_at'] as Timestamp).toDate();
+      final expiresTs = data['expires_at'];
+      final expiry = expiresTs is Timestamp ? expiresTs.toDate() : DateTime.fromMillisecondsSinceEpoch(0);
       final used = data['used'] as bool? ?? false;
       final now = DateTime.now();
 
-      print('STAFF_LOGIN_DEBUG: Code $code found. Expiry: $expiry (Now: $now). Used: $used');
-
       if (now.isAfter(expiry) || used) {
-        print('STAFF_LOGIN_DEBUG: Code $code is either expired or used. Deleting...');
-        // Clean up expired or used codes
-        await docRef.delete();
+        try {
+          await docRef.delete();
+        } catch (_) {}
         return null;
       }
 
-      // Mark as used immediately to prevent reuse
+      // Mark as used immediately to prevent replay
       await docRef.update({'used': true});
 
-
-    return {
-      'owner_uid': data['owner_uid'],
-      'email': data['owner_email'],
-      'password': data['owner_password'],
-      'employee_id': data['employee_id'],
-    };
+      return {
+        'owner_uid': data['owner_uid'],
+        'email': data['owner_email'],
+        'employee_id': data['employee_id'],
+        'branch_id': data['branch_id'],
+      };
     } catch (e) {
-      print('STAFF_LOGIN_DEBUG: Exception checking code: $e');
+      debugPrint('StaffLoginService: Exception checking code: $e');
       rethrow;
     }
   }
 
-  String _generateRandomCode() {
-    final rnd = Random();
+  String _generateSecureCode() {
+    final rnd = Random.secure();
     return (100000 + rnd.nextInt(900000)).toString();
   }
-  
-  /// Helper to clean up the document after successful sign-in
+
+  /// Cleans up the handshake document after successful pairing.
   Future<void> deleteCode(String code) async {
     if (Platform.isWindows || Platform.isLinux || Firebase.apps.isEmpty) return;
-    await _firestore.collection('temp_logins').doc(code).delete();
+    try {
+      await _firestore.collection('temp_logins').doc(code.trim()).delete();
+    } catch (_) {}
   }
 }

@@ -23,6 +23,7 @@ import 'batch_selection_sheet.dart';
 import '../../utils/category_icon_util.dart';
 import '../../utils/region_utils.dart';
 import '../../providers/employee_provider.dart';
+import '../../models/employee.dart';
 import '../../models/product.dart';
 import '../../models/customer.dart';
 import '../../models/service.dart';
@@ -40,6 +41,7 @@ import '../../widgets/cart_quantity_edit_dialog.dart';
 import '../../widgets/cart_item_discount_dialog.dart';
 import '../../services/sinhala_search_service.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
+import '../../widgets/pos/out_of_stock_prompt_dialog.dart';
 
 class BillingScreen extends ConsumerStatefulWidget {
   const BillingScreen({super.key});
@@ -521,6 +523,35 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
           batch: selectedBatch,
         );
         _showBarcodeSnack('✓ ${result.product!.sinhalaOrName} (${selectedBatch.batchNumber}) added');
+      }
+    } else if (result.product != null &&
+        result.message.contains('Out of stock') &&
+        mounted) {
+      final prod = result.product!;
+      final liveSettings = ref.read(settingsProvider);
+      final currentEmp = ref.read(currentEmployeeProvider).value;
+      final allowOversell = liveSettings.allowNegativeStock ||
+          (currentEmp != null &&
+              currentEmp.role != EmployeeRole.owner &&
+              currentEmp.rawPermissions.canSellOutOfStock);
+      if (allowOversell) {
+        ref.read(cartProvider.notifier).addProduct(prod);
+        _showBarcodeSnack('✓ ${prod.sinhalaOrName} added');
+        return;
+      }
+      final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+      final action = await OutOfStockPromptDialog.show(
+        context,
+        productName: prod.name,
+        currentStock: prod.trackBatches ? prod.calculatedStock : prod.stock,
+        unit: prod.unit,
+        isSi: liveSettings.languageCode == 'si',
+        canEnableSetting: canEnable,
+      );
+      if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
+        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        ref.read(cartProvider.notifier).addProduct(prod);
+        _showBarcodeSnack('✓ ${prod.sinhalaOrName} added');
       }
     } else {
       _showBarcodeSnack(
@@ -1313,9 +1344,46 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
     );
   }
 
+  bool _canSellOutOfStock() {
+    final liveSettings = ref.read(settingsProvider);
+    final currentEmp = ref.read(currentEmployeeProvider).value;
+    return liveSettings.allowNegativeStock ||
+        (currentEmp != null &&
+            currentEmp.role != EmployeeRole.owner &&
+            currentEmp.rawPermissions.canSellOutOfStock);
+  }
+
   Future<void> _handleProductTap(Product product) async {
     final stock = product.trackBatches ? product.calculatedStock : product.stock;
-    if (stock <= 0) return;
+    final liveSettings = ref.read(settingsProvider);
+    final currentEmp = ref.read(currentEmployeeProvider).value;
+    final allowOversell = _canSellOutOfStock();
+
+    if (product.type == 'product' && !allowOversell) {
+      final cart = ref.read(cartProvider);
+      double inCartBase = 0.0;
+      for (final c in cart) {
+        if (c.product?.id != null && c.product!.id == product.id) {
+          inCartBase += c.baseQuantity;
+        }
+      }
+      final remaining = stock - inCartBase;
+      if (remaining <= 0) {
+        final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+        final action = await OutOfStockPromptDialog.show(
+          context,
+          productName: product.name,
+          currentStock: remaining,
+          unit: product.unit,
+          isSi: liveSettings.languageCode == 'si',
+          canEnableSetting: canEnable,
+        );
+        if (!mounted) return;
+        if (action != OutOfStockPromptAction.enableAndProceed) return;
+        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        if (!mounted) return;
+      }
+    }
 
     HapticFeedback.lightImpact();
 
@@ -1405,10 +1473,10 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
 
   Widget _buildVerticalQuickMenuItem(Product product, Color cardColor, Color border, Color textColor, Color subColor) {
     final stock = product.trackBatches ? product.calculatedStock : product.stock;
-    final inStock = stock > 0;
+    final inStock = stock > 0 || _canSellOutOfStock();
     
     return GestureDetector(
-      onTap: inStock ? () => _handleProductTap(product) : null,
+      onTap: () => _handleProductTap(product),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         decoration: BoxDecoration(
@@ -1779,10 +1847,10 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
 
   Widget _buildHorizontalQuickMenuItem(Product product, Color cardColor, Color border, Color textColor, Color subColor) {
     final stock = product.trackBatches ? product.calculatedStock : product.stock;
-    final inStock = stock > 0;
+    final inStock = stock > 0 || _canSellOutOfStock();
     
     return GestureDetector(
-      onTap: inStock ? () => _handleProductTap(product) : null,
+      onTap: () => _handleProductTap(product),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

@@ -559,8 +559,8 @@ class _StartupLoadingScreenState extends ConsumerState<StartupLoadingScreen> wit
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     
-    // Cyber-dark styling palette
-    final bgColor = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF1F5F9);
+    // Cyber-dark styling palette matching Concept C logo background
+    final bgColor = isDark ? const Color(0xFF0A1121) : const Color(0xFFF1F5F9);
     final cardColor = isDark ? const Color(0xFF151D30) : Colors.white;
     final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final subTextColor = isDark ? Colors.white60 : const Color(0xFF475569);
@@ -630,37 +630,48 @@ class _StartupLoadingScreenState extends ConsumerState<StartupLoadingScreen> wit
                       // App logo icon (static on desktop to avoid continuous GPU shader buffer churn)
                       Platform.isWindows
                           ? Container(
-                              padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
-                                color: AppTheme.primaryGreen.withOpacity(0.1),
-                                shape: BoxShape.circle,
+                                borderRadius: BorderRadius.circular(24),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.35),
+                                    blurRadius: 24,
+                                    offset: const Offset(0, 10),
+                                  ),
+                                ],
                               ),
-                              child: Image.asset(
-                                'assets/images/logo.png',
-                                width: 64,
-                                height: 64,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(24),
+                                child: Image.asset(
+                                  'assets/images/logo.png',
+                                  width: 96,
+                                  height: 96,
+                                  fit: BoxFit.cover,
+                                ),
                               ),
                             )
                           : AnimatedBuilder(
                               animation: _pulseController,
                               builder: (context, child) {
                                 return Container(
-                                  padding: const EdgeInsets.all(20),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.primaryGreen.withOpacity(0.1),
-                                    shape: BoxShape.circle,
+                                    borderRadius: BorderRadius.circular(24),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: AppTheme.primaryGreen.withOpacity(0.15 * _pulseController.value),
-                                        blurRadius: 20,
+                                        color: const Color(0xFF0EA5E9).withOpacity(0.22 * _pulseController.value),
+                                        blurRadius: 28,
                                         spreadRadius: 2,
                                       ),
                                     ],
                                   ),
-                                  child: Image.asset(
-                                    'assets/images/logo.png',
-                                    width: 64,
-                                    height: 64,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(24),
+                                    child: Image.asset(
+                                      'assets/images/logo.png',
+                                      width: 96,
+                                      height: 96,
+                                      fit: BoxFit.cover,
+                                    ),
                                   ),
                                 );
                               },

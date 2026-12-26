@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +41,7 @@ import '../../widgets/pos/owner_pin_dialog.dart';
 import '../../widgets/pos/quick_return_exchange_dialog.dart';
 import '../../widgets/pos/cash_in_out_dialog.dart';
 import '../../widgets/pos/missing_items_dialog.dart';
+import '../../widgets/pos/out_of_stock_prompt_dialog.dart';
 import '../../widgets/hover_highlight.dart';
 import '../../widgets/pos/keyboard_shortcuts_dialog.dart';
 import '../../services/missing_items_service.dart';
@@ -55,6 +57,7 @@ import '../../utils/category_icon_util.dart';
 import '../../utils/l10n_extensions.dart';
 import '../../widgets/cached_product_image.dart';
 import '../../widgets/category_product_image.dart';
+import '../../services/seasonal_theme_service.dart';
 import '../../widgets/store_logo_widget.dart';
 import '../../widgets/receipt/receipt_preview_dialog.dart';
 import '../billing/quick_item_sheet.dart';
@@ -314,7 +317,24 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   Future<void> _ejectCashDrawer({bool isManual = false}) async {
+    final currentEmp = ref.read(currentEmployeeProvider).valueOrNull;
     final settings = ref.read(settingsProvider);
+    if (isManual && currentEmp != null && !currentEmp.canManageCashDrawer) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              settings.languageCode == 'si'
+                  ? 'මුදල් ලාච්චුව විවෘත කිරීමට ඔබට අවසර නැත.'
+                  : 'Access denied: Cash Drawer permission required.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
     final res = await CashDrawerService.instance.openCashDrawer(settings, isManual: isManual);
     if (isManual) {
       final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
@@ -351,6 +371,24 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   void _openAddStockPicker() {
+    final currentEmp = ref.read(currentEmployeeProvider).valueOrNull;
+    if (currentEmp != null && !currentEmp.canManageInventory) {
+      if (mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isSi
+                  ? 'තොග වෙනස් කිරීමට ඔබට අවසර නැත (Inventory අවසරය අවශ්‍යයි).'
+                  : 'Access denied: Inventory permission required to restock items.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
     final products = ref.read(productsProvider).valueOrNull ?? [];
 
     showDialog(
@@ -545,6 +583,24 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   void _openAddProduct({String? initialBarcode, String? initialName, Product? product}) {
+    final currentEmp = ref.read(currentEmployeeProvider).valueOrNull;
+    if (currentEmp != null && !currentEmp.canManageInventory) {
+      if (mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isSi
+                  ? 'අලුත් භාණ්ඩ ඇතුළත් කිරීමට ඔබට අවසර නැත (Inventory අවසරය අවශ්‍යයි).'
+                  : 'Access denied: Inventory permission required to add or edit products.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -624,7 +680,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       }
     }
 
-    // F3 or Ctrl+N / Cmd+N = Add New Product on PC
+    // F3 or Ctrl+N / Cmd+N = Add New Product on PC (only if employee has inventory access)
     if (key == LogicalKeyboardKey.f3 ||
         (key == LogicalKeyboardKey.keyN &&
             (HardwareKeyboard.instance.isControlPressed ||
@@ -633,16 +689,15 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       return true;
     }
 
-    // F4 or Ctrl+I / Cmd+I = Quick Custom Item on PC
-    if (key == LogicalKeyboardKey.f4 ||
-        (key == LogicalKeyboardKey.keyI &&
-            (HardwareKeyboard.instance.isControlPressed ||
-                HardwareKeyboard.instance.isMetaPressed))) {
+    // Ctrl+I / Cmd+I = Quick Custom Item on PC (keep F4 free for global Invoices & Sales tab)
+    if (key == LogicalKeyboardKey.keyI &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed)) {
       _openQuickCustomItem();
       return true;
     }
 
-    // F6 = Hold / Park Current Bill
+    // F6 = Hold / Park Current Bill (when cart is non-empty)
     if (key == LogicalKeyboardKey.f6) {
       if (ref.read(cartProvider).isNotEmpty) {
         _holdCurrentBill();
@@ -650,14 +705,20 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       }
     }
 
-    // F8 = Quick Return & Exchange by Bill #
+    // F8 = Quick Return & Exchange by Bill # (only if employee has return permission)
     if (key == LogicalKeyboardKey.f8) {
+      final currentEmp = ref.read(currentEmployeeProvider).valueOrNull;
+      if (currentEmp != null && !currentEmp.canProcessReturn) {
+        return false; // Let global F8 lock terminal or ignore
+      }
       QuickReturnExchangeDialog.show(context);
       return true;
     }
 
-    // F5 = Add Stock / Restock on PC
-    if (key == LogicalKeyboardKey.f5) {
+    // Ctrl+R = Add Stock / Restock on PC (keep F5 free for global Customers tab)
+    if (key == LogicalKeyboardKey.keyR &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed)) {
       _openAddStockPicker();
       return true;
     }
@@ -914,12 +975,49 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     } else if (result.product != null &&
         !result.message.toLowerCase().contains('expired') &&
         mounted) {
-      // Product exists in DB, but stock is 0: offer 1-step Quick Restock & Bill
+      final prod = result.product!;
+      final liveSettings = ref.read(settingsProvider);
+      final currentEmp = ref.read(currentEmployeeProvider).value;
+      final allowOversell = liveSettings.allowNegativeStock ||
+          (currentEmp != null &&
+              currentEmp.role != EmployeeRole.owner &&
+              currentEmp.rawPermissions.canSellOutOfStock);
+      if (allowOversell) {
+        ref.read(cartProvider.notifier).addProduct(
+              prod,
+              quantity: effectiveQty,
+              customPrice: _activeWholesaleOverride(prod),
+            );
+        PosSoundService.instance.playSuccess();
+        return;
+      }
+      // Product exists in DB, but stock is 0: explain clearly & let owner choose
       PosSoundService.instance.playError();
-      await _showQuickRestockAndBillDialog(
-        result.product!,
-        requestedQty: effectiveQty,
+      final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+      final action = await OutOfStockPromptDialog.show(
+        context,
+        productName: prod.name,
+        currentStock: prod.calculatedStock,
+        unit: prod.unit,
+        isSi: liveSettings.languageCode == 'si',
+        canEnableSetting: canEnable,
+        showRestockOption: true,
       );
+      if (!mounted) return;
+      if (action == OutOfStockPromptAction.enableAndProceed) {
+        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        ref.read(cartProvider.notifier).addProduct(
+              prod,
+              quantity: effectiveQty,
+              customPrice: _activeWholesaleOverride(prod),
+            );
+        PosSoundService.instance.playSuccess();
+      } else if (action == OutOfStockPromptAction.restock) {
+        await _showQuickRestockAndBillDialog(
+          prod,
+          requestedQty: effectiveQty,
+        );
+      }
     } else {
       PosSoundService.instance.playError();
       _showBarcodeSnack(result.message, isError: true);
@@ -2230,13 +2328,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           ),
           const SizedBox(width: 10),
 
-          // Clean, non-scrolling right-aligned counter actions (no horizontal scroll!)
+          // Clean, full-size right-aligned counter actions (scrolls smoothly on narrow windows instead of shrinking tiny!)
           Expanded(
             child: Align(
               alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2505,17 +2603,6 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       const SizedBox(width: 6),
                     ],
 
-                    if (canManageEmployees) ...[
-                      _TopBarIconButton(
-                        icon: _showCashierPanel ? Icons.group_off_rounded : Icons.group_rounded,
-                        tooltip: l10n.cashiers,
-                        isActive: _showCashierPanel,
-                        isDark: isDark,
-                        onTap: () => setState(() => _showCashierPanel = !_showCashierPanel),
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-
                     _TopBarIconButton(
                       icon: isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
                       tooltip: isDark ? l10n.lightMode : l10n.darkMode,
@@ -2544,6 +2631,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final hintColor = isDark ? Colors.white38 : const Color(0xFF94A3B8);
 
+    final seasonOverride = ref.watch(seasonalThemeOverrideProvider);
+    final seasonalTheme = SeasonalThemeService.resolve(override: seasonOverride);
+    final activeAccent = seasonalTheme.isActive ? seasonalTheme.primaryAccent : const Color(0xFF10B981);
+
     return Container(
       color: panelBg,
       child: Column(
@@ -2554,11 +2645,9 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               builder: (context, constraints) {
                 final isCompact = constraints.maxWidth < 920;
                 final isUltraCompact = constraints.maxWidth < 740;
+                final isStackedBar = constraints.maxWidth < 780;
 
-                return Row(
-                  children: [
-                    Expanded(
-                      child: Container(
+                final searchField = Container(
                         decoration: BoxDecoration(
                           boxShadow: [
                             BoxShadow(
@@ -2705,14 +2794,16 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: const BorderSide(color: Color(0xFF10B981), width: 1.5),
+                              borderSide: BorderSide(color: activeAccent, width: 1.5),
                             ),
                             contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                           ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
+                      );
+
+                final actionControls = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     ElevatedButton.icon(
                       onPressed: () => _openAddProduct(initialName: _searchQuery.isNotEmpty ? _searchQuery : null),
                       icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
@@ -2912,6 +3003,35 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             },
                           ),
                         ],
+                      ),
+                    ),
+                  ],
+                );
+
+                if (isStackedBar) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      searchField,
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: actionControls,
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      fit: FlexFit.loose,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: actionControls,
                       ),
                     ),
                   ],
@@ -3852,7 +3972,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   Future<void> _onProductSelected(Product product, bool isDark) async {
-    if (product.type == 'product') {
+    final liveSettings = ref.read(settingsProvider);
+    final currentEmp = ref.read(currentEmployeeProvider).value;
+    final allowOversell = liveSettings.allowNegativeStock ||
+        (currentEmp != null &&
+            currentEmp.role != EmployeeRole.owner &&
+            currentEmp.rawPermissions.canSellOutOfStock);
+    if (product.type == 'product' && !allowOversell) {
       final cart = ref.read(cartProvider);
       double inCartBase = 0.0;
       for (final c in cart) {
@@ -3860,9 +3986,28 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           inCartBase += c.baseQuantity;
         }
       }
-      if (product.calculatedStock - inCartBase <= 0) {
-        await _showQuickRestockAndBillDialog(product);
-        return;
+      final remaining = product.calculatedStock - inCartBase;
+      if (remaining <= 0) {
+        final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+        final action = await OutOfStockPromptDialog.show(
+          context,
+          productName: product.name,
+          currentStock: remaining,
+          unit: product.unit,
+          isSi: liveSettings.languageCode == 'si',
+          canEnableSetting: canEnable,
+          showRestockOption: true,
+        );
+        if (!mounted) return;
+        if (action == OutOfStockPromptAction.restock) {
+          await _showQuickRestockAndBillDialog(product);
+          return;
+        }
+        if (action != OutOfStockPromptAction.enableAndProceed) {
+          return;
+        }
+        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        if (!mounted) return;
       }
     }
 
@@ -5987,6 +6132,7 @@ class _ProductListRow extends ConsumerWidget {
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 520;
         final isVeryCompact = constraints.maxWidth < 340;
+        final isNarrowTile = constraints.maxWidth < 310;
 
         return Tooltip(
           message: isOutOfStock
@@ -6111,6 +6257,71 @@ class _ProductListRow extends ConsumerWidget {
                         ],
                       ),
                       const SizedBox(height: 2),
+                      if (isNarrowTile)
+                        Row(
+                          children: [
+                            InkWell(
+                              onTap: () => AddStockDialog.show(context, product: product, isDark: isDark),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppTheme.stockStatusColor(liveStock.status).withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: AppTheme.stockStatusColor(liveStock.status),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      liveStock.label,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  Formatters.currency(product.price),
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                    color: const Color(0xFF10B981),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => _showActionSheet(context, ref),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(Icons.more_vert_rounded, color: subColor, size: 15),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
                       Row(
                         children: [
                           if (product.category != null && product.category!.isNotEmpty)
@@ -6162,6 +6373,7 @@ class _ProductListRow extends ConsumerWidget {
                     ],
                   ),
                 ),
+                if (!isNarrowTile) ...[
                 const SizedBox(width: 8),
 
                 // Clickable Stock Badge
@@ -6261,6 +6473,7 @@ class _ProductListRow extends ConsumerWidget {
                     ),
                   ),
                 ),
+                ],
               ],
             ),
           ),
@@ -7099,9 +7312,38 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error completing sale: $e'), backgroundColor: AppTheme.errorRed),
-        );
+        final msg = e.toString();
+        final isOutOfStockError = msg.contains('Insufficient stock') ||
+            msg.contains('Insufficient batch stock');
+        if (isOutOfStockError) {
+          final liveSettings = ref.read(settingsProvider);
+          final currentEmp = ref.read(currentEmployeeProvider).value;
+          final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+          final firstProd = widget.cartItems
+              .map((c) => c.product)
+              .whereType<Product>()
+              .firstOrNull;
+          final action = await OutOfStockPromptDialog.show(
+            context,
+            productName: firstProd?.name ?? 'Product',
+            currentStock: firstProd?.calculatedStock ?? 0,
+            unit: firstProd?.unit ?? 'pcs',
+            isSi: liveSettings.languageCode == 'si',
+            canEnableSetting: canEnable,
+            isCheckoutContext: true,
+          );
+          if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
+            await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+            if (mounted) {
+              setState(() => _isProcessing = false);
+              await _processSale();
+            }
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error completing sale: $e'), backgroundColor: AppTheme.errorRed),
+          );
+        }
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);

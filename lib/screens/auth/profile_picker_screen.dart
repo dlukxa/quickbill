@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../config/theme.dart';
 import '../../main.dart';
+import '../../providers/desktop_nav_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../utils/pin_lockout_tracker.dart';
 import '../../widgets/animate_in.dart';
 import '../../models/employee.dart';
 import '../../generated/l10n/app_localizations.dart';
@@ -29,11 +32,13 @@ class ProfilePickerScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
 
     final title = isDesktop
-        ? 'Disconnect POS Terminal'
+        ? (l10n?.localeName == 'si' ? 'වෙළඳසැල් පිවිසුම් තිරයට ආපසු යන්නද?' : 'Return to Shop Login?')
         : (isStaffDevice ? 'Unlink This Device' : (l10n?.signOut ?? 'Sign Out'));
 
     final content = isDesktop
-        ? 'Are you sure you want to disconnect this terminal? You will return to the shop connection screen.'
+        ? (l10n?.localeName == 'si'
+            ? 'ඔබව නැවත Shop Login / QR තිරයට ගෙන යයි. ඔබේ පරිගණකයේ ඇති භාණ්ඩ සහ බිල්පත් දත්ත කිසිවක් මැකෙන්නේ නැත.'
+            : 'You will return to the shop connection screen. Your local products and sales data will NOT be deleted.')
         : (isStaffDevice
             ? 'Are you sure you want to unlink this device from the shop? All local data will be cleared.'
             : (l10n?.localeName == 'si'
@@ -62,9 +67,14 @@ class ProfilePickerScreen extends ConsumerWidget {
             child: Text(l10n?.cancel ?? 'Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isDesktop ? AppTheme.primaryGreen : Colors.red,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(isDesktop ? 'Disconnect' : (l10n?.signOut ?? 'Sign Out')),
+            child: Text(isDesktop
+                ? (l10n?.localeName == 'si' ? 'ආපසු යන්න' : 'Go Back')
+                : (l10n?.signOut ?? 'Sign Out')),
           ),
         ],
       ),
@@ -104,6 +114,11 @@ class ProfilePickerScreen extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
+        leading: IconButton(
+          onPressed: () => _handleSignOutOrUnlink(context, ref),
+          icon: Icon(Icons.arrow_back_rounded, color: context.onSurface.withValues(alpha: 0.7)),
+          tooltip: l10n?.localeName == 'si' ? 'ආපසු / වෙළඳසැල මාරු කරන්න' : 'Back / Switch Shop',
+        ),
         actions: [
           IconButton(
             onPressed: () async {
@@ -226,19 +241,24 @@ class ProfilePickerScreen extends ConsumerWidget {
                           ),
                         );
                       }
-                      return GridView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          crossAxisSpacing: 20,
-                          mainAxisSpacing: 20,
-                          childAspectRatio: 0.9,
+                      return Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                          child: Wrap(
+                            spacing: 24,
+                            runSpacing: 24,
+                            alignment: WrapAlignment.center,
+                            runAlignment: WrapAlignment.center,
+                            children: [
+                              for (final employee in displayEmployees)
+                                SizedBox(
+                                  width: 210,
+                                  height: 225,
+                                  child: _ProfileCard(employee: employee),
+                                ),
+                            ],
+                          ),
                         ),
-                        itemCount: displayEmployees.length,
-                        itemBuilder: (context, index) {
-                          final employee = displayEmployees[index];
-                          return _ProfileCard(employee: employee);
-                        },
                       );
                     },
                     loading: () => const Center(child: CircularProgressIndicator(color: AppTheme.primaryGreen)),
@@ -277,6 +297,253 @@ class _ProfileCard extends ConsumerWidget {
 
   const _ProfileCard({required this.employee});
 
+  bool _hasAccessToDesktopTab(Employee emp, int tabIndex) {
+    switch (tabIndex) {
+      case 0: // POS Terminal
+      case 3: // Invoices & Sales
+      case 4: // Customers
+        return true;
+      case 1: // Dashboard
+      case 6: // Expenses
+      case 9: // Timeline
+      case 10: // Ask QuickBill
+        return emp.canViewReports;
+      case 2: // Inventory
+      case 5: // Suppliers
+      case 8: // Batches
+        return emp.canManageInventory;
+      case 7: // Settings
+        return emp.canManageEmployees || emp.isAdmin;
+      case 11: // Staff & Access (Owner Only)
+        return emp.isAdmin;
+      default:
+        return false;
+    }
+  }
+
+  Future<void> _promptPinAndSelect(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    final isSi = l10n?.localeName == 'si';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final lockoutKey = 'emp_${employee.id ?? employee.name}';
+    final pinCtrl = TextEditingController();
+    String? errorText;
+    Timer? lockoutTimer;
+
+    try {
+      final initialRem = PinLockoutTracker.instance.remainingLockout(lockoutKey);
+      if (initialRem > Duration.zero) {
+        errorText = isSi
+            ? 'වැරදි උත්සාහයන් වැඩියි. තත්පර ${initialRem.inSeconds} කින් නැවත උත්සාහ කරන්න.'
+            : 'Too many attempts. Try again in ${initialRem.inSeconds}s.';
+      }
+
+      final verified = await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            void ensureTicker() {
+              if (lockoutTimer?.isActive ?? false) return;
+              if (!PinLockoutTracker.instance.isLocked(lockoutKey)) return;
+              lockoutTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+                if (!ctx.mounted) {
+                  t.cancel();
+                  return;
+                }
+                final rem = PinLockoutTracker.instance.remainingLockout(lockoutKey);
+                if (rem == Duration.zero) {
+                  t.cancel();
+                  setDialogState(() => errorText = null);
+                } else {
+                  setDialogState(() {
+                    errorText = isSi
+                        ? 'වැරදි උත්සාහයන් වැඩියි. තත්පර ${rem.inSeconds} කින් නැවත උත්සාහ කරන්න.'
+                        : 'Too many attempts. Try again in ${rem.inSeconds}s.';
+                  });
+                }
+              });
+            }
+
+            ensureTicker();
+
+            void submitPin() {
+              final rem = PinLockoutTracker.instance.remainingLockout(lockoutKey);
+              if (rem > Duration.zero) {
+                setDialogState(() {
+                  errorText = isSi
+                      ? 'වැරදි උත්සාහයන් වැඩියි. තත්පර ${rem.inSeconds} කින් නැවත උත්සාහ කරන්න.'
+                      : 'Too many attempts. Try again in ${rem.inSeconds}s.';
+                });
+                ensureTicker();
+                return;
+              }
+
+              final entered = pinCtrl.text.trim();
+              if (entered.isEmpty) {
+                setDialogState(() {
+                  errorText = isSi ? 'PIN අංකය ඇතුළත් කරන්න' : 'Please enter your PIN';
+                });
+                return;
+              }
+
+              if (!employee.verifyPin(entered)) {
+                final lockedFor = PinLockoutTracker.instance.recordFailure(lockoutKey);
+                final left = PinLockoutTracker.instance.remainingAttempts(lockoutKey);
+                pinCtrl.clear();
+                setDialogState(() {
+                  errorText = lockedFor > Duration.zero
+                      ? (isSi
+                          ? 'වැරදි උත්සාහයන් 5ක්! තත්පර ${lockedFor.inSeconds} කට අගුළු දමා ඇත.'
+                          : 'Too many attempts. Locked for ${lockedFor.inSeconds}s.')
+                      : (isSi
+                          ? 'PIN අංකය වැරදියි (තවත් අවස්ථා $left ක් ඇත)'
+                          : 'Incorrect PIN ($left attempt${left == 1 ? '' : 's'} left).');
+                });
+                if (lockedFor > Duration.zero) ensureTicker();
+                return;
+              }
+
+              PinLockoutTracker.instance.recordSuccess(lockoutKey);
+              Navigator.of(ctx).pop(true);
+            }
+
+            return AlertDialog(
+              backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: AppTheme.primaryGreen.withValues(alpha: 0.15),
+                    child: Icon(
+                      employee.isAdmin ? Icons.shield_rounded : Icons.lock_rounded,
+                      color: AppTheme.primaryGreen,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          employee.name,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          isSi ? 'ඇතුළු වීමට PIN අංකය යොදන්න' : 'Enter PIN to unlock profile',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            color: context.subText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 340,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: pinCtrl,
+                      autofocus: true,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      textAlign: TextAlign.center,
+                      onSubmitted: (_) => submitPin(),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 8,
+                      ),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        labelText: isSi ? 'PIN අංකය' : 'PIN',
+                        errorText: errorText,
+                        prefixIcon: const Icon(Icons.pin_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    if (employee.hasDefaultPin) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.info_outline_rounded, size: 16, color: Colors.amber),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isSi
+                                    ? 'පළමු වරට ඇතුළු වීමෙන් පසු Staff & Access තුළින් ඔබේ PIN අංකය වෙනස් කරගන්න.'
+                                    : 'Default PIN active. Please set a custom PIN in Staff & Access after signing in.',
+                                style: GoogleFonts.plusJakartaSans(fontSize: 11.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: Text(l10n?.cancel ?? 'Cancel'),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryGreen,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: submitPin,
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: Text(isSi ? 'ඇතුළු වන්න' : 'Unlock'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+
+      if (verified != true) return;
+
+      await ref.read(currentEmployeeProvider.notifier).selectEmployee(employee);
+
+      // Reset active desktop tab to POS Terminal if this profile lacks access to the previous tab
+      final currentTab = ref.read(desktopNavIndexProvider);
+      if (!_hasAccessToDesktopTab(employee, currentTab)) {
+        ref.read(desktopNavIndexProvider.notifier).state = 0;
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Login failed: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      lockoutTimer?.cancel();
+      pinCtrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isOwner = employee.rawRole == EmployeeRole.owner;
@@ -286,18 +553,7 @@ class _ProfileCard extends ConsumerWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () async {
-
-             try {
-               await ref.read(currentEmployeeProvider.notifier).selectEmployee(employee);
-             } catch (e) {
-               if (context.mounted) {
-                 ScaffoldMessenger.of(context).showSnackBar(
-                   SnackBar(content: Text('Login failed: $e'), backgroundColor: Colors.red),
-                 );
-               }
-             }
-          },
+          onTap: () => _promptPinAndSelect(context, ref),
           borderRadius: BorderRadius.circular(24),
           child: Container(
             decoration: BoxDecoration(

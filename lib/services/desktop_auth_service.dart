@@ -808,6 +808,135 @@ class DesktopAuthService {
     );
   }
 
+  /// Sends a 6-digit SMS OTP via the `sendPhoneOtp` Cloud Function (SMSAPI.lk).
+  /// `purpose`: `'login'` for sign-in, `'link'` for attaching a phone to an
+  /// existing Email/Google account without losing any shop data.
+  Future<({String phone, int cooldownSec, int expiresInSec})> sendPhoneOtp({
+    required String phone,
+    String purpose = 'login',
+  }) async {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('කරුණාකර ඔබේ ජංගම දුරකථන අංකය ඇතුළත් කරන්න (උදා: 077 123 4567).');
+    }
+    try {
+      final res = await _dio.post(
+        '$_functionsBaseUrl/sendPhoneOtp',
+        data: {
+          'phone': trimmed,
+          'purpose': purpose,
+        },
+      );
+      final data = (res.data as Map<String, dynamic>?) ?? const {};
+      return (
+        phone: (data['phone'] as String?) ?? trimmed,
+        cooldownSec: (data['cooldownSec'] as num?)?.toInt() ?? 60,
+        expiresInSec: (data['expiresInSec'] as num?)?.toInt() ?? 300,
+      );
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty ? msg : 'SMS OTP යැවීමට නොහැකි විය. අන්තර්ජාල සම්බන්ධතාව පරීක්ෂා කරන්න.',
+      );
+    }
+  }
+
+  /// Verifies a 6-digit SMS OTP, exchanges the minted Firebase Custom Token,
+  /// and signs the owner into their shop (preserving all local SQLite data).
+  Future<TerminalCredentials> verifyPhoneOtpAndSignIn({
+    required String phone,
+    required String otp,
+    int branchId = 1,
+  }) async {
+    final cleanOtp = otp.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(cleanOtp)) {
+      throw Exception('කරුණාකර ඉලක්කම් 6ක OTP කේතය ඇතුළත් කරන්න.');
+    }
+
+    try {
+      final res = await _dio.post(
+        '$_functionsBaseUrl/verifyPhoneOtp',
+        data: {
+          'phone': phone.trim(),
+          'otp': cleanOtp,
+        },
+      );
+      final data = res.data as Map<String, dynamic>;
+      final customToken = data['customToken'] as String;
+      final uid = data['uid'] as String;
+      final email = data['email'] as String?;
+
+      final exchange = await exchangeCustomToken(customToken);
+      final deviceId = await getOrCreateDeviceId();
+      final creds = TerminalCredentials(
+        deviceId: deviceId,
+        shopUid: uid,
+        branchId: branchId,
+        refreshToken: exchange['refreshToken'] as String,
+        email: email ?? (data['phone'] as String?),
+        authMode: 'owner',
+      );
+      await _store.writeCredentials(creds);
+      _credentials = creds;
+      _idToken = exchange['idToken'] as String;
+      final expiresIn = int.tryParse('${exchange['expiresIn']}') ?? 3600;
+      _idTokenExpiresAt = DateTime.now().add(Duration(seconds: expiresIn));
+      _setState(TerminalAuthState.authenticated);
+
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('desktop_shop_uid', uid);
+        await prefs.setString('active_shop_uid', uid);
+      } catch (_) {}
+
+      // Mirror sign-in onto native FirebaseAuth on macOS when available
+      if (!Platform.isWindows && !Platform.isLinux && Firebase.apps.isNotEmpty) {
+        try {
+          await FirebaseAuth.instance.signInWithCustomToken(customToken);
+        } catch (_) {}
+      }
+
+      return creds;
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty ? msg : 'OTP තහවුරු කිරීමට නොහැකි විය. නැවත උත්සාහ කරන්න.',
+      );
+    }
+  }
+
+  /// Links a verified Sri Lankan mobile number to the currently signed-in
+  /// Email/Google owner account (same UID, zero data loss).
+  Future<String> linkPhoneWithOtp({
+    required String phone,
+    required String otp,
+  }) async {
+    final token = await getValidIdToken();
+    if (token == null || token.isEmpty) {
+      throw Exception('කරුණාකර මුලින්ම Google හෝ Email ගිණුමෙන් log වන්න.');
+    }
+    try {
+      final res = await _dio.post(
+        '$_functionsBaseUrl/linkPhoneOtp',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+        data: {
+          'phone': phone.trim(),
+          'otp': otp.trim(),
+        },
+      );
+      final data = (res.data as Map<String, dynamic>?) ?? const {};
+      return (data['phone'] as String?) ?? phone.trim();
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty ? msg : 'දුරකථන අංකය සම්බන්ධ කිරීමට නොහැකි විය.',
+      );
+    }
+  }
+
   Future<String> getOrCreateDeviceId() async {
     final existing = await _store.readDeviceId();
     if (existing != null) return existing;

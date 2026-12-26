@@ -53,13 +53,11 @@ class _StaffLoginHandshakeDialogState extends ConsumerState<StaffLoginHandshakeD
       if (user == null) throw 'User not authenticated';
 
       final email = user.email ?? user.phoneNumber ?? 'phone_user';
-      const passwordPlaceholder = 'bypass_password';
 
       final code = await StaffLoginService.instance.generateLoginCode(
         widget.employee,
         user.uid,
         email,
-        passwordPlaceholder,
       );
 
       if (mounted) {

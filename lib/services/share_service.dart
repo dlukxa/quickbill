@@ -6,6 +6,7 @@ import '../models/sale_item.dart';
 import '../providers/preference_provider.dart';
 import '../utils/formatters.dart';
 import 'pdf_service.dart';
+import 'seasonal_theme_service.dart';
 
 class ShareService {
   static final ShareService instance = ShareService._();
@@ -35,6 +36,15 @@ class ShareService {
     buffer.writeln('---------------------------');
     if (settings.receiptFooter.isNotEmpty) {
       buffer.writeln(settings.receiptFooter);
+    }
+    final activeSeason = SeasonalThemeService.resolveForDate(DateTime.now());
+    if (settings.showSeasonalReceiptGreeting && activeSeason.isActive) {
+      final isSi = settings.receiptLanguage == 'si' ||
+          settings.receiptLanguage == 'bilingual';
+      final greeting = activeSeason.receiptGreeting(isSi: isSi);
+      if (greeting.trim().isNotEmpty) {
+        buffer.writeln(greeting.trim());
+      }
     }
     return buffer.toString();
   }

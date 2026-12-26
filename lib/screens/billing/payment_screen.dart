@@ -10,12 +10,16 @@ import '../../services/pdf_service.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
 import '../../models/customer.dart';
+import '../../models/employee.dart';
+import '../../models/product.dart';
+import '../../providers/employee_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../services/printing_service.dart';
 import '../../generated/l10n/app_localizations.dart';
 import '../../services/share_service.dart';
 import '../../utils/region_utils.dart';
 import '../../providers/multi_bill_provider.dart';
+import '../../widgets/pos/out_of_stock_prompt_dialog.dart';
 import '../../widgets/receipt/receipt_preview_dialog.dart';
 
 class PaymentScreen extends ConsumerStatefulWidget {
@@ -115,10 +119,42 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+        final msg = e.toString();
+        final isOutOfStockError = msg.contains('Insufficient stock') ||
+            msg.contains('Insufficient batch stock');
+        if (isOutOfStockError) {
+          final liveSettings = ref.read(settingsProvider);
+          final currentEmp = ref.read(currentEmployeeProvider).value;
+          final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
+          final firstProd = widget.cartItems
+              .map((c) => c.product)
+              .whereType<Product>()
+              .firstOrNull;
+          final action = await OutOfStockPromptDialog.show(
+            context,
+            productName: firstProd?.name ?? 'Product',
+            currentStock: firstProd?.calculatedStock ?? 0,
+            unit: firstProd?.unit ?? 'pcs',
+            isSi: liveSettings.languageCode == 'si',
+            canEnableSetting: canEnable,
+            isCheckoutContext: true,
+          );
+          if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
+            await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+            if (mounted) {
+              setState(() => _isProcessing = false);
+              await _completeSale();
+              return;
+            }
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.errorRed),
+          );
+        }
       }
     } finally {
-      setState(() => _isProcessing = false);
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
@@ -665,22 +701,22 @@ class _SuccessDialogState extends ConsumerState<_SuccessDialog> {
               onPressed: () async => PdfService.instance.generateProfessionalInvoice(widget.sale, _buildSaleItems(), settings: settings),
               child: Text(widget.l10n.printInvoiceA4),
             ),
-            if (widget.sale.customerPhone != null && widget.sale.customerPhone!.isNotEmpty) ...[
-              OutlinedButton.icon(
-                onPressed: () => ShareService.instance.shareViaWhatsApp(widget.sale, _buildSaleItems(), settings),
-                icon: const Icon(Icons.chat, size: 18),
-                label: Text(widget.l10n.shareViaWhatsApp),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.green.shade700,
-                  side: BorderSide(color: Colors.green.shade700),
-                ),
+            // Always allow WhatsApp PDF / SMS sharing on mobile (great for
+            // power-cut billing even without saving the customer first).
+            OutlinedButton.icon(
+              onPressed: () => ShareService.instance.shareViaWhatsApp(widget.sale, _buildSaleItems(), settings),
+              icon: const Icon(Icons.chat, size: 18),
+              label: Text(widget.l10n.shareViaWhatsApp),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.green.shade700,
+                side: BorderSide(color: Colors.green.shade700),
               ),
-              OutlinedButton.icon(
-                onPressed: () => ShareService.instance.shareViaSMS(widget.sale, _buildSaleItems(), settings),
-                icon: const Icon(Icons.message, size: 18),
-                label: Text(widget.l10n.shareViaSMS),
-              ),
-            ],
+            ),
+            OutlinedButton.icon(
+              onPressed: () => ShareService.instance.shareViaSMS(widget.sale, _buildSaleItems(), settings),
+              icon: const Icon(Icons.message, size: 18),
+              label: Text(widget.l10n.shareViaSMS),
+            ),
             TextButton(
               onPressed: () {
                 Navigator.of(context).pop();

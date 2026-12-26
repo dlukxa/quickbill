@@ -20,7 +20,9 @@ class AddEmployeeScreen extends ConsumerStatefulWidget {
 class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
+  late TextEditingController _pinController;
   late TextEditingController _discountController;
+  bool _obscurePin = true;
   late String _role;
   late int _branchId;
   late bool _canGiveDiscount;
@@ -33,6 +35,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
   late bool _canManageCashDrawer;
   late bool _canCloseShift;
   late bool _canViewCostPrice;
+  late bool _canSellOutOfStock;
   bool _isSaving = false;
 
   @override
@@ -40,6 +43,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
     super.initState();
     final emp = widget.employee;
     _nameController = TextEditingController(text: emp?.name ?? '');
+    _pinController = TextEditingController();
     _discountController = TextEditingController(
       text: (emp?.rawPermissions.maxDiscountPercent ?? 5.0).toString(),
     );
@@ -56,6 +60,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
     _canManageCashDrawer = emp?.rawPermissions.canManageCashDrawer ?? false;
     _canCloseShift = emp?.rawPermissions.canCloseShift ?? false;
     _canViewCostPrice = emp?.rawPermissions.canViewCostPrice ?? false;
+    _canSellOutOfStock = emp?.rawPermissions.canSellOutOfStock ?? false;
   }
 
   void _applyPreset(EmployeePermissions preset) {
@@ -70,6 +75,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
       _canManageCashDrawer = preset.canManageCashDrawer;
       _canCloseShift = preset.canCloseShift;
       _canViewCostPrice = preset.canViewCostPrice;
+      _canSellOutOfStock = preset.canSellOutOfStock;
       _discountController.text = preset.maxDiscountPercent.toString();
     });
   }
@@ -77,6 +83,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _pinController.dispose();
     _discountController.dispose();
     super.dispose();
   }
@@ -98,13 +105,16 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
         canManageCashDrawer: _canManageCashDrawer,
         canCloseShift: _canCloseShift,
         canViewCostPrice: _canViewCostPrice,
+        canSellOutOfStock: _canSellOutOfStock,
         maxDiscountPercent: double.tryParse(_discountController.text) ?? 5.0,
       );
+
+      final enteredPin = _pinController.text.trim();
 
       if (widget.employee == null) {
         final newEmployee = Employee(
           name: _nameController.text.trim(),
-          pin: Employee.hashPin('0000'), // Default PIN, in a real app would prompt
+          pin: Employee.hashPin(enteredPin),
           branchId: _branchId,
           role: EmployeeRole.values.firstWhere((e) => e.name == _role, orElse: () => EmployeeRole.staff),
           permissions: newPermissions,
@@ -114,6 +124,7 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
       } else {
         final updatedEmployee = widget.employee!.copyWith(
           name: _nameController.text.trim(),
+          pin: enteredPin.isNotEmpty ? Employee.hashPin(enteredPin) : widget.employee!.pin,
           branchId: _branchId,
           role: EmployeeRole.values.firstWhere((e) => e.name == _role, orElse: () => EmployeeRole.staff),
           permissions: newPermissions,
@@ -186,6 +197,34 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
                           prefixIcon: Icon(Icons.person_outline),
                         ),
                         validator: (value) => value == null || value.trim().isEmpty ? 'Please enter a name' : null,
+                      ),
+                      const SizedBox(height: 20),
+                      TextFormField(
+                        controller: _pinController,
+                        obscureText: _obscurePin,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        style: GoogleFonts.plusJakartaSans(letterSpacing: 3, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          labelText: isEdit ? 'New Login PIN (optional)' : 'Login PIN (4-6 digits)',
+                          hintText: isEdit ? 'Leave blank to keep existing PIN' : 'Enter 4-6 digit secret PIN',
+                          counterText: '',
+                          prefixIcon: const Icon(Icons.pin_outlined),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                            onPressed: () => setState(() => _obscurePin = !_obscurePin),
+                          ),
+                        ),
+                        validator: (value) {
+                          final trimmed = (value ?? '').trim();
+                          if (!isEdit && trimmed.isEmpty) {
+                            return 'Please set a 4-6 digit login PIN';
+                          }
+                          if (trimmed.isNotEmpty && !RegExp(r'^\d{4,6}$').hasMatch(trimmed)) {
+                            return 'PIN must be 4 to 6 digits';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 20),
                       DropdownButtonFormField<String>(
@@ -322,6 +361,12 @@ class _AddEmployeeScreenState extends ConsumerState<AddEmployeeScreen> {
                           subtitle: 'Can process customer returns and exchanges',
                           value: _canProcessReturn,
                           onChanged: (val) => setState(() => _canProcessReturn = val),
+                        ),
+                        _buildPermissionSwitch(
+                          title: 'Sell Out-of-Stock Items',
+                          subtitle: 'Can bill 0-stock items (e.g. sugar/rice) with negative stock',
+                          value: _canSellOutOfStock,
+                          onChanged: (val) => setState(() => _canSellOutOfStock = val),
                         ),
                         _buildPermissionSwitch(
                           title: 'Cash Drawer (In / Out)',

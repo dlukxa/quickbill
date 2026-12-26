@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +9,6 @@ import '../../services/auth_service.dart';
 import '../../providers/employee_provider.dart';
 import '../../widgets/animate_in.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/database_service.dart';
 import '../../services/sync_service.dart';
 import '../../generated/l10n/app_localizations.dart';
@@ -45,8 +45,8 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
     final code = rawCode.trim().replaceAll(RegExp(r'[^0-9]'), '');
     if (code.length != 6) return;
 
-    // ─── Special Developer Bypass Code (999999 or 123456) ───
-    if (code == '999999' || code == '123456') {
+    // ─── Special Developer Bypass Code (Debug builds ONLY) ───
+    if (kDebugMode && (code == '999999' || code == '123456')) {
       await _handleDeveloperLogin();
       return;
     }
@@ -73,33 +73,13 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
       if (credentials != null) {
         final currentAuthUser = authService.currentUser;
         
-        // 1. If we are not already signed into the owner's account:
+        // 1. If we are not already signed into the owner's account, link this staff device
+        // to the shop UID without ever storing or transmitting the owner's password.
         if (currentAuthUser == null || (currentAuthUser.email != credentials['email'] && currentAuthUser.phoneNumber != credentials['email'])) {
-          if (credentials['password'] != 'bypass_password') {
-            await authService.signIn(
-              credentials['email'],
-              credentials['password'],
-            );
-          } else {
-             // For Phone Auth users, the staff device stays anon.
-             // We'll set the active_shop_uid so SyncService can map to the owner's data.
-             await authService.setShopUid(credentials['owner_uid'], ref);
-             
-             // Register this device for the employee
-             final deviceId = await ref.read(deviceIdProvider.future);
-             await FirebaseFirestore.instance
-                 .collection('users')
-                 .doc(credentials['owner_uid'])
-                 .collection('employees')
-                 .doc(credentials['employee_id'].toString())
-                 .update({
-                   'last_device_id': deviceId,
-                   'updated_at': FieldValue.serverTimestamp(),
-                 });
-          }
+          await authService.setShopUid(credentials['owner_uid'] as String, ref);
         } else {
-           // Clear any overrides if we correctly hit the owner
-           await authService.clearShopUid(ref);
+          // Clear any overrides if we are already signed in as the owner
+          await authService.clearShopUid(ref);
         }
 
         // 2. Clear the code from Firestore
@@ -179,7 +159,7 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
         final newDev = Employee(
           name: 'Developer (Admin)',
           role: EmployeeRole.owner,
-          pin: '1234',
+          pin: Employee.hashPin('1234'),
           status: EmployeeStatus.active,
         );
         final id = await db.insertEmployee(newDev);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/sale.dart';
 import '../models/cart_item.dart';
+import '../models/employee.dart';
 import 'product_provider.dart';
 import 'customer_provider.dart';
 import 'employee_provider.dart';
@@ -110,7 +111,15 @@ class SaleActions {
       cashierName: employee?.name,
     );
 
-    final saleId = await db.insertSale(sale, cartItems);
+    final staffCanOversell = employee != null &&
+        employee.role != EmployeeRole.owner &&
+        employee.rawPermissions.canSellOutOfStock;
+    final allowOversell = settings.allowNegativeStock || staffCanOversell;
+    final saleId = await db.insertSale(
+      sale,
+      cartItems,
+      allowNegativeStock: allowOversell,
+    );
     
     // Invalidate related providers
     ref.invalidate(salesProvider);

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -52,6 +53,13 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   final _codeController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _otpController = TextEditingController();
+  bool _otpSent = false;
+  bool _otpLoading = false;
+  String? _otpNormalizedPhone;
+  int _otpCooldownSec = 0;
+  Timer? _otpCooldownTimer;
   bool _isActionLoading = false;
   String? _actionError;
   bool _showPassword = false;
@@ -126,6 +134,9 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     _codeController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
+    _otpCooldownTimer?.cancel();
+    _phoneController.dispose();
+    _otpController.dispose();
     super.dispose();
   }
 
@@ -140,7 +151,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
 
     // ── STEP 1: Generate session & code synchronously — zero delay, zero timeout ──
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    final rng = Random();
+    final rng = Random.secure();
     final sessionId = 'pc_${List.generate(20, (_) => chars[rng.nextInt(chars.length)]).join()}';
     final pairingCode = (100000 + rng.nextInt(900000)).toString();
 
@@ -167,8 +178,8 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     });
 
     // ── STEP 3: Create secure Phase A/B pairing challenge & poll ──
+    // (Legacy unauthenticated pc_sessions REST write removed — locked in firestore.rules)
     _initSecureChallenge();
-    _writeSessionToFirestore(sessionId, pairingCode);
   }
 
   Future<void> _initSecureChallenge() async {
@@ -258,7 +269,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     if (!written && mounted) {
       // Never wipe or hide QR code! Just display a subtle status indicator
       setState(() {
-        _syncStatus = 'Offline mode (Cloud sync pending). Use Code or Test Mode below.';
+        _syncStatus = 'Offline mode (Cloud sync pending). Start on this PC or enter a linking code below.';
       });
       return;
     }
@@ -338,7 +349,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   Future<void> _linkWithCode(String rawCode) async {
     final code = rawCode.trim();
     if (code.isEmpty) {
-      _safeSetState(() => _actionError = 'Please enter a shop code, staff code, or TEST');
+      _safeSetState(() => _actionError = 'Please enter a 6-digit pairing/staff code or Shop UID');
       return;
     }
 
@@ -348,13 +359,14 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     });
 
     try {
-      // 1. Fast path for local offline PC shop or test/demo mode
+      // 1. Fast path for local offline PC shop (and test/demo mode ONLY in debug builds)
       final upper = code.toUpperCase();
       if (upper == 'LOCAL' || upper == 'OFFLINE') {
         _completeLinking('local_pc_shop');
         return;
       }
-      if (upper == 'TEST' || upper == 'DEMO' || upper == 'TESTING' || code == '123456' || code == '999999') {
+      if (kDebugMode &&
+          (upper == 'TEST' || upper == 'DEMO' || upper == 'TESTING' || code == '123456' || code == '999999')) {
         _completeLinking(kDefaultTestShopUid);
         return;
       }
@@ -411,13 +423,121 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
         }
       }
 
-      throw Exception('Code "$code" not recognized. Use "TEST" for instant testing, a 6-digit staff code, or your Shop UID.');
+      throw Exception('Code "$code" not recognized. Please enter a valid 6-digit pairing/staff code or your Shop UID.');
     } catch (e) {
       _safeSetState(() {
         _actionError = e.toString().replaceAll('Exception: ', '');
         _isActionLoading = false;
       });
     }
+  }
+
+  void _startOtpCooldown(int seconds) {
+    _otpCooldownTimer?.cancel();
+    _safeSetState(() => _otpCooldownSec = seconds);
+    _otpCooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_otpCooldownSec <= 1) {
+        t.cancel();
+        setState(() => _otpCooldownSec = 0);
+      } else {
+        setState(() => _otpCooldownSec--);
+      }
+    });
+  }
+
+  Future<void> _sendInlineOtp() async {
+    final phone = _phoneController.text.trim();
+    if (phone.isEmpty) {
+      _safeSetState(() => _actionError = _isSi
+          ? 'කරුණාකර ඔබේ ජංගම දුරකථන අංකය ඇතුළත් කරන්න.'
+          : 'Please enter your mobile number.');
+      return;
+    }
+    _safeSetState(() {
+      _otpLoading = true;
+      _actionError = null;
+    });
+    try {
+      final res = await DesktopAuthService.instance.sendPhoneOtp(
+        phone: phone,
+        purpose: 'login',
+      );
+      if (!mounted) return;
+      _safeSetState(() {
+        _otpSent = true;
+        _otpNormalizedPhone = res.phone;
+        _otpLoading = false;
+      });
+      _startOtpCooldown(res.cooldownSec);
+    } catch (e) {
+      if (!mounted) return;
+      _safeSetState(() {
+        _otpLoading = false;
+        _actionError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _verifyInlineOtp() async {
+    final phone = _otpNormalizedPhone ?? _phoneController.text.trim();
+    final otp = _otpController.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      _safeSetState(() => _actionError = _isSi
+          ? 'ඉලක්කම් 6ක SMS OTP කේතය ඇතුළත් කරන්න.'
+          : 'Enter the 6-digit SMS OTP code.');
+      return;
+    }
+    _safeSetState(() {
+      _otpLoading = true;
+      _actionError = null;
+    });
+    try {
+      final creds = await DesktopAuthService.instance.verifyPhoneOtpAndSignIn(
+        phone: phone,
+        otp: otp,
+      );
+      _safeSetState(() => _otpLoading = false);
+      _completeLinking(creds.shopUid);
+    } catch (e) {
+      if (!mounted) return;
+      _safeSetState(() {
+        _otpLoading = false;
+        _actionError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  void _showQrLinkDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: const Color(0xFF1E293B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+                _buildQrView(showActions: false),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _signInWithGoogle() async {
@@ -478,20 +598,37 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: const Color(0xFF070B14),
       body: Stack(
         children: [
-          // Subtle ambient radial glow backdrop
+          // Clean, modern deep midnight slate backdrop (zero muddy brown/orange wash)
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0xFF0B1222),
+                      Color(0xFF070B14),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Ultra-subtle cool blue atmospheric glow behind the card
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: const Alignment(0, -0.35),
-                    radius: 1.05,
+                    center: const Alignment(0, -0.32),
+                    radius: 0.85,
                     colors: [
-                      AppTheme.primaryGreen.withValues(alpha: 0.11),
-                      const Color(0xFF0F172A),
+                      const Color(0xFF3B82F6).withValues(alpha: 0.08),
+                      Colors.transparent,
                     ],
                   ),
                 ),
@@ -593,7 +730,11 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  'WINDOWS DESKTOP EDITION',
+                  Platform.isMacOS
+                      ? 'MACOS DESKTOP EDITION'
+                      : Platform.isWindows
+                          ? 'WINDOWS DESKTOP EDITION'
+                          : 'DESKTOP EDITION',
                   style: GoogleFonts.inter(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -604,110 +745,34 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
               ),
               const SizedBox(height: 24),
 
-              // Main 2-Column Split Hero Card (falls back to 1 column on narrow screens)
+              // Ultra-simple single centered login card (Phone SMS OTP first)
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
+                constraints: const BoxConstraints(maxWidth: 440),
                 child: Container(
-                  padding: const EdgeInsets.all(28),
+                  padding: const EdgeInsets.all(30),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B).withValues(alpha: 0.92),
+                    color: const Color(0xFF1E293B).withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
+                        color: Colors.black.withValues(alpha: 0.36),
                         blurRadius: 36,
                         offset: const Offset(0, 14),
                       ),
                     ],
                   ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isWide = constraints.maxWidth >= 680;
-                      if (!isWide) {
-                        return _buildQrView();
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          // Left: Welcome, Actions & Quick Guide
-                          Expanded(
-                            flex: 11,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _isSi ? 'ඔබේ වෙළඳසැල ආරම්භ කරන්න' : 'Start Your Shop Counter',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  _isSi
-                                      ? 'තත්පර 3කින් බිල් දැමීම ආරම්භ කරන්න. Offline හෝ Cloud Sync දෙකම සහය දක්වයි.'
-                                      : 'Start billing in seconds. Works 100% offline or synced with your cloud account.',
-                                  style: GoogleFonts.inter(fontSize: 13, color: Colors.white60, height: 1.45),
-                                ),
-                                const SizedBox(height: 20),
-                                if (_actionError != null) ...[
-                                  Container(
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.only(bottom: 12),
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                    decoration: BoxDecoration(
-                                      color: Colors.redAccent.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.45)),
-                                    ),
-                                    child: Text(
-                                      _actionError!,
-                                      style: GoogleFonts.inter(fontSize: 12, color: Colors.red.shade200),
-                                    ),
-                                  ),
-                                ],
-                                _buildPrimaryActionButtons(),
-                                const SizedBox(height: 20),
-                                _buildStep(
-                                  '1',
-                                  _isSi
-                                      ? 'Internet නැතුවත් මේ PC එකෙන්ම කෙළින්ම පටන් ගන්න'
-                                      : 'Start immediately on this PC without internet',
-                                ),
-                                const SizedBox(height: 8),
-                                _buildStep(
-                                  '2',
-                                  _isSi
-                                      ? 'Cloud Backup සඳහා Google ගිණුමෙන් පිවිසෙන්න'
-                                      : 'Sign in with Google for automatic cloud backup',
-                                ),
-                                const SizedBox(height: 8),
-                                _buildStep(
-                                  '3',
-                                  _isSi
-                                      ? 'දකුණු පැත්තේ QR එක Phone එකෙන් scan කරන්නත් පුළුවන්'
-                                      : 'Or scan the QR code on the right with QuickBill Mobile',
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            width: 1,
-                            height: 360,
-                            margin: const EdgeInsets.symmetric(horizontal: 28),
-                            color: Colors.white.withValues(alpha: 0.08),
-                          ),
-                          // Right: Phone QR Link Panel
-                          Expanded(
-                            flex: 9,
-                            child: _buildQrView(showActions: false),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                  child: _buildSimpleLoginCard(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _isSi
+                    ? 'දින 30 නොමිලේ Trial • දත්ත සියල්ල ආරක්ෂිතයි'
+                    : '30-day free trial • Your shop data stays safe',
+                style: GoogleFonts.notoSansSinhala(
+                  fontSize: 12,
+                  color: Colors.white.withValues(alpha: 0.45),
                 ),
               ),
                 ],
@@ -757,7 +822,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
                               ),
                               const SizedBox(width: 12),
                               Text(
-                                'Manual Link & Test Mode',
+                                kDebugMode ? 'Account Login & Debug Test Mode' : 'Connect Shop Account',
                                 style: GoogleFonts.outfit(
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
@@ -950,8 +1015,8 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
                 Flexible(
                   child: Text(
                     _isSi
-                        ? '100% Offline සූදානම් • Internet නැතුවත් වැඩ කරයි'
-                        : '100% Offline Ready • Works without internet',
+                        ? 'දින 3ක් Offline වැඩ කරයි • 30-day Trial සඳහා එක් වරක් Internet සම්බන්ධ කරන්න'
+                        : 'Works offline • Connect online once within 3 days to activate 30-day trial',
                     style: GoogleFonts.inter(fontSize: 12, color: Colors.white.withValues(alpha: 0.9)),
                     textAlign: TextAlign.center,
                   ),
@@ -1013,87 +1078,315 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
     );
   }
 
-  Widget _buildPrimaryActionButtons() {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 380),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ElevatedButton.icon(
-            onPressed: _isActionLoading ? null : () => _linkWithCode('LOCAL'),
-            icon: const Icon(Icons.computer_rounded, size: 18, color: Colors.black87),
-            label: Text(
-              _isSi ? 'මේ PC එකෙන්ම පටන් ගන්න (Offline)' : 'Start on This PC (Offline)',
-              style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.bold, color: Colors.black87),
+  Widget _buildSimpleLoginCard() {
+    final busy = _otpLoading || _isActionLoading;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _isSi ? 'ඔබේ වෙළඳසැලට පිවිසෙන්න' : 'Sign in to QuickBill',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.notoSansSinhala(
+            fontSize: 21,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _isSi
+              ? 'ජංගම දුරකථන අංකය ඇතුළත් කර SMS කේතයෙන් පිවිසෙන්න'
+              : 'Enter your mobile number to continue with SMS',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.notoSansSinhala(
+            fontSize: 12.8,
+            color: Colors.white60,
+          ),
+        ),
+        const SizedBox(height: 22),
+
+        // Inline Phone Number Input
+        TextField(
+          controller: _phoneController,
+          enabled: !_otpSent && !busy,
+          keyboardType: TextInputType.phone,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+\s\-]'))],
+          style: GoogleFonts.inter(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.0,
+            color: Colors.white,
+          ),
+          decoration: InputDecoration(
+            labelText: _isSi ? 'දුරකථන අංකය' : 'Mobile Number',
+            labelStyle: const TextStyle(color: Colors.white60, fontSize: 13),
+            hintText: '077 123 4567',
+            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.25)),
+            prefixIcon: const Icon(Icons.phone_android_rounded, color: AppTheme.primaryGreen, size: 20),
+            filled: true,
+            fillColor: const Color(0xFF0F172A).withValues(alpha: 0.72),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryGreen,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: AppTheme.primaryGreen, width: 1.5),
             ),
           ),
-          const SizedBox(height: 10),
-          ElevatedButton.icon(
-            onPressed: _isActionLoading ? null : _signInWithGoogle,
-            icon: _isActionLoading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F172A)),
-                  )
-                : Container(
-                    width: 20,
-                    height: 20,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF4285F4).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      'G',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFF4285F4),
-                      ),
-                    ),
+          onSubmitted: (_) => _otpSent ? null : _sendInlineOtp(),
+        ),
+
+        // Inline 6-digit OTP input once SMS is sent
+        if (_otpSent) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _isSi
+                      ? '${_otpNormalizedPhone ?? _phoneController.text} වෙත කේතය යැව්වා'
+                      : 'Code sent to ${_otpNormalizedPhone ?? _phoneController.text}',
+                  style: GoogleFonts.notoSansSinhala(
+                    fontSize: 12,
+                    color: AppTheme.primaryGreen,
+                    fontWeight: FontWeight.w600,
                   ),
-            label: Text(
-              _isActionLoading
-                  ? (_isSi ? 'Google ගිණුමෙන් පිවිසෙමින්…' : 'Signing in with Google…')
-                  : (_isSi ? 'Google ගිණුමෙන් පිවිසෙන්න' : 'Continue with Google'),
-              style: GoogleFonts.inter(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF0F172A),
+                ),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                          _otpSent = false;
+                          _otpController.clear();
+                          _actionError = null;
+                        }),
+                child: Text(
+                  _isSi ? 'වෙනස් කරන්න' : 'Change',
+                  style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _otpController,
+            enabled: !busy,
+            autofocus: true,
+            maxLength: 6,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: GoogleFonts.inter(
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 10,
+              color: Colors.white,
+            ),
+            decoration: InputDecoration(
+              counterText: '',
+              hintText: '••••••',
+              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.2)),
+              filled: true,
+              fillColor: const Color(0xFF0F172A).withValues(alpha: 0.8),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: AppTheme.primaryGreen.withValues(alpha: 0.5)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.primaryGreen, width: 1.6),
               ),
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: const Color(0xFF0F172A),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
+            onSubmitted: (_) => _verifyInlineOtp(),
           ),
-          const SizedBox(height: 6),
-          TextButton.icon(
-            onPressed: _isActionLoading ? null : _showManualLoginDialog,
-            icon: const Icon(Icons.keyboard_rounded, size: 16, color: Colors.white60),
-            label: Text(
-              _isSi ? 'Code / Email Login' : 'Enter Code / Email Login',
-              style: GoogleFonts.inter(fontSize: 12.5, color: Colors.white70),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: (_otpCooldownSec > 0 || busy) ? null : _sendInlineOtp,
+              child: Text(
+                _otpCooldownSec > 0
+                    ? (_isSi ? 'නැවත යවන්න (${_otpCooldownSec}s)' : 'Resend in ${_otpCooldownSec}s')
+                    : (_isSi ? 'නැවත යවන්න' : 'Resend OTP'),
+                style: const TextStyle(fontSize: 12),
+              ),
             ),
           ),
         ],
+
+        if (_actionError != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.redAccent.withValues(alpha: 0.45)),
+            ),
+            child: Text(
+              _actionError!,
+              style: GoogleFonts.notoSansSinhala(fontSize: 12, color: Colors.red.shade200),
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 16),
+
+        // ONE clear primary button
+        SizedBox(
+          height: 48,
+          child: ElevatedButton.icon(
+            onPressed: busy ? null : (_otpSent ? _verifyInlineOtp : _sendInlineOtp),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryGreen,
+              foregroundColor: Colors.black87,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              elevation: 0,
+            ),
+            icon: _otpLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black87),
+                  )
+                : Icon(
+                    _otpSent ? Icons.verified_user_rounded : Icons.sms_outlined,
+                    size: 19,
+                    color: Colors.black87,
+                  ),
+            label: Text(
+              _otpSent
+                  ? (_isSi ? 'තහවුරු කර පිවිසෙන්න' : 'Verify & Sign In')
+                  : (_isSi ? 'SMS කේතය යවන්න' : 'Send SMS Code'),
+              style: GoogleFonts.notoSansSinhala(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: Colors.black87,
+              ),
+            ),
+          ),
+        ),
+
+        // Subtle divider
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Row(
+            children: [
+              Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.1))),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  _isSi ? 'හෝ' : 'OR',
+                  style: GoogleFonts.inter(fontSize: 11, color: Colors.white38, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.1))),
+            ],
+          ),
+        ),
+
+        // Quiet single row of secondary options
+        Row(
+          children: [
+            Expanded(
+              child: _secondaryOptionChip(
+                onTap: busy ? null : _signInWithGoogle,
+                leading: Text(
+                  'G',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF60A5FA),
+                  ),
+                ),
+                label: 'Google',
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _secondaryOptionChip(
+                onTap: busy ? null : _showQrLinkDialog,
+                leading: const Icon(Icons.qr_code_2_rounded, size: 16, color: Colors.white70),
+                label: 'Phone QR',
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _secondaryOptionChip(
+                onTap: busy ? null : _showManualLoginDialog,
+                leading: const Icon(Icons.email_outlined, size: 16, color: Colors.white70),
+                label: 'Email',
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+        Center(
+          child: TextButton.icon(
+            onPressed: busy ? null : () => _linkWithCode('LOCAL'),
+            icon: const Icon(Icons.computer_rounded, size: 15, color: Colors.white54),
+            label: Text(
+              _isSi ? 'Internet නැද්ද? Offline පටන් ගන්න' : 'No internet? Start offline',
+              style: GoogleFonts.notoSansSinhala(fontSize: 12, color: Colors.white60),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _secondaryOptionChip({
+    required VoidCallback? onTap,
+    required Widget leading,
+    required String label,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            leading,
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildPrimaryActionButtons() {
+    return _buildSimpleLoginCard();
   }
 
   Widget _buildCodeEntryView() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. One-Click Instant Test Mode (Special for Windows Testing)
+        // 1. One-Click Instant Test Mode (Debug builds ONLY)
+        if (kDebugMode) ...[
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1215,6 +1508,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
         ),
 
         const SizedBox(height: 16),
+        ],
 
         // Error message if any
         if (_actionError != null) ...[
@@ -1243,7 +1537,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
 
         // Manual Code Input
         Text(
-          'Shop Code, Staff Code, or TEST',
+          '6-Digit Pairing / Staff Code or Shop UID',
           style: GoogleFonts.inter(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 6),
@@ -1254,7 +1548,7 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
                 controller: _codeController,
                 style: GoogleFonts.inter(color: Colors.white, fontSize: 13),
                 decoration: InputDecoration(
-                  hintText: 'e.g. 999999, TEST, or Shop UID',
+                  hintText: 'Enter 6-digit code or Shop UID',
                   hintStyle: GoogleFonts.inter(color: Colors.white24, fontSize: 12),
                   prefixIcon: const Icon(Icons.pin_rounded, color: Colors.white38, size: 18),
                   filled: true,
@@ -1431,37 +1725,6 @@ class _DesktopQrLinkScreenState extends State<DesktopQrLinkScreen>
               ],
             ),
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStep(String number, String text) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: AppTheme.primaryGreen.withValues(alpha: 0.15),
-            shape: BoxShape.circle,
-            border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.4)),
-          ),
-          child: Center(
-            child: Text(
-              number,
-              style: GoogleFonts.inter(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primaryGreen,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(text, style: GoogleFonts.inter(fontSize: 13, color: Colors.white60)),
         ),
       ],
     );

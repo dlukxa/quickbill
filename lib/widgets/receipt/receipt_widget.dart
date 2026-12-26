@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
 import '../../providers/preference_provider.dart';
+import '../../services/seasonal_theme_service.dart';
 import '../../utils/pos_l10n.dart';
 import '../../utils/receipt_theme.dart';
 
@@ -929,6 +930,11 @@ class ReceiptWidget extends StatelessWidget {
         ? TextAlign.left
         : (footerAlign == 'right' ? TextAlign.right : TextAlign.center);
 
+    final activeSeason = SeasonalThemeService.resolveForDate();
+    final seasonalGreeting = (settings.showSeasonalReceiptGreeting && activeSeason.isActive)
+        ? activeSeason.receiptGreeting(isSi: l10n.isSi)
+        : '';
+
     return Padding(
       padding: EdgeInsets.only(top: settings.receiptFooterSpacing / 2),
       child: Column(
@@ -939,6 +945,17 @@ class ReceiptWidget extends StatelessWidget {
             textAlign: textAlign,
             style: ReceiptTheme.footerThankYou(is58mm, settings: settings),
           ),
+          if (seasonalGreeting.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              '~ $seasonalGreeting ~',
+              textAlign: textAlign,
+              style: ReceiptTheme.metaText(is58mm, settings: settings).copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: is58mm ? 9.5 : 10.5,
+              ),
+            ),
+          ],
           if (isTaxInvoice) ...[
             const SizedBox(height: 3),
             Text(

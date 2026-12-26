@@ -211,7 +211,7 @@ class QuickBillApp extends ConsumerWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: (authState.value == null)
-          ? ThemeMode.light
+          ? ThemeMode.dark
           : (isDark ? ThemeMode.dark : ThemeMode.light),
       localizationsDelegates: const [
         AppLocalizations.delegate,

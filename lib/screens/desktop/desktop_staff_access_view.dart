@@ -77,6 +77,7 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
         canManageCashDrawer: _draftPermissions.canManageCashDrawer,
         canCloseShift: _draftPermissions.canCloseShift,
         canViewCostPrice: _draftPermissions.canViewCostPrice,
+        canSellOutOfStock: _draftPermissions.canSellOutOfStock,
         maxDiscountPercent: parsedDiscount.clamp(0.0, 100.0),
       );
 
@@ -757,6 +758,12 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
                       onChanged: (v) => _updatePermissions(_copyPerms(canManageInventory: v)),
                     ),
                     _permTile(
+                      title: 'Sell Out-of-Stock Items',
+                      subtitle: 'Allow billing 0-stock items (e.g. sugar/rice) with negative stock',
+                      value: _draftPermissions.canSellOutOfStock,
+                      onChanged: (v) => _updatePermissions(_copyPerms(canSellOutOfStock: v)),
+                    ),
+                    _permTile(
                       title: 'View Cost Price & Profit',
                       subtitle: 'Show buy price and profit margins',
                       value: _draftPermissions.canViewCostPrice,
@@ -835,6 +842,7 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
     bool? canManageCashDrawer,
     bool? canCloseShift,
     bool? canViewCostPrice,
+    bool? canSellOutOfStock,
   }) {
     return EmployeePermissions(
       canGiveDiscount: canGiveDiscount ?? _draftPermissions.canGiveDiscount,
@@ -847,6 +855,7 @@ class _DesktopStaffAccessViewState extends ConsumerState<DesktopStaffAccessView>
       canManageCashDrawer: canManageCashDrawer ?? _draftPermissions.canManageCashDrawer,
       canCloseShift: canCloseShift ?? _draftPermissions.canCloseShift,
       canViewCostPrice: canViewCostPrice ?? _draftPermissions.canViewCostPrice,
+      canSellOutOfStock: canSellOutOfStock ?? _draftPermissions.canSellOutOfStock,
       maxDiscountPercent: _draftPermissions.maxDiscountPercent,
     );
   }

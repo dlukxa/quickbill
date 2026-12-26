@@ -4,6 +4,98 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // =========================================================================
+    // Assumed Data Model
+    // =========================================================================
+    //
+    // Collection: /users/{shopUid}
+    // Document ID: shopUid (Firebase Auth UID of the shop owner)
+    // Fields:
+    //   - created_at: timestamp (optional) - Account creation timestamp
+    //   - updated_at / updatedAt: timestamp (optional) - Last profile update
+    //   - last_device_id: string (optional, <= 256 chars) - Last active device ID
+    //   - phone: string (optional, <= 64 chars) - Owner phone number
+    //   - email: string (optional, <= 256 chars) - Owner email address
+    //   - subscription: map (optional) - Verified entitlement state; client may
+    //     only initialize trial (isTrial == true) when no subscription exists or
+    //     preserve the existing subscription map unchanged. Paid upgrades are
+    //     written exclusively via Cloud Functions Admin SDK.
+    //
+    // Collection: /users/{shopUid}/employees/{docId} & /users/{shopUid}/branches/{docId}
+    // Access: Owner-administered only for writes; readable by owner and active terminals.
+    //
+    // Collection: /users/{shopUid}/config/{docId}
+    // Document ID: 'pos_preferences', 'shop_info', or other config keys
+    // Fields for 'pos_preferences':
+    //   - pinned_product_ids: list<int> (required for terminal write, <= 200 items)
+    //   - updated_at: string | timestamp (required for terminal write)
+    // All other config documents (e.g., 'shop_info') are writable by shop owner only.
+    //
+    // Collection: /users/{shopUid}/{collection}/{docId} (Operational POS collections)
+    // Allowed collections: products, product_batches, sales, customers,
+    //   customer_payments, expenses, purchases, purchase_items, suppliers,
+    //   sales_returns, sales_return_items, stock_history, batch_stock_history,
+    //   employee_shifts, discounts, package_items, price_history, services,
+    //   appointments, staff_availability, custom_orders
+    // Fields:
+    //   - branch_id: int (optional; when terminal has branchId claim, must match)
+    //   - POS domain fields synced by owner and branch-authorized active terminals.
+    //
+    // Collection: /temp_logins/{code}
+    // Document ID: 6-digit numeric pairing code (^[0-9]{6}$)
+    // Fields (strictly password-free):
+    //   - employee_id: int | string (required) - Target staff record ID
+    //   - employee_name: string (required, 1..120 chars) - Staff display name
+    //   - branch_id: int (required) - Assigned branch ID
+    //   - owner_uid: string (required, == request.auth.uid on create) - Shop UID
+    //   - owner_email: string (required, <= 256 chars) - Owner email
+    //   - created_at: timestamp (required) - Creation timestamp
+    //   - expires_at: timestamp (required, > request.time && <= request.time + 10m)
+    //   - used: bool (required, false on create, single-use transition to true)
+    //
+    // Collection: /desktop_licenses/{machineId}
+    // Document ID: 16-char uppercase hex Machine ID (^[A-F0-9]{16}$)
+    // Access: Unauthenticated direct point-read (`get`) by exact Machine ID only
+    //   (no `list` or enumeration). Clients may self-register a single 30-day
+    //   trial (`create` with status='trial', isTrial=true, expiryDate <= +31d)
+    //   and send heartbeat updates (`lastSeenAt`, `appVersion`, `shopName`).
+    //   License activation/suspension/expiry changes remain Admin SDK / Console
+    //   only. Deletes are denied.
+    // Fields:
+    //   - machineId: string (required on create, == doc ID)
+    //   - shopUid: string (optional, <= 128 chars)
+    //   - shopName: string (optional, <= 160 chars)
+    //   - status: string ('trial' on create; Admin SDK for other statuses)
+    //   - isTrial: bool (true on create; immutable by clients)
+    //   - expiryDate: timestamp (required on create, > now && <= now + 31d)
+    //   - createdAt: timestamp (required on create, == request.time)
+    //   - lastSeenAt: timestamp (required on create/update, == request.time)
+    //   - appVersion: string (optional, <= 32 chars)
+    //   - platform: string (optional, <= 32 chars)
+    //   - notes: string (optional, Admin SDK managed)
+    //
+    // Collection: /desktop_app/{docId}
+    // Document ID: 'latest'
+    // Access: Admin SDK / Firebase Console write-only; unauthenticated direct
+    //   `get` of the 'latest' release manifest only (no `list` or writes).
+    // Fields:
+    //   - version / latestVersion: string - Release version identifier
+    //   - downloadUrl: string - Installer download URL
+    //   - mandatory: bool (optional) - Whether update is required
+    //   - sha256: string (optional) - Installer SHA-256 checksum
+    //
+    // Server-Managed / Locked Collections:
+    //   - /pc_sessions/{sessionId}: legacy collection, locked down (deny all)
+    //   - /pairing_challenges/{challengeId}: top-level Admin SDK challenge store
+    //   - /phone_otps/{phone}: Admin SDK-only SMSAPI.lk phone OTP store (deny all)
+    //   - /phone_otp_rate_limits/{ipHash}: Admin SDK-only SMSAPI.lk phone OTP IP rate-limit store (deny all)
+    //   - /users/{shopUid}/pairing_challenges/{challengeId}: locked down
+    //   - /users/{shopUid}/terminals/{deviceId}: Admin SDK write, owner/self-terminal read
+    //   - /users/{shopUid}/processed_ops/{opId}: Admin SDK idempotency ledger
+    //   - /users/{shopUid}/audit_logs/{logId}: Admin SDK write, owner read-only
+    //
+    // =========================================================================
+
+    // =========================================================================
     // Helper Functions
     // =========================================================================
 
@@ -11,8 +103,43 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
     function isShopOwner(shopUid) {
-      return isAuthenticated() && request.auth.uid == shopUid;
+      return isOwner(shopUid);
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data)
+        || (!('uid' in resource.data) && request.resource.data.uid == request.auth.uid)
+        || request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is string
+            && request.resource.data[field].size() >= minLen
+            && request.resource.data[field].size() <= maxLen);
     }
 
     function isActiveTerminal(shopUid) {
@@ -27,7 +154,14 @@ service cloud.firestore {
       return isShopOwner(shopUid) || isActiveTerminal(shopUid);
     }
 
-    function isAllowedShopCollection(collection) {
+    function isOwnerAdminCollection(collection) {
+      return collection in [
+        'employees',
+        'branches'
+      ];
+    }
+
+    function isOperationalPosCollection(collection) {
       return collection in [
         'products',
         'product_batches',
@@ -42,17 +176,14 @@ service cloud.firestore {
         'sales_return_items',
         'stock_history',
         'batch_stock_history',
-        'employees',
         'employee_shifts',
-        'branches',
         'discounts',
         'package_items',
         'price_history',
         'services',
         'appointments',
         'staff_availability',
-        'custom_orders',
-        'config'
+        'custom_orders'
       ];
     }
 
@@ -64,6 +195,137 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // Domain Validators
+    // =========================================================================
+
+    function isValidTerminalPosPreferences() {
+      return hasOnlyAllowedFields(['pinned_product_ids', 'updated_at'])
+        && hasRequiredFields(['pinned_product_ids', 'updated_at'])
+        && isValidList(request.resource.data.pinned_product_ids, 200)
+        && (
+          (request.resource.data.updated_at is string
+            && request.resource.data.updated_at.size() <= 64)
+          || request.resource.data.updated_at is timestamp
+        );
+    }
+
+    function isValidShopSubscriptionWrite() {
+      return !('subscription' in request.resource.data)
+        || (
+          (resource == null
+            || !('subscription' in resource.data)
+            || resource.data.subscription == null)
+          && request.resource.data.subscription is map
+          && request.resource.data.subscription.isTrial == true
+        )
+        || (
+          resource != null
+          && 'subscription' in resource.data
+          && request.resource.data.subscription == resource.data.subscription
+        );
+    }
+
+    function isValidShopProfilePayload() {
+      return request.resource.data.keys().size() <= 30
+        && isValidOptionalString('last_device_id', 0, 256)
+        && isValidOptionalString('phone', 0, 64)
+        && isValidOptionalString('email', 0, 256)
+        && isValidShopSubscriptionWrite();
+    }
+
+    function isValidPosRecordPayload() {
+      return request.resource.data.keys().size() <= 100
+        && isValidOptionalString('name', 0, 500)
+        && isValidOptionalString('notes', 0, 5000);
+    }
+
+    function isValidTempLoginCreate(code) {
+      return code.matches('^[0-9]{6}$')
+        && hasOnlyAllowedFields([
+          'employee_id',
+          'employee_name',
+          'branch_id',
+          'owner_uid',
+          'owner_email',
+          'created_at',
+          'expires_at',
+          'used'
+        ])
+        && hasRequiredFields([
+          'employee_id',
+          'employee_name',
+          'branch_id',
+          'owner_uid',
+          'owner_email',
+          'created_at',
+          'expires_at',
+          'used'
+        ])
+        && !('owner_password' in request.resource.data)
+        && request.resource.data.owner_uid == request.auth.uid
+        && (request.resource.data.employee_id == null
+            || request.resource.data.employee_id is int
+            || (request.resource.data.employee_id is string
+                && request.resource.data.employee_id.size() <= 64))
+        && request.resource.data.employee_name is string
+        && request.resource.data.employee_name.size() >= 1
+        && request.resource.data.employee_name.size() <= 120
+        && request.resource.data.branch_id is int
+        && request.resource.data.owner_email is string
+        && request.resource.data.owner_email.size() <= 256
+        && request.resource.data.created_at is timestamp
+        && request.resource.data.expires_at is timestamp
+        && request.resource.data.expires_at > request.time
+        && request.resource.data.expires_at <= request.time + duration.value(10, 'm')
+        && request.resource.data.used == false;
+    }
+
+    function isValidTempLoginClaim() {
+      return resource.data.used == false
+        && resource.data.expires_at is timestamp
+        && resource.data.expires_at > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used'])
+        && request.resource.data.used == true;
+    }
+
+    function isValidDesktopLicenseCreate(machineId) {
+      return machineId.matches('^[A-F0-9]{16}$')
+        && hasOnlyAllowedFields([
+          'machineId',
+          'shopUid',
+          'shopName',
+          'status',
+          'isTrial',
+          'expiryDate',
+          'createdAt',
+          'lastSeenAt',
+          'appVersion',
+          'platform'
+        ])
+        && request.resource.data.machineId == machineId
+        && request.resource.data.status == 'trial'
+        && request.resource.data.isTrial == true
+        && request.resource.data.expiryDate is timestamp
+        && request.resource.data.expiryDate > request.time
+        && request.resource.data.expiryDate <= request.time + duration.value(31, 'd')
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastSeenAt == request.time
+        && isValidOptionalString('shopUid', 0, 128)
+        && isValidOptionalString('shopName', 0, 160)
+        && isValidOptionalString('appVersion', 0, 32)
+        && isValidOptionalString('platform', 0, 32);
+    }
+
+    function isValidDesktopLicenseUpdate(machineId) {
+      return machineId.matches('^[A-F0-9]{16}$')
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['lastSeenAt', 'appVersion', 'shopName'])
+        && request.resource.data.lastSeenAt == request.time
+        && isValidOptionalString('appVersion', 0, 32)
+        && isValidOptionalString('shopName', 0, 160);
+    }
+
+    // =========================================================================
     // Default Deny All
     // =========================================================================
 
@@ -72,11 +334,64 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Legacy Insecure Collection (Locked Down)
+    // Legacy & Top-Level Handshake Collections
     // =========================================================================
 
     match /pc_sessions/{sessionId} {
       allow read, write: if false;
+    }
+
+    match /pairing_challenges/{challengeId} {
+      allow read, write: if false;
+    }
+
+    // SMSAPI.lk Phone OTP collections (Cloud Functions Admin SDK only)
+    match /phone_otps/{phone} {
+      allow read, write: if false;
+    }
+
+    match /phone_otp_rate_limits/{ipHash} {
+      allow read, write: if false;
+    }
+
+    // Short-lived 6-digit staff pairing handshake (no listing/enumeration allowed)
+    match /temp_logins/{code} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() && isValidTempLoginCreate(code);
+      allow update: if isAuthenticated() && isValidTempLoginClaim();
+      allow delete: if isAuthenticated()
+        && (
+          request.auth.uid == resource.data.owner_uid
+          || resource.data.used == true
+          || resource.data.expires_at <= request.time
+        );
+    }
+
+    // =========================================================================
+    // Desktop Commercial Licensing & Auto-Update Collections
+    // =========================================================================
+
+    // Per-machine desktop license control:
+    // - Clients may GET only their exact 16-char uppercase hex Machine ID doc.
+    // - Clients may self-register a single 30-day trial (status='trial',
+    //   isTrial=true, expiryDate <= request.time + 31d) and send heartbeat
+    //   updates for lastSeenAt, appVersion, and shopName only.
+    // - Activation, status/expiry changes, and deletes remain Admin SDK / Console only.
+    match /desktop_licenses/{machineId} {
+      allow get: if machineId.matches('^[A-F0-9]{16}$');
+      allow list: if false;
+      allow create: if isValidDesktopLicenseCreate(machineId);
+      allow update: if isValidDesktopLicenseUpdate(machineId);
+      allow delete: if false;
+    }
+
+    // Windows auto-update release manifest (Admin SDK / Console managed only;
+    // clients may only GET the 'latest' manifest document).
+    match /desktop_app/{docId} {
+      allow get: if docId == 'latest';
+      allow list: if false;
+      allow write: if false;
     }
 
     // =========================================================================
@@ -84,6 +399,17 @@ service cloud.firestore {
     // =========================================================================
 
     match /users/{shopUid} {
+      // Direct shop root profile document (no collection-wide listing across /users)
+      allow get: if isAuthorizedForShop(shopUid);
+      allow list: if false;
+      allow create: if isShopOwner(shopUid)
+        && uidUnchanged()
+        && isValidShopProfilePayload();
+      allow update: if isShopOwner(shopUid)
+        && uidNotModified()
+        && isValidShopProfilePayload();
+      allow delete: if isShopOwner(shopUid);
+
       // Server-managed collections (Cloud Functions Admin SDK only for writes)
       match /pairing_challenges/{challengeId} {
         allow read, write: if false;
@@ -104,13 +430,38 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Shop data collections
+      // Shop configuration collection: terminals may only write bounded pos_preferences
+      match /config/{docId} {
+        allow read: if isAuthorizedForShop(shopUid);
+        allow create, update: if (
+            isShopOwner(shopUid)
+            && isValidPosRecordPayload()
+          ) || (
+            docId == 'pos_preferences'
+            && isActiveTerminal(shopUid)
+            && isValidTerminalPosPreferences()
+          );
+        allow delete: if isShopOwner(shopUid);
+      }
+
+      // Shop data collections (separated into owner-only admin vs operational POS)
       match /{collection}/{docId} {
-        allow read: if isAllowedShopCollection(collection) && isAuthorizedForShop(shopUid);
-        allow create, update: if isAllowedShopCollection(collection)
-          && isAuthorizedForShop(shopUid)
-          && isBranchAuthorized(shopUid);
-        allow delete: if isAllowedShopCollection(collection) && isShopOwner(shopUid);
+        allow read: if (isOwnerAdminCollection(collection) || isOperationalPosCollection(collection))
+          && isAuthorizedForShop(shopUid);
+
+        allow create, update: if (
+            isOwnerAdminCollection(collection)
+            && isShopOwner(shopUid)
+            && isValidPosRecordPayload()
+          ) || (
+            isOperationalPosCollection(collection)
+            && isAuthorizedForShop(shopUid)
+            && isBranchAuthorized(shopUid)
+            && isValidPosRecordPayload()
+          );
+
+        allow delete: if (isOwnerAdminCollection(collection) || isOperationalPosCollection(collection))
+          && isShopOwner(shopUid);
       }
     }
   }

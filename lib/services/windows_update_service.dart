@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../utils/version_utils.dart';
@@ -15,6 +16,7 @@ class UpdateInfo {
   final int fileSizeBytes;
   final bool mandatory;
   final String? publishedAt;
+  final String? sha256Checksum;
 
   const UpdateInfo({
     required this.hasUpdate,
@@ -26,6 +28,7 @@ class UpdateInfo {
     this.fileSizeBytes = 0,
     this.mandatory = false,
     this.publishedAt,
+    this.sha256Checksum,
   });
 
   @override
@@ -138,6 +141,8 @@ class WindowsUpdateService {
           final publishedAt = fields['publishedAt']?['timestampValue'] ??
               fields['published_at']?['timestampValue'] ??
               fields['publishedAt']?['stringValue'];
+          final sha256Checksum = fields['sha256']?['stringValue'] ??
+              fields['checksum']?['stringValue'];
 
           if (latestVerStr.isNotEmpty && downloadUrl.isNotEmpty) {
             final latestVersion = VersionUtils.cleanVersion(latestVerStr);
@@ -153,6 +158,7 @@ class WindowsUpdateService {
               fileName: 'QuickBill-Setup-$latestVersion.exe',
               mandatory: isMandatory,
               publishedAt: publishedAt,
+              sha256Checksum: sha256Checksum,
             );
           }
         }
@@ -320,6 +326,21 @@ class WindowsUpdateService {
     if (!installerFile.existsSync() || installerFile.lengthSync() < 100000) {
       log('Downloaded file is invalid or too small (${installerFile.lengthSync()} bytes)');
       throw Exception('Downloaded installer is corrupted or incomplete.');
+    }
+
+    // Verify SHA-256 checksum when provided by release manifest
+    final expectedHash = info.sha256Checksum?.trim().toLowerCase();
+    if (expectedHash != null && expectedHash.isNotEmpty) {
+      onProgress?.call(1.0, 'Verifying SHA-256 integrity...');
+      final actualHash = (await sha256.bind(installerFile.openRead()).first).toString().toLowerCase();
+      if (actualHash != expectedHash) {
+        log('SHA-256 mismatch! expected=$expectedHash actual=$actualHash');
+        try {
+          installerFile.deleteSync();
+        } catch (_) {}
+        throw Exception('Security check failed: downloaded installer checksum mismatch.');
+      }
+      log('SHA-256 checksum verified successfully: $actualHash');
     }
 
     onProgress?.call(1.0, 'Launching update installer...');

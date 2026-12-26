@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../providers/preference_provider.dart';
 import '../../generated/l10n/app_localizations.dart';
 import '../../generated/l10n/app_localizations_en.dart';
 import '../../config/theme.dart';
@@ -303,47 +305,87 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
           subtitle: customer.phone != null 
               ? Text(customer.phone!, style: GoogleFonts.plusJakartaSans(color: context.subText, fontSize: 13)) 
               : null,
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (hasDebt)
-                Text(
-                  '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(0)}',
-                  style: const TextStyle(
-                    color: AppTheme.errorRed,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
+              if (hasDebt && (customer.phone ?? '').trim().isNotEmpty)
+                IconButton(
+                  tooltip: ref.read(settingsProvider).languageCode == 'si'
+                      ? 'WhatsApp මඟින් මතක් කිරීමක් යවන්න'
+                      : 'Send WhatsApp payment reminder',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.only(right: 4),
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  icon: const Icon(Icons.chat_rounded, color: Color(0xFF25D366), size: 20),
+                  onPressed: () async {
+                    final settings = ref.read(settingsProvider);
+                    final isSi = settings.languageCode == 'si';
+                    final digits = customer.phone!.replaceAll(RegExp(r'[^\d]'), '');
+                    final waPhone = digits.startsWith('0')
+                        ? '94${digits.substring(1)}'
+                        : digits;
+                    final amt = Formatters.currency(customer.totalDebt);
+                    final msg = isSi
+                        ? 'හිතවත් ${customer.name},\n${settings.shopName} වෙතින් මතක් කිරීමක්: ඔබගේ හිඟ ණය ශේෂය $amt වේ. පහසු වෙලාවක පියවා දමන මෙන් කාරුණිකව ඉල්ලමු. ස්තූතියි!'
+                        : 'Hello ${customer.name},\nFriendly reminder from ${settings.shopName}: your pending balance is $amt. Thank you!';
+                    final uri = Uri.parse(
+                        'https://wa.me/$waPhone?text=${Uri.encodeComponent(msg)}');
+                    try {
+                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(isSi ? 'WhatsApp open කළ නොහැක.' : 'Could not open WhatsApp.'),
+                          ),
+                        );
+                      }
+                    }
+                  },
                 ),
-              if (hasDebt)
-                Text(
-                  AppLocalizations.of(context)?.debtLabel ?? 'DEBT',
-                  style: const TextStyle(
-                    color: AppTheme.errorRed,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              if (!hasDebt) ...[
-                // Insight Badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: insight.segment.color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: insight.segment.color.withValues(alpha: 0.3)),
-                  ),
-                  child: Text(
-                    _getSegmentLabel(context, insight.segment),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: insight.segment.color,
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (hasDebt)
+                    Text(
+                      '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        color: AppTheme.errorRed,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                  if (hasDebt)
+                    Text(
+                      AppLocalizations.of(context)?.debtLabel ?? 'DEBT',
+                      style: const TextStyle(
+                        color: AppTheme.errorRed,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  if (!hasDebt) ...[
+                    // Insight Badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: insight.segment.color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: insight.segment.color.withValues(alpha: 0.3)),
+                      ),
+                      child: Text(
+                        _getSegmentLabel(context, insight.segment),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: insight.segment.color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
         ),

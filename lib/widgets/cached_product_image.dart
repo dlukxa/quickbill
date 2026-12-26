@@ -102,12 +102,16 @@ class _CachedProductImageState extends State<CachedProductImage> {
   @override
   Widget build(BuildContext context) {
     final fallback = _fallbackPlaceholder;
+    final int decodeWidth = (widget.width.isFinite && widget.width > 0)
+        ? (widget.width * 2.5).round().clamp(96, 512)
+        : 256;
 
     if (_localFile != null && _localFile!.existsSync()) {
       return Image.file(
         _localFile!,
         width: widget.width,
         height: widget.height,
+        cacheWidth: decodeWidth,
         fit: widget.fit,
         gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) => fallback,
@@ -134,6 +138,7 @@ class _CachedProductImageState extends State<CachedProductImage> {
         widget.imageUrl,
         width: widget.width,
         height: widget.height,
+        cacheWidth: decodeWidth,
         fit: widget.fit,
         gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) => fallback,

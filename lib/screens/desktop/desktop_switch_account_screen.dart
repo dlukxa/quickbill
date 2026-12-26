@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -6,6 +7,7 @@ import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/desktop_nav_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../utils/pin_lockout_tracker.dart';
 
 /// Dedicated Desktop Switch Account Page.
 /// Allows staff/cashiers/owners to quickly switch profiles using their PIN
@@ -23,20 +25,48 @@ class _DesktopSwitchAccountScreenState extends ConsumerState<DesktopSwitchAccoun
   final _pinFocusNode = FocusNode();
   String? _errorText;
   bool _isSwitching = false;
+  Timer? _lockoutTimer;
+
+  String _lockoutKey(Employee emp) => 'emp_${emp.id ?? emp.name}';
+
+  void _startLockoutTickerIfNeeded(Employee emp) {
+    _lockoutTimer?.cancel();
+    if (!PinLockoutTracker.instance.isLocked(_lockoutKey(emp))) return;
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final rem = PinLockoutTracker.instance.remainingLockout(_lockoutKey(emp));
+      if (rem == Duration.zero) {
+        timer.cancel();
+        setState(() => _errorText = null);
+      } else {
+        setState(() {
+          _errorText = 'Too many attempts. Try again in ${rem.inSeconds}s.';
+        });
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _lockoutTimer?.cancel();
     _pinController.dispose();
     _pinFocusNode.dispose();
     super.dispose();
   }
 
   void _selectEmployee(Employee emp) {
+    final rem = PinLockoutTracker.instance.remainingLockout(_lockoutKey(emp));
     setState(() {
       _selectedEmployee = emp;
       _pinController.clear();
-      _errorText = null;
+      _errorText = rem > Duration.zero
+          ? 'Too many attempts. Try again in ${rem.inSeconds}s.'
+          : null;
     });
+    _startLockoutTickerIfNeeded(emp);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _pinFocusNode.requestFocus();
     });
@@ -46,6 +76,14 @@ class _DesktopSwitchAccountScreenState extends ConsumerState<DesktopSwitchAccoun
     final emp = _selectedEmployee;
     if (emp == null || _isSwitching) return;
 
+    final key = _lockoutKey(emp);
+    final rem = PinLockoutTracker.instance.remainingLockout(key);
+    if (rem > Duration.zero) {
+      setState(() => _errorText = 'Too many attempts. Try again in ${rem.inSeconds}s.');
+      _startLockoutTickerIfNeeded(emp);
+      return;
+    }
+
     final pin = _pinController.text.trim();
     if (pin.isEmpty) {
       setState(() => _errorText = 'Please enter PIN');
@@ -53,13 +91,23 @@ class _DesktopSwitchAccountScreenState extends ConsumerState<DesktopSwitchAccoun
     }
 
     if (!emp.verifyPin(pin)) {
+      final lockedFor = PinLockoutTracker.instance.recordFailure(key);
+      final left = PinLockoutTracker.instance.remainingAttempts(key);
       setState(() {
-        _errorText = 'Incorrect PIN. Please try again.';
+        _errorText = lockedFor > Duration.zero
+            ? 'Too many attempts. Locked for ${lockedFor.inSeconds}s.'
+            : 'Incorrect PIN ($left attempt${left == 1 ? '' : 's'} left).';
         _pinController.clear();
       });
-      _pinFocusNode.requestFocus();
+      if (lockedFor > Duration.zero) {
+        _startLockoutTickerIfNeeded(emp);
+      } else {
+        _pinFocusNode.requestFocus();
+      }
       return;
     }
+
+    PinLockoutTracker.instance.recordSuccess(key);
 
     setState(() {
       _isSwitching = true;

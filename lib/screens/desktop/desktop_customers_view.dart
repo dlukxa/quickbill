@@ -639,29 +639,26 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
                         : AppTheme.primaryGreen.withValues(alpha: 0.3),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Outstanding Balance',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            color: hasDebt ? AppTheme.errorRed : AppTheme.primaryGreen,
-                          ),
-                        ),
-                        Text(
-                          '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: hasDebt ? AppTheme.errorRed : AppTheme.primaryGreen,
-                          ),
-                        ),
-                      ],
+                    Text(
+                      'Outstanding Balance',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: hasDebt ? AppTheme.errorRed : AppTheme.primaryGreen,
+                      ),
                     ),
-                    const Spacer(),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${globalAppRegion.currencySymbol} ${customer.totalDebt.toStringAsFixed(2)}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: hasDebt ? AppTheme.errorRed : AppTheme.primaryGreen,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -671,12 +668,12 @@ class _CustomerSideInspectorState extends ConsumerState<_CustomerSideInspector> 
                           icon: const Icon(Icons.add_card_rounded, size: 16, color: Colors.orange),
                           label: Text(
                             ref.watch(settingsProvider).languageCode == 'si'
-                                ? '+ ණය එකතු කරන්න'
-                                : '+ Add Debt',
+                                ? 'ණය එකතු කරන්න'
+                                : 'Add Debt',
                             style: GoogleFonts.notoSansSinhala(
                               fontWeight: FontWeight.bold,
                               fontSize: 12.5,
-                              color: Colors.orange.shade700,
+                              color: Colors.orange.shade400,
                             ),
                           ),
                           style: OutlinedButton.styleFrom(

@@ -39,10 +39,8 @@ class RemoteConfigService {
         ),
       );
 
-      // Default fallback values
-      await rc.setDefaults({
-        keyGeminiApiKey: '',
-      });
+      // Default fallback values (client-side AI API key intentionally disabled for multi-shop security)
+      await rc.setDefaults(const <String, dynamic>{});
 
       // Fetch and activate the latest parameters from cloud
       await rc.fetchAndActivate();
@@ -53,21 +51,12 @@ class RemoteConfigService {
     }
   }
 
-  /// Get the current Gemini / Gemma AI API key
-  String get geminiApiKey {
-    final rc = _remoteConfig;
-    if (rc == null) return '';
-    try {
-      return rc.getString(keyGeminiApiKey).trim();
-    } catch (_) {
-      return '';
-    }
-  }
+  /// Client-side Gemini API key is disabled to prevent API key exposure on shop devices.
+  /// All POS AI/OCR/Import features use 100% offline local fallbacks.
+  String get geminiApiKey => '';
 
-  /// Check if AI Cloud features are enabled (API key provided in Remote Config)
-  bool get isAiConfigured {
-    return geminiApiKey.isNotEmpty;
-  }
+  /// Check if AI Cloud features are enabled (disabled on client devices)
+  bool get isAiConfigured => false;
 
   /// Force fetch the latest configuration on demand
   Future<void> fetchLatest() async {

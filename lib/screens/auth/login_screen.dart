@@ -15,6 +15,7 @@ import 'staff_login_screen.dart';
 import 'auth_wrapper.dart';
 import '../../generated/l10n/app_localizations.dart';
 import '../../widgets/language_selector.dart';
+import '../../widgets/auth/phone_otp_dialog.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -31,6 +32,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isLoading = false;
   bool _isGoogleLoading = false;
 
+  Future<void> _handlePhoneOtpSignIn() async {
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final staffNotifier = ref.read(isStaffDeviceProvider.notifier);
+    final shopUidNotifier = ref.read(activeShopUidProvider.notifier);
+    final deviceId = await ref.read(deviceIdProvider.future);
+    if (!mounted) return;
+    final ok = await PhoneOtpDialog.showMobileLogin(
+      context,
+      isSi: isSi,
+      deviceId: deviceId,
+    );
+    if (!ok) return;
+    await staffNotifier.setStaffDevice(false);
+    shopUidNotifier.updateOverride(null);
+    if (mounted) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (context) => const AuthWrapper()),
+        (route) => false,
+      );
+    }
+  }
+
   Future<void> _handleGoogleSignIn() async {
     if (Platform.isWindows || Platform.isLinux) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -44,10 +67,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _isGoogleLoading = true);
     try {
       final auth = ref.read(authServiceProvider);
+      final staffNotifier = ref.read(isStaffDeviceProvider.notifier);
+      final shopUidNotifier = ref.read(activeShopUidProvider.notifier);
       final deviceId = await ref.read(deviceIdProvider.future);
       await auth.signInWithGoogle(deviceId);
-      await ref.read(isStaffDeviceProvider.notifier).setStaffDevice(false);
-      ref.read(activeShopUidProvider.notifier).updateOverride(null);
+      await staffNotifier.setStaffDevice(false);
+      shopUidNotifier.updateOverride(null);
       
       if (mounted) {
         Navigator.of(context).pushAndRemoveUntil(
@@ -82,11 +107,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     setState(() => _isLoading = true);
     try {
+      final staffNotifier = ref.read(isStaffDeviceProvider.notifier);
+      final shopUidNotifier = ref.read(activeShopUidProvider.notifier);
+      final settingsNotifier = ref.read(settingsProvider.notifier);
+      final deviceIdFuture = ref.read(deviceIdProvider.future);
       if (_isLogin) {
-        final deviceId = await ref.read(deviceIdProvider.future);
+        final deviceId = await deviceIdFuture;
         await auth.signIn(_emailController.text.trim(), _passwordController.text.trim(), deviceId);
-        await ref.read(isStaffDeviceProvider.notifier).setStaffDevice(false);
-        ref.read(activeShopUidProvider.notifier).updateOverride(null);
+        await staffNotifier.setStaffDevice(false);
+        shopUidNotifier.updateOverride(null);
       } else {
         // Clear any stale local data before creating a new account 
         // to prevent inheriting a previous session's state (e.g. if the user was deleted from Firebase Console).
@@ -102,20 +131,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           await prefs.setString('device_unique_id', currentDeviceId);
         }
         // Refresh the settings provider so it knows we wiped everything
-        await ref.read(settingsProvider.notifier).init();
+        await settingsNotifier.init();
         
         // INVALIDATE cached providers so they don't hold onto the old session's data
-        ref.invalidate(currentEmployeeProvider);
-        ref.invalidate(activeShopUidProvider);
+        if (mounted) {
+          ref.invalidate(currentEmployeeProvider);
+          ref.invalidate(activeShopUidProvider);
+        }
 
-        final deviceId = await ref.read(deviceIdProvider.future);
+        final deviceId = await deviceIdFuture;
         await auth.signUp(_emailController.text.trim(), _passwordController.text.trim(), deviceId);
-        await ref.read(isStaffDeviceProvider.notifier).setStaffDevice(false);
-        ref.read(activeShopUidProvider.notifier).updateOverride(null);
+        await staffNotifier.setStaffDevice(false);
+        shopUidNotifier.updateOverride(null);
         if (_phoneController.text.isNotEmpty) {
           // Do not await this, as it triggers a cloud sync which may hang on slow networks.
-          // We want the user to proceed immediately to the setup screen.
-          ref.read(settingsProvider.notifier).updateShopPhone(_phoneController.text.trim());
+          // We want the user to proceed immediately to the app.
+          settingsNotifier.updateShopPhone(_phoneController.text.trim());
         }
       }
       
@@ -185,29 +216,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               children: [
                 AnimateIn(
                   child: Container(
-                    width: 140,
-                    height: 140,
+                    width: 104,
+                    height: 104,
                     decoration: BoxDecoration(
-                      color: context.cardColor,
-                      borderRadius: BorderRadius.circular(36),
-                      border: Border.all(color: context.borderColor, width: 1.5),
+                      borderRadius: BorderRadius.circular(26),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: context.isDark ? 0.3 : 0.05),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
+                          color: Colors.black.withValues(alpha: context.isDark ? 0.45 : 0.14),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
                         ),
                       ],
                     ),
-                    child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          width: 100,
-                          height: 100,
-                          fit: BoxFit.contain,
-                        ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(26),
+                      child: Image.asset(
+                        'assets/images/logo.png',
+                        width: 104,
+                        height: 104,
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),
@@ -400,6 +427,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           Expanded(child: Divider(color: context.borderColor)),
                         ]),
                         const SizedBox(height: 16),
+                        // SMS OTP button (primary quick login for Sri Lankan numbers)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 400),
+                          child: ElevatedButton.icon(
+                            onPressed: (_isLoading || _isGoogleLoading) ? null : _handlePhoneOtpSignIn,
+                            icon: const Icon(Icons.sms_outlined, size: 20),
+                            label: Text(
+                              ref.watch(settingsProvider).languageCode == 'si'
+                                  ? 'Phone SMS OTP මඟින් පිවිසෙන්න'
+                                  : 'Continue with Phone SMS OTP',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(double.infinity, 50),
+                              backgroundColor: const Color(0xFF0096C7),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                         // Google button
                         _isGoogleLoading
                             ? const CircularProgressIndicator()

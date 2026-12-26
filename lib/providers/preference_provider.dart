@@ -107,6 +107,8 @@ class AppSettings {
   final bool? _hideCostPriceFromCashier;
   final bool? _requireOwnerPinForVoid;
   final String? _ownerSecurityPin;
+  final bool? _showSeasonalReceiptGreeting;
+  final bool? _allowNegativeStock;
 
   bool get hasSelectedLanguage => _hasSelectedLanguage ?? false;
   bool get isVatEnabled => _isVatEnabled ?? false;
@@ -149,6 +151,8 @@ class AppSettings {
   bool get hideCostPriceFromCashier => _hideCostPriceFromCashier ?? false;
   bool get requireOwnerPinForVoid => _requireOwnerPinForVoid ?? false;
   String get ownerSecurityPin => _ownerSecurityPin ?? '1234';
+  bool get showSeasonalReceiptGreeting => _showSeasonalReceiptGreeting ?? true;
+  bool get allowNegativeStock => _allowNegativeStock ?? false;
 
   bool get is58mm => (!isCustomPaperWidth && printerPaperSize == '58mm');
   double get effectivePaperWidthMm =>
@@ -173,7 +177,7 @@ class AppSettings {
     required this.isSetupComplete,
     required this.autoSync,
     this.shopLogoUrl,
-    this.isDarkMode = false,
+    this.isDarkMode = true,
     required this.entityCode,
     this.serviceChargeRate = 0.0,
     this.taxRate = 0.0,
@@ -247,6 +251,8 @@ class AppSettings {
     bool hideCostPriceFromCashier = false,
     bool requireOwnerPinForVoid = false,
     String ownerSecurityPin = '1234',
+    bool showSeasonalReceiptGreeting = true,
+    bool allowNegativeStock = false,
   })  : _isVatEnabled = isVatEnabled,
         _isVatRegistered = isVatRegistered,
         _taxIdentificationNumber = taxIdentificationNumber,
@@ -286,7 +292,9 @@ class AppSettings {
         _maxCashierDiscountPercent = maxCashierDiscountPercent,
         _hideCostPriceFromCashier = hideCostPriceFromCashier,
         _requireOwnerPinForVoid = requireOwnerPinForVoid,
-        _ownerSecurityPin = ownerSecurityPin;
+        _ownerSecurityPin = ownerSecurityPin,
+        _showSeasonalReceiptGreeting = showSeasonalReceiptGreeting,
+        _allowNegativeStock = allowNegativeStock;
 
   AppSettings copyWith({
     String? shopName,
@@ -376,6 +384,8 @@ class AppSettings {
     bool? hideCostPriceFromCashier,
     bool? requireOwnerPinForVoid,
     String? ownerSecurityPin,
+    bool? showSeasonalReceiptGreeting,
+    bool? allowNegativeStock,
   }) {
     return AppSettings(
       shopName: shopName ?? this.shopName,
@@ -463,6 +473,8 @@ class AppSettings {
       hideCostPriceFromCashier: hideCostPriceFromCashier ?? this.hideCostPriceFromCashier,
       requireOwnerPinForVoid: requireOwnerPinForVoid ?? this.requireOwnerPinForVoid,
       ownerSecurityPin: ownerSecurityPin ?? this.ownerSecurityPin,
+      showSeasonalReceiptGreeting: showSeasonalReceiptGreeting ?? this.showSeasonalReceiptGreeting,
+      allowNegativeStock: allowNegativeStock ?? this.allowNegativeStock,
     );
   }
 
@@ -547,6 +559,8 @@ class AppSettings {
       'show_receipt_date_time': showReceiptDateTime,
       'receipt_active_preset': receiptActivePreset,
       'receipt_custom_presets_json': receiptCustomPresetsJson,
+      'show_seasonal_receipt_greeting': showSeasonalReceiptGreeting,
+      'allow_negative_stock': allowNegativeStock,
       'has_selected_language': hasSelectedLanguage,
       'updated_at': DateTime.now().toIso8601String(),
     };
@@ -640,6 +654,8 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyHideCostPriceFromCashier = 'hide_cost_price_from_cashier';
   static const String _keyRequireOwnerPinForVoid = 'require_owner_pin_for_void';
   static const String _keyOwnerSecurityPin = 'owner_security_pin';
+  static const String _keyShowSeasonalReceiptGreeting = 'show_seasonal_receipt_greeting';
+  static const String _keyAllowNegativeStock = 'allow_negative_stock';
 
   late SharedPreferences _prefs;
 
@@ -658,7 +674,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       isSetupComplete: false,
       autoSync: true,
       shopLogoUrl: null,
-      isDarkMode: false,
+      isDarkMode: true,
       entityCode: '1',
       serviceChargeRate: 0.0,
       taxRate: 0.0,
@@ -749,7 +765,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       isSetupComplete: _prefs.getBool(_keyIsSetupComplete) ?? false,
       autoSync: _prefs.getBool(_keyAutoSync) ?? true,
       shopLogoUrl: _prefs.getString(_keyShopLogoUrl),
-      isDarkMode: _prefs.getBool(_keyIsDarkMode) ?? false,
+      isDarkMode: _prefs.getBool(_keyIsDarkMode) ?? true,
       entityCode: _prefs.getString(_keyEntityCode) ?? '1',
       serviceChargeRate: _prefs.getDouble(_keyServiceChargeRate) ?? 0.0,
       taxRate: _prefs.getDouble(_keyTaxRate) ?? 0.0,
@@ -826,6 +842,8 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       hideCostPriceFromCashier: _prefs.getBool(_keyHideCostPriceFromCashier) ?? false,
       requireOwnerPinForVoid: _prefs.getBool(_keyRequireOwnerPinForVoid) ?? false,
       ownerSecurityPin: _prefs.getString(_keyOwnerSecurityPin) ?? '1234',
+      showSeasonalReceiptGreeting: _prefs.getBool(_keyShowSeasonalReceiptGreeting) ?? true,
+      allowNegativeStock: _prefs.getBool(_keyAllowNegativeStock) ?? false,
     );
   }
 
@@ -904,6 +922,18 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     await _syncToCloud();
   }
 
+  Future<void> setShowSeasonalReceiptGreeting(bool value) async {
+    await _prefs.setBool(_keyShowSeasonalReceiptGreeting, value);
+    state = state.copyWith(showSeasonalReceiptGreeting: value);
+    await _syncToCloud();
+  }
+
+  Future<void> setAllowNegativeStock(bool value) async {
+    await _prefs.setBool(_keyAllowNegativeStock, value);
+    state = state.copyWith(allowNegativeStock: value);
+    await _syncToCloud();
+  }
+
   Future<void> updateLanguage(String code) async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -930,6 +960,14 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     await _prefs.setBool(_keyIsSetupComplete, true);
     state = state.copyWith(isSetupComplete: true);
     await _syncToCloud();
+  }
+
+  /// Marks setup complete locally without pushing default placeholder values
+  /// back to Firestore (used when detecting an already-existing cloud shop).
+  Future<void> markSetupCompleteLocally() async {
+    if (state.isSetupComplete) return;
+    await _prefs.setBool(_keyIsSetupComplete, true);
+    state = state.copyWith(isSetupComplete: true);
   }
 
   Future<void> updateAutoSync(bool enabled) async {
@@ -1518,34 +1556,43 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   }
 
   Future<void> updateFromMap(Map<String, dynamic> data) async {
-    if (data.containsKey(_keyShopName)) {
-      await _prefs.setString(_keyShopName, data[_keyShopName]);
+    if (data.containsKey(_keyShopName) && data[_keyShopName] is String) {
+      await _prefs.setString(_keyShopName, data[_keyShopName] as String);
     }
-    if (data.containsKey(_keyShopAddress)) {
-      await _prefs.setString(_keyShopAddress, data[_keyShopAddress]);
+    if (data.containsKey(_keyShopAddress) && data[_keyShopAddress] is String) {
+      await _prefs.setString(_keyShopAddress, data[_keyShopAddress] as String);
     }
-    if (data.containsKey(_keyShopPhone)) {
-      await _prefs.setString(_keyShopPhone, data[_keyShopPhone]);
+    if (data.containsKey(_keyShopPhone) && data[_keyShopPhone] is String) {
+      await _prefs.setString(_keyShopPhone, data[_keyShopPhone] as String);
     }
-    if (data.containsKey(_keyLowStockThreshold)) {
-      await _prefs.setInt(_keyLowStockThreshold, data[_keyLowStockThreshold]);
+    if (data.containsKey(_keyLowStockThreshold) && data[_keyLowStockThreshold] is num) {
+      await _prefs.setInt(_keyLowStockThreshold, (data[_keyLowStockThreshold] as num).toInt());
     }
-    if (data.containsKey(_keyReceiptFooter)) {
-      await _prefs.setString(_keyReceiptFooter, data[_keyReceiptFooter]);
+    if (data.containsKey(_keyReceiptFooter) && data[_keyReceiptFooter] is String) {
+      await _prefs.setString(_keyReceiptFooter, data[_keyReceiptFooter] as String);
     }
-    if (data.containsKey(_keyLanguageCode)) {
-      await _prefs.setString(_keyLanguageCode, data[_keyLanguageCode]);
+    if (data.containsKey(_keyLanguageCode) && data[_keyLanguageCode] is String) {
+      await _prefs.setString(_keyLanguageCode, data[_keyLanguageCode] as String);
     }
-    if (data.containsKey(_keyRegionCode)) {
-      await _prefs.setString(_keyRegionCode, data[_keyRegionCode]);
+    if (data.containsKey(_keyRegionCode) && data[_keyRegionCode] is String) {
+      await _prefs.setString(_keyRegionCode, data[_keyRegionCode] as String);
     }
-    if (data.containsKey(_keyBusinessType)) {
-      await _prefs.setString(_keyBusinessType, data[_keyBusinessType]);
+    if (data.containsKey(_keyBusinessType) && data[_keyBusinessType] is String) {
+      await _prefs.setString(_keyBusinessType, data[_keyBusinessType] as String);
     }
+    bool resolvedSetupComplete = false;
     if (data.containsKey(_keyIsSetupComplete) && data[_keyIsSetupComplete] != null) {
       final val = data[_keyIsSetupComplete];
-      final bool isComplete = (val is bool) ? val : (val == 1 || val == 'true');
-      await _prefs.setBool(_keyIsSetupComplete, isComplete);
+      resolvedSetupComplete = (val is bool) ? val : (val == 1 || val == 'true');
+    }
+    final remoteShopName = (data[_keyShopName] as String?)?.trim() ?? '';
+    if (!resolvedSetupComplete &&
+        remoteShopName.isNotEmpty &&
+        remoteShopName != 'QuickBill Store') {
+      resolvedSetupComplete = true;
+    }
+    if (resolvedSetupComplete || data.containsKey(_keyIsSetupComplete)) {
+      await _prefs.setBool(_keyIsSetupComplete, resolvedSetupComplete);
     }
     if (data.containsKey(_keyAutoSync) && data[_keyAutoSync] != null) {
       final val = data[_keyAutoSync];
@@ -1791,8 +1838,18 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     if (data.containsKey(_keyReceiptActivePreset)) {
       await _prefs.setString(_keyReceiptActivePreset, data[_keyReceiptActivePreset]);
     }
-    if (data.containsKey(_keyReceiptCustomPresetsJson)) {
-      await _prefs.setString(_keyReceiptCustomPresetsJson, data[_keyReceiptCustomPresetsJson]);
+    if (data.containsKey(_keyReceiptCustomPresetsJson) && data[_keyReceiptCustomPresetsJson] is String) {
+      await _prefs.setString(_keyReceiptCustomPresetsJson, data[_keyReceiptCustomPresetsJson] as String);
+    }
+    if (data.containsKey(_keyShowSeasonalReceiptGreeting) && data[_keyShowSeasonalReceiptGreeting] != null) {
+      final val = data[_keyShowSeasonalReceiptGreeting];
+      final bool show = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyShowSeasonalReceiptGreeting, show);
+    }
+    if (data.containsKey(_keyAllowNegativeStock) && data[_keyAllowNegativeStock] != null) {
+      final val = data[_keyAllowNegativeStock];
+      final bool allow = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyAllowNegativeStock, allow);
     }
     
     // Refresh local state

@@ -654,3 +654,21 @@ exports.syncPull = functions.https.onRequest(async (req, res) => {
     hasMore: snap.docs.length === limit,
   });
 });
+
+// =========================================================================
+// SMSAPI.lk Phone OTP Authentication & Legacy Account Linking
+// Secrets required at deploy time (never hardcoded in app or repo):
+//   SMS_API_TOKEN  - SMSAPI.lk Bearer token
+//   SMS_SENDER_ID  - Approved sender ID (defaults to 'SMSAPI Demo')
+// =========================================================================
+const { createPhoneOtpHandlers } = require('./phone_otp');
+const phoneOtpHandlers = createPhoneOtpHandlers({
+  db,
+  auth: admin.auth(),
+  FieldValue,
+  Timestamp,
+});
+
+exports.sendPhoneOtp = functions.https.onRequest(phoneOtpHandlers.sendPhoneOtp);
+exports.verifyPhoneOtp = functions.https.onRequest(phoneOtpHandlers.verifyPhoneOtp);
+exports.linkPhoneOtp = functions.https.onRequest(phoneOtpHandlers.linkPhoneOtp);

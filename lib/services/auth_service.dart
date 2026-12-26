@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'dart:io';
+import '../firebase_options.dart';
 import '../providers/employee_provider.dart';
 import '../models/subscription.dart';
 import 'subscription_service.dart';
@@ -131,6 +133,14 @@ class AuthService {
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     serverClientId: '20897788348-jelvtmta07f6l88i8ihmb50henjq9ttn.apps.googleusercontent.com',
   );
+  final Dio _otpDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 10),
+    ),
+  );
+  String get _functionsBaseUrl =>
+      'https://us-central1-${DefaultFirebaseOptions.web.projectId}.cloudfunctions.net';
 
   // Sign up
   Future<UserCredential> signUp(String email, String password, [String? deviceId]) async {
@@ -323,6 +333,140 @@ class AuthService {
       } catch (e) {
         debugPrint('AuthService signOut notice: $e');
       }
+    }
+  }
+
+  // --- SMSAPI.lk Phone OTP Authentication (Cloud Functions) ---
+
+  Future<({String phone, int cooldownSec, int expiresInSec})> sendPhoneOtp({
+    required String phone,
+    String purpose = 'login',
+  }) async {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('කරුණාකර ඔබේ ජංගම දුරකථන අංකය ඇතුළත් කරන්න (උදා: 077 123 4567).');
+    }
+    try {
+      final res = await _otpDio.post(
+        '$_functionsBaseUrl/sendPhoneOtp',
+        data: {
+          'phone': trimmed,
+          'purpose': purpose,
+        },
+      );
+      final data = (res.data as Map<String, dynamic>?) ?? const {};
+      return (
+        phone: (data['phone'] as String?) ?? trimmed,
+        cooldownSec: (data['cooldownSec'] as num?)?.toInt() ?? 60,
+        expiresInSec: (data['expiresInSec'] as num?)?.toInt() ?? 300,
+      );
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty
+            ? msg
+            : 'SMS OTP යැවීමට නොහැකි විය. අන්තර්ජාල සම්බන්ධතාව පරීක්ෂා කරන්න.',
+      );
+    }
+  }
+
+  Future<UserCredential> signInWithPhoneOtp({
+    required String phone,
+    required String otp,
+    String? deviceId,
+  }) async {
+    final cleanOtp = otp.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(cleanOtp)) {
+      throw Exception('කරුණාකර ඉලක්කම් 6ක OTP කේතය ඇතුළත් කරන්න.');
+    }
+    try {
+      final res = await _otpDio.post(
+        '$_functionsBaseUrl/verifyPhoneOtp',
+        data: {
+          'phone': phone.trim(),
+          'otp': cleanOtp,
+        },
+      );
+      final data = res.data as Map<String, dynamic>;
+      final customToken = data['customToken'] as String;
+      final normalizedPhone = (data['phone'] as String?) ?? phone.trim();
+
+      final cred = await _auth.signInWithCustomToken(customToken);
+      if (cred.user != null) {
+        await clearShopUid();
+        try {
+          final Map<String, dynamic> userData = {
+            'updated_at': FieldValue.serverTimestamp(),
+            'phone': normalizedPhone,
+          };
+          if (deviceId != null) {
+            userData['last_device_id'] = deviceId;
+          }
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(cred.user!.uid)
+              .set(userData, SetOptions(merge: true))
+              .timeout(const Duration(seconds: 5));
+          await _ensureTrialSubscription(cred.user!.uid);
+        } catch (e) {
+          debugPrint('⚠️ Warning syncing user data after Phone OTP sign in: $e');
+        }
+      }
+      return cred;
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty
+            ? msg
+            : 'OTP තහවුරු කිරීමට නොහැකි විය. නැවත උත්සාහ කරන්න.',
+      );
+    }
+  }
+
+  Future<String> linkPhoneWithOtp({
+    required String phone,
+    required String otp,
+  }) async {
+    final user = currentUser;
+    final token = await user?.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw Exception('කරුණාකර මුලින්ම Google හෝ Email ගිණුමෙන් log වන්න.');
+    }
+    try {
+      final res = await _otpDio.post(
+        '$_functionsBaseUrl/linkPhoneOtp',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+        data: {
+          'phone': phone.trim(),
+          'otp': otp.trim(),
+        },
+      );
+      final data = (res.data as Map<String, dynamic>?) ?? const {};
+      final linkedPhone = (data['phone'] as String?) ?? phone.trim();
+      if (user != null) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .set({
+            'phone': linkedPhone,
+            'updated_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (e) {
+          debugPrint('⚠️ Warning updating phone in Firestore: $e');
+        }
+      }
+      return linkedPhone;
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      final msg = body is Map ? (body['message']?.toString() ?? '') : '';
+      throw Exception(
+        msg.isNotEmpty
+            ? msg
+            : 'දුරකථන අංකය සම්බන්ධ කිරීමට නොහැකි විය.',
+      );
     }
   }
 

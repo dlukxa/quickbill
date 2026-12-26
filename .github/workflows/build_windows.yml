@@ -87,6 +87,16 @@ jobs:
           }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer\quickbill_setup.iss
 
+      - name: Compute SHA-256 Checksum for Installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "build\windows_installer\QuickBill-Setup-*.exe" | Select-Object -First 1
+          if ($exe) {
+            $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($exe.Name)" | Out-File -FilePath "build\windows_installer\QuickBill-Setup.sha256.txt" -Encoding ascii
+            Write-Host "SHA256 ($($exe.Name)): $hash"
+          }
+
       - name: Archive Windows Release
         shell: pwsh
         run: |
@@ -97,7 +107,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: QuickBill-Setup-Installer
-          path: build/windows_installer/QuickBill-Setup-*.exe
+          path: |
+            build/windows_installer/QuickBill-Setup-*.exe
+            build/windows_installer/QuickBill-Setup.sha256.txt
 
       - name: Upload Windows Portable Zip
         uses: actions/upload-artifact@v4
@@ -109,19 +121,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.10' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.10 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.11' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.11 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release v1.1.10
+            ## QuickBill POS Windows Desktop Release v1.1.11
 
             ### ✨ What's New:
-            - **Day-by-Day Analytics & Smart Dashboard**: Today-vs-Yesterday deep dive with hourly comparison, money flow, top movers, lazy 30-day heatmap, WhatsApp report copy, and Sinhala UI translations across reports.
-            - **POS UX & Performance**: Lazy-loaded product catalog, live stock deduction on tiles, cart item numbering & 2-column responsive cart, fly-to-cart animation, customizable quick cash chips (including Rs. 100), auto-print toggle, resizable panels, single-batch auto-select, and strict stock quantity limits across all units.
-            - **Inventory Excel View & Batches**: Aligned parent/batch expandable rows, stock increase source prompt (New Stock vs Correction), synchronized Cost/Selling price updates with New Batch creation, and Timeline tracking for batch stock & price history.
-            - **Stability Fixes**: Fixed `TextEditingController` disposal during dialog close transitions, `OverlayPortal` tooltip assertion in Quick Items, and `RenderFlex` overflow / SQLite sync edge cases.
+            - **New QuickBill Branding & Dark Default Theme**: New Concept C logo (`app_icon.ico`), seamless `#0A1121` dark splash/launch background, and cohesive dark theme colors.
+            - **Licensing & Offline Grace**: 30-day free trial with authenticated Firestore licensing, 3-day unregistered offline grace with clear online activation guidance, tamper protection, and Google Sign-In license activation.
+            - **SMSAPI.lk Phone OTP Login & Linking**: Sleek single-card login screen with inline Phone SMS OTP, account linking for existing Google/Email shops (zero data loss), and duplicate-account protection.
+            - **Allow Negative Stock & Cashier Permissions**: Owner-controlled negative stock setting, friendly `OutOfStockPromptDialog` explanation & retry flow, and per-cashier `Sell Out-of-Stock Items` permission.
+            - **Seasonal Themes & Receipt Greetings**: Upgraded seasonal ambient overlays (including Sinhala Avurudu Kesel, Kevum & Kokis) and optional festive greetings on receipts (synced across PC & Mobile).
+            - **Mobile Companion & Owner Improvements**: Automatic paginated lazy-loading (zero manual sync prompts), power-cut mobile billing with full PC receipt settings parity, Owner Live Monitor (`Cash/Card/Credit`, `Expected Drawer Cash`, exceptions & WhatsApp summaries), and battery/RAM optimizations.
+            - **UI & Stability Fixes**: Fixed `Customer Profile` Outstanding Balance `70px` overflow, narrow-window empty-cart overflow, responsive POS top bar, cleaner navigation sidebar, and cleaned dev files from the repository.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.1.10.exe`
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.11.exe`
             - **Portable Archive**: `quickbill_windows_x64.zip`
           files: |
             build/windows_installer/QuickBill-Setup-*.exe

@@ -1,0 +1,60 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isShopOwner(shopUid) {
+      return isAuthenticated() && request.auth.uid == shopUid;
+    }
+
+    function isActiveTerminal(shopUid) {
+      return isAuthenticated()
+        && request.auth.token.shopUid == shopUid
+        && request.auth.token.deviceId is string;
+    }
+
+    function isAuthorizedForShop(shopUid) {
+      return isShopOwner(shopUid) || isActiveTerminal(shopUid);
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isValidBackupUpload() {
+      return request.resource != null
+        && request.resource.size <= 50 * 1024 * 1024;
+    }
+
+    // Shop branding & product images: shops/{shopUid}/logo.jpg and shops/{shopUid}/products/{fileName}
+    match /shops/{shopUid}/logo.jpg {
+      allow read: if isAuthorizedForShop(shopUid);
+      allow write: if isShopOwner(shopUid) && isValidImageUpload();
+      allow delete: if isShopOwner(shopUid);
+    }
+
+    match /shops/{shopUid}/products/{fileName} {
+      allow read: if isAuthorizedForShop(shopUid);
+      allow write: if isAuthorizedForShop(shopUid) && isValidImageUpload();
+      allow delete: if isShopOwner(shopUid);
+    }
+
+    // Shop SQLite encrypted/compressed cloud backups: users/{shopUid}/backups/{backupFile}
+    match /users/{shopUid}/backups/{backupFile} {
+      allow read: if isShopOwner(shopUid);
+      allow write: if isShopOwner(shopUid) && isValidBackupUpload();
+      allow delete: if isShopOwner(shopUid);
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

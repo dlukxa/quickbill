@@ -52,6 +52,18 @@ final settingsSyncProvider = FutureProvider<void>((ref) async {
   await ref.read(syncServiceProvider).syncEssentialData();
 });
 
+/// Lightweight startup check run ONLY when local `isSetupComplete` is false.
+/// Uses at most 1–3 Firestore reads (`config/shop_info`, then `limit(1)` on
+/// `products`/`sales` if needed) so existing shop owners logging in on a new
+/// phone are never trapped on `ShopSetupScreen`.
+final remoteShopSetupCheckProvider = FutureProvider<bool>((ref) async {
+  final settings = ref.read(settingsProvider);
+  if (settings.isSetupComplete) return true;
+  final shopUid = ref.watch(activeShopUidProvider);
+  if (shopUid == null) return false;
+  return ref.read(syncServiceProvider).checkRemoteShopSetup(shopUid);
+});
+
 final syncStatusProvider = StateProvider<SyncStatus>((ref) => SyncStatus.idle);
 final lastSyncTimeProvider = StateProvider<DateTime?>((ref) => null);
 final syncObservabilityProvider = StateProvider<SyncObservabilitySnapshot>(
@@ -68,6 +80,10 @@ class SyncService {
   Timer? _syncTimer;
   Timer? _pullTimer;
   bool _isSyncing = false;
+  bool _isEssentialSyncing = false;
+  bool get isSyncRunning =>
+      (_syncTimer != null && _syncTimer!.isActive) ||
+      (_mobileSyncTimer != null && _mobileSyncTimer!.isActive);
   Ref? _ref;
 
 bool _isDisposed = false;
@@ -159,24 +175,27 @@ bool _isDisposed = false;
     }
     if (Firebase.apps.isEmpty) return;
     if (_ref == null) return;
-    
+    // Prevent repeated AuthWrapper / HomeScreen rebuilds from resetting timers
+    // and firing duplicate startup syncs & backups back-to-back.
+    if (_syncTimer != null && _syncTimer!.isActive) return;
+
     // Delay initial sync to let the home screen UI finish its initial database reads.
     // Without this delay, sync transactions block all UI database queries, causing ANR.
     Future.delayed(const Duration(seconds: 5), () {
       _initialSync();
     });
-    
-    // Push local changes every 5 minutes
+
+    // Single combined periodic timer (cuts CPU & cellular radio wakeups in half)
+    // and respects the user's Auto-Sync preference.
+    _pullTimer?.cancel();
+    _pullTimer = null;
     _syncTimer?.cancel();
     _syncTimer = Timer.periodic(const Duration(minutes: 5), (timer) {
+      final settings = _safeRead(settingsProvider);
+      if (settings != null && !settings.autoSync) return;
       pushLocalChanges();
-      uploadScheduledDatabaseBackup();
-    });
-
-    // Pull remote changes every 5 minutes (for multi-device sync)
-    _pullTimer?.cancel();
-    _pullTimer = Timer.periodic(const Duration(minutes: 5), (timer) {
       _pullRemoteChanges();
+      uploadScheduledDatabaseBackup();
       if (_ref != null && !_isDisposed) StockAlertService.instance.checkAndNotify(_ref!);
     });
   }
@@ -229,13 +248,71 @@ bool _isDisposed = false;
       if (doc.exists) {
         final data = doc.data()!;
         await settingsNotifier?.updateFromMap(data);
-      } else if (settings != null) {
-        // 2. If doc doesn't exist, push current local settings
+      } else if (settings != null && settings.isSetupComplete) {
+        // 2. Only push local settings if setup has already been completed,
+        //    so a fresh device never writes default 'QuickBill Store' over cloud.
         await configRef.set(settings.toMap(), SetOptions(merge: true)).timeout(const Duration(seconds: 10));
       }
     } catch (e) {
       debugPrint("Error syncing settings: $e");
     }
+  }
+
+  /// Checks whether [shopUid] is already an existing configured shop in Firestore.
+  /// Returns `true` if `config/shop_info` says setup is complete (or has a custom
+  /// shop name) OR if the shop already has products/sales in Firestore.
+  Future<bool> checkRemoteShopSetup(String shopUid) async {
+    if (Platform.isWindows || Platform.isLinux) return false;
+    final user = AuthService.instance.currentUser;
+    if (user == null) return false;
+
+    final settingsNotifier = _safeRead(settingsProvider.notifier);
+    try {
+      final configRef = _firestore
+          .collection('users')
+          .doc(shopUid)
+          .collection('config')
+          .doc('shop_info');
+      final doc = await configRef.get().timeout(const Duration(seconds: 6));
+      if (doc.exists && doc.data() != null) {
+        final data = doc.data()!;
+        await settingsNotifier?.updateFromMap(data);
+        final rawComplete = data['is_setup_complete'];
+        final isCompleteFlag =
+            rawComplete is bool ? rawComplete : (rawComplete == 1 || rawComplete == 'true');
+        final shopName = (data['shop_name'] as String?)?.trim() ?? '';
+        if (isCompleteFlag || (shopName.isNotEmpty && shopName != 'QuickBill Store')) {
+          await settingsNotifier?.markSetupCompleteLocally();
+          return true;
+        }
+      }
+
+      // Fallback for older/desktop-created accounts where shop_info is missing
+      // or lacks is_setup_complete: check if the shop already has real records.
+      final userRef = _firestore.collection('users').doc(shopUid);
+      final prodCheck = await userRef
+          .collection('products')
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 5));
+      if (prodCheck.docs.isNotEmpty) {
+        await settingsNotifier?.markSetupCompleteLocally();
+        return true;
+      }
+
+      final salesCheck = await userRef
+          .collection('sales')
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 5));
+      if (salesCheck.docs.isNotEmpty) {
+        await settingsNotifier?.markSetupCompleteLocally();
+        return true;
+      }
+    } catch (e) {
+      debugPrint('checkRemoteShopSetup notice: $e');
+    }
+    return false;
   }
 
   Future<void> pushSettings(AppSettings settings) async {
@@ -672,13 +749,17 @@ bool _isDisposed = false;
       _safeInvalidate(trialDaysRemainingProvider);
       _safeRead(branchProvider.notifier)?.refreshBranches();
 
-      // Proactively pre-download product images to local device storage
-      unawaited(() async {
-        try {
-          final allProducts = await DatabaseService.instance.getAllProducts(1);
-          await LocalMediaStorageService.instance.prefetchAllProductImages(allProducts);
-        } catch (_) {}
-      }());
+      // Only auto-prefetch the entire image catalog on desktop; mobile phones
+      // load & cache thumbnails on-demand (or manually in Settings → Data & Backups)
+      // to save battery, mobile data, RAM, and storage on budget devices.
+      if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        unawaited(() async {
+          try {
+            final allProducts = await DatabaseService.instance.getAllProducts(1);
+            await LocalMediaStorageService.instance.prefetchAllProductImages(allProducts);
+          } catch (_) {}
+        }());
+      }
     } catch (e) {
       debugPrint("Background pull sync failed: $e");
     } finally {
@@ -866,6 +947,7 @@ bool _isDisposed = false;
     }
     if (_firestore == null) return;
     if (_ref == null) return;
+    if (_isEssentialSyncing) return;
 
     // Must have an active Firebase Auth session before reading shop-scoped
     // Firestore collections (otherwise Firestore rejects with permission-denied).
@@ -883,53 +965,126 @@ bool _isDisposed = false;
       return;
     }
 
-    // Sync settings
-    await syncSettings();
-
-    // Pull branches and employees (critical for Profile Picker). Branches MUST come first due to foreign key constraints on employees.
+    _isEssentialSyncing = true;
+    _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.syncing;
     try {
+      // Sync settings
+      await syncSettings();
+
+      // Pull branches and employees (critical for Profile Picker). Branches MUST come first due to foreign key constraints on employees.
       final db = await DatabaseService.instance.database;
-      final collections = ['branches', 'employees', 'products', 'customers'];
-      for (var collection in collections) {
-         final querySnapshot = await _firestore
-            .collection('users')
-            .doc(shopUid)
+      final baseRef = _firestore.collection('users').doc(shopUid);
+
+      for (var collection in ['branches', 'employees', 'customers']) {
+        // Firestore read economy: skip full re-pull when local records already exist
+        // (incremental pullRemoteChanges handles edits/new records).
+        if (collection == 'customers') {
+          final existingCount =
+              await DatabaseService.instance.getTableRecordCount(collection);
+          if (existingCount > 0) continue;
+        }
+
+        final querySnapshot = await baseRef
             .collection(collection)
             .get()
-            .timeout(const Duration(seconds: 15));
+            .timeout(const Duration(seconds: 20));
 
         if (querySnapshot.docs.isEmpty) continue;
 
-        // Use a single transaction per collection to minimize lock contention.
-        // Without this, each restoreRecord call creates an implicit transaction,
-        // queuing up dozens of sequential locks that starve UI-thread DB reads
-        // (like ensureOwnerExists) and cause ANR.
-        await db.transaction((txn) async {
-          for (var doc in querySnapshot.docs) {
-            final data = doc.data();
-            await DatabaseService.instance.restoreRecord(collection, data, executor: txn);
-          }
-        });
-        
-        // Yield to let UI-thread DB operations execute
-        await Future.delayed(const Duration(milliseconds: 100));
-      }
-      
-      // Refresh providers
-      _safeInvalidate(employeeListProvider);
-      _safeInvalidate(productsProvider);
-      _safeInvalidate(customersProvider);
-      await _safeRead(branchProvider.notifier)?.refreshBranches();
+        const int chunkSize = 150;
+        final docs = querySnapshot.docs;
+        for (var i = 0; i < docs.length; i += chunkSize) {
+          final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+          final chunk = docs.sublist(i, end);
 
-      // Proactively pre-download product images to local device storage
-      unawaited(() async {
+          await db.transaction((txn) async {
+            for (var doc in chunk) {
+              await DatabaseService.instance
+                  .restoreRecord(collection, doc.data(), executor: txn);
+            }
+          });
+          if (end < docs.length) {
+            await Future.delayed(const Duration(milliseconds: 20));
+          }
+        }
+
+        if (collection == 'branches') {
+          await _safeRead(branchProvider.notifier)?.refreshBranches();
+        } else if (collection == 'employees') {
+          _safeInvalidate(employeeListProvider);
+        } else if (collection == 'customers') {
+          _safeInvalidate(customersProvider);
+        }
+      }
+
+      // Automatic paginated lazy-load for products (zero images downloaded!).
+      // Only runs full paginated fetch when local SQLite has 0 products.
+      final localProductCount =
+          await DatabaseService.instance.getTableRecordCount('products');
+      if (localProductCount == 0) {
+        DocumentSnapshot<Map<String, dynamic>>? lastDoc;
+        int pageIndex = 0;
+        bool hasMore = true;
+
+        while (hasMore && !_isDisposed) {
+          final pageLimit = pageIndex == 0 ? 200 : 300;
+          Query<Map<String, dynamic>> query = baseRef
+              .collection('products')
+              .orderBy(FieldPath.documentId)
+              .limit(pageLimit);
+          if (lastDoc != null) {
+            query = query.startAfterDocument(lastDoc);
+          }
+
+          final pageSnap =
+              await query.get().timeout(const Duration(seconds: 20));
+          if (pageSnap.docs.isEmpty) break;
+
+          await db.transaction((txn) async {
+            for (var doc in pageSnap.docs) {
+              await DatabaseService.instance
+                  .restoreRecord('products', doc.data(), executor: txn);
+            }
+          });
+
+          lastDoc = pageSnap.docs.last;
+          hasMore = pageSnap.docs.length == pageLimit;
+          pageIndex++;
+
+          // Show first 200 products IMMEDIATELY, then refresh smoothly every 2 pages
+          // and on final completion.
+          if (pageIndex == 1 || pageIndex % 2 == 0 || !hasMore) {
+            _safeInvalidate(productsProvider);
+          }
+
+          if (hasMore) {
+            await Future.delayed(const Duration(milliseconds: 25));
+          }
+        }
+
+        _safeInvalidate(productsProvider);
         try {
-          final allProducts = await DatabaseService.instance.getAllProducts(1);
-          await LocalMediaStorageService.instance.prefetchAllProductImages(allProducts);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+              'last_pull_timestamp', DateTime.now().toIso8601String());
         } catch (_) {}
-      }());
+      }
+
+      // Only auto-prefetch the entire image catalog on desktop; mobile caches
+      // images on-demand (or via manual Download All Images in Settings).
+      if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        unawaited(() async {
+          try {
+            final allProducts = await DatabaseService.instance.getAllProducts(1);
+            await LocalMediaStorageService.instance.prefetchAllProductImages(allProducts);
+          } catch (_) {}
+        }());
+      }
     } catch (e) {
       debugPrint("Essential data sync failed: $e");
+    } finally {
+      _isEssentialSyncing = false;
+      _safeRead(syncStatusProvider.notifier)?.state = SyncStatus.idle;
     }
   }
 

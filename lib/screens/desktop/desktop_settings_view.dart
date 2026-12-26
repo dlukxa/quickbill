@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -27,6 +28,7 @@ import '../../services/launch_at_startup_service.dart';
 import '../../services/local_media_storage_service.dart';
 import '../../services/printing_service.dart';
 import '../../services/pos_sound_service.dart';
+import '../../services/seasonal_theme_service.dart';
 import '../../widgets/settings/logo_crop_dialog.dart';
 import '../../widgets/settings/firebase_cloud_connect_panel.dart';
 import '../../services/windows_update_service.dart';
@@ -37,6 +39,7 @@ import '../../models/sale_item.dart';
 import '../../utils/pos_l10n.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
 import '../../widgets/receipt/receipt_preview_dialog.dart';
+import '../../widgets/auth/phone_otp_dialog.dart';
 import '../../widgets/store_logo_widget.dart';
 import '../settings/receipt_print_settings_screen.dart';
 
@@ -145,10 +148,41 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final settings = ref.watch(settingsProvider);
+    final currentEmp = ref.watch(currentEmployeeProvider).value;
     final posL10n = PosL10n.of(settings.languageCode);
     final bg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
     final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
     final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+
+    // Defense-in-depth permission guard: block restricted staff from Settings
+    if (currentEmp == null || (!currentEmp.isAdmin && !currentEmp.canManageEmployees)) {
+      return Scaffold(
+        backgroundColor: bg,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_outline_rounded, size: 56, color: Colors.orange),
+              const SizedBox(height: 16),
+              Text(
+                settings.languageCode == 'si' ? 'Owner අවසරය අවශ්‍යයි' : 'Owner Access Required',
+                style: GoogleFonts.plusJakartaSans(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                settings.languageCode == 'si'
+                    ? 'සැකසුම් වෙනස් කිරීමට Owner ගිණුමකින් පිවිසෙන්න.'
+                    : 'Please switch to the Shop Owner account to access store settings.',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: bg,
@@ -497,7 +531,31 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               controller: _receiptFooterCtrl,
               decoration: const InputDecoration(labelText: 'Receipt Footer Thank-You Message', border: OutlineInputBorder()),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+            Builder(
+              builder: (context) {
+                final activeSeason = SeasonalThemeService.resolveForDate();
+                final preview = activeSeason.isActive
+                    ? activeSeason.receiptGreeting(isSi: settings.languageCode == 'si')
+                    : 'සුබ නත්තලක් වේවා! / සුබ අලුත් අවුරුද්දක්!';
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: settings.showSeasonalReceiptGreeting,
+                  onChanged: (v) => notifier.setShowSeasonalReceiptGreeting(v),
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'බිල්පතේ උත්සව සුබපැතුම් පෙන්වන්න'
+                        : 'Print Seasonal Greetings on Receipts',
+                    style: GoogleFonts.notoSansSinhala(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    'Auto: "~ $preview ~"',
+                    style: GoogleFonts.notoSansSinhala(fontSize: 12, color: Colors.grey),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 14),
             ElevatedButton.icon(
               onPressed: () async {
                 await notifier.updateShopName(_shopNameCtrl.text.trim());
@@ -1817,7 +1875,50 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                 ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            Builder(
+              builder: (context) {
+                final liveSettings = ref.watch(settingsProvider);
+                final isSi = liveSettings.languageCode == 'si';
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: liveSettings.allowNegativeStock,
+                  onChanged: (v) async {
+                    final messenger = ScaffoldMessenger.maybeOf(context);
+                    await ref.read(settingsProvider.notifier).setAllowNegativeStock(v);
+                    if (mounted && messenger != null) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            v
+                                ? (isSi
+                                    ? 'Stock 0 වුණත් විකුණන්න අවසර දුන්නා (Negative stock enabled).'
+                                    : 'Selling out-of-stock items enabled (stock can go negative).')
+                                : (isSi
+                                    ? 'Stock නැති භාණ්ඩ බිල් කිරීම නැවැත්තුවා (Strict stock check ON).'
+                                    : 'Strict stock check enabled (out-of-stock sales blocked).'),
+                          ),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                  title: Text(
+                    isSi
+                        ? 'Stock 0 වුණත් විකුණන්න දෙන්න (Allow Negative Stock)'
+                        : 'Allow Selling When Out of Stock (Negative Stock)',
+                    style: GoogleFonts.notoSansSinhala(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    isSi
+                        ? 'සීනි, හාල් වගේ loose භාණ්ඩ වලට ON කරන්න — බිල නවතින්නේ නැහැ, stock එක negative වී GRN දාද්දී හරි ගණන හැදෙනවා.'
+                        : 'Useful for loose items like sugar or rice — sales complete without blocking, and stock auto-adjusts when restocked.',
+                    style: GoogleFonts.notoSansSinhala(fontSize: 12, color: Colors.grey),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
             ElevatedButton.icon(
               onPressed: () async {
                 final notifier = ref.read(settingsProvider.notifier);
@@ -1916,6 +2017,93 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
           const SizedBox(height: 24),
           _buildCard(cardBg, borderColor, [
             const FirebaseCloudConnectPanel(),
+            const SizedBox(height: 16),
+            // Link Mobile Number (SMS OTP) right inside Cloud Sync & Account
+            if (DesktopAuthService.instance.isConnected)
+              Builder(
+                builder: (context) {
+                  final liveSettings = ref.watch(settingsProvider);
+                  final isSi = liveSettings.languageCode == 'si';
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryGreen.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.phone_android_rounded, color: AppTheme.primaryGreen, size: 21),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isSi
+                                    ? 'දුරකථන අංකය සම්බන්ධ කරන්න (SMS OTP Login)'
+                                    : 'Link Mobile Number (SMS OTP Login)',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isSi
+                                    ? 'Google / Email වෙනුවට ඉදිරියට Phone SMS OTP එකෙන්ම පිවිසීමට මෙම අංකය සම්බන්ධ කරන්න (දත්ත කිසිවක් නැති නොවේ).'
+                                    : 'Make your Sri Lankan mobile number your primary SMS OTP login for this shop (0 data loss).',
+                                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ElevatedButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.maybeOf(context);
+                            final linked = await PhoneOtpDialog.showLink(
+                              context,
+                              isSi: isSi,
+                              initialPhone: liveSettings.shopPhone,
+                            );
+                            if (linked != null && mounted) {
+                              await ref.read(settingsProvider.notifier).updateShopPhone(linked);
+                              messenger?.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isSi
+                                        ? '✅ $linked සාර්ථකව ඔබේ ගිණුමට සම්බන්ධ කරන ලදී!'
+                                        : '✅ $linked linked to your account!',
+                                  ),
+                                  backgroundColor: AppTheme.primaryGreen,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.sms_outlined, size: 17, color: Colors.white),
+                          label: Text(
+                            isSi ? 'Phone සම්බන්ධ කරන්න' : 'Link Phone',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryGreen,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             const SizedBox(height: 24),
             const Divider(),
             const SizedBox(height: 16),
@@ -2071,16 +2259,19 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
             icon: const Icon(Icons.vpn_key_rounded, size: 15),
             label: Text(isSi ? 'Owner PIN වෙනස් කරන්න' : 'Change Owner PIN'),
             onPressed: () {
-              final ctrl = TextEditingController(text: settings.ownerSecurityPin);
+              final ctrl = TextEditingController();
               showDialog(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  title: Text(isSi ? 'Owner Override PIN' : 'Set Owner Override PIN'),
+                  title: Text(isSi ? 'Owner PIN වෙනස් කරන්න' : 'Change Owner PIN'),
                   content: TextField(
                     controller: ctrl,
                     obscureText: true,
+                    autofocus: true,
+                    maxLength: 6,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
+                      counterText: '',
                       labelText: isSi ? 'අලුත් PIN අංකය (ඉලක්කම් 4-6)' : 'New PIN (4-6 digits)',
                       border: const OutlineInputBorder(),
                     ),
@@ -2089,9 +2280,30 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                     TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
                     ElevatedButton(
                       onPressed: () async {
-                        if (ctrl.text.trim().length >= 4) {
-                          await notifier.setCashierSecurity(ownerSecurityPin: ctrl.text.trim());
+                        final newPin = ctrl.text.trim();
+                        if (RegExp(r'^\d{4,6}$').hasMatch(newPin)) {
+                          await notifier.setCashierSecurity(ownerSecurityPin: newPin);
+                          // Also keep the Shop Owner employee record PIN in sync
+                          final employees = ref.read(employeeListProvider).valueOrNull ?? const <Employee>[];
+                          for (final emp in employees) {
+                            if (emp.isAdmin) {
+                              await ref.read(employeeListProvider.notifier).updateEmployee(
+                                emp.copyWith(
+                                  pin: Employee.hashPin(newPin),
+                                  updatedAt: DateTime.now(),
+                                ),
+                              );
+                            }
+                          }
                           if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text(isSi ? 'Owner PIN සාර්ථකව යාවත්කාලීන විය.' : 'Owner PIN updated.'),
+                                backgroundColor: AppTheme.primaryGreen,
+                              ),
+                            );
+                          }
                         }
                       },
                       child: const Text('Save PIN'),
@@ -2446,6 +2658,96 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
   // ==========================================
   // TAB 6: SYSTEM & AUTOMATIC UPDATES
   // ==========================================
+  Widget _buildDeveloperSeasonCard(Color cardBg, Color borderColor, bool isDark) {
+    final override = ref.watch(seasonalThemeOverrideProvider);
+    final active = SeasonalThemeService.resolve(override: override);
+
+    Widget seasonChip(String label, String? emoji, RetailSeasonId? value, Color accent) {
+      final isSelected = override == value;
+      return ChoiceChip(
+        selected: isSelected,
+        selectedColor: accent.withValues(alpha: 0.25),
+        side: BorderSide(color: isSelected ? accent : borderColor),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (emoji != null) ...[
+              Text(emoji, style: const TextStyle(fontSize: 14)),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: GoogleFonts.notoSansSinhala(
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? (isDark ? Colors.white : const Color(0xFF0F172A)) : null,
+              ),
+            ),
+          ],
+        ),
+        onSelected: (_) {
+          ref.read(seasonalThemeOverrideProvider.notifier).state = value;
+        },
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: active.primaryAccent.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: active.primaryAccent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.developer_mode_rounded, color: active.primaryAccent, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Developer Options — Seasonal Effects Preview',
+                      style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    Text(
+                      'Debug builds only (hidden in customer releases). Tap any season to preview live ambient effects across the entire POS.',
+                      style: GoogleFonts.inter(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              seasonChip('Auto (Today)', '🗓️', null, AppTheme.primaryGreen),
+              seasonChip('Christmas (Snow)', '🎄', RetailSeasonId.christmas, SeasonalThemeService.christmas.primaryAccent),
+              seasonChip('New Year (Sparkles)', '✨', RetailSeasonId.newYear, SeasonalThemeService.newYear.primaryAccent),
+              seasonChip('Avurudu (Petals)', '🌞', RetailSeasonId.avurudu, SeasonalThemeService.avurudu.primaryAccent),
+              seasonChip('Vesak / Poson (Lanterns)', '🪔', RetailSeasonId.vesakPoson, SeasonalThemeService.vesakPoson.primaryAccent),
+              seasonChip('Deepavali (Sparks)', '🪔', RetailSeasonId.deepavali, SeasonalThemeService.deepavali.primaryAccent),
+              seasonChip('Off (Normal)', '🚫', RetailSeasonId.none, Colors.grey),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSystemUpdateTab(Color cardBg, Color borderColor, bool isDark) {
     return FutureBuilder<PackageInfo>(
       future: PackageInfo.fromPlatform(),
@@ -2470,6 +2772,12 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               style: GoogleFonts.inter(fontSize: 13, color: Colors.grey),
             ),
             const SizedBox(height: 24),
+
+            // Developer Options Card (Debug builds ONLY — hidden in customer release builds)
+            if (kDebugMode) ...[
+              _buildDeveloperSeasonCard(cardBg, borderColor, isDark),
+              const SizedBox(height: 20),
+            ],
 
             // Card 1: Application Version & Updates
             Container(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'dart:io';
@@ -51,10 +52,6 @@ import '../../providers/branch_provider.dart';
 import '../auth/staff_login_handshake_dialog.dart';
 import '../settings/employee_list_screen.dart';
 import '../ai/ai_assistant_screen.dart';
-import '../../services/backup_service.dart';
-import '../../widgets/cloud_backups_sheet.dart';
-import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -64,50 +61,13 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  String? _dismissedBackupName;
-
   @override
   void initState() {
     super.initState();
-    _loadBannerState();
     // Start background sync when home screen is initialized
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(syncServiceProvider).startSync();
     });
-  }
-
-  Future<void> _loadBannerState() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final name = prefs.getString('dismissed_backup_name');
-      if (mounted) {
-        setState(() {
-          _dismissedBackupName = name;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error loading banner state: $e');
-    }
-  }
-
-  Future<void> _dismissBanner(String key) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('dismissed_backup_name', key);
-      if (key == 'empty_db_setup_dismissed') {
-        // If the user chooses to start fresh, initialize the pull timestamp to now
-        // so that background sync doesn't indefinitely skip pulling new changes,
-        // but only pulls changes that happen FROM NOW on.
-        await prefs.setString('last_pull_timestamp', DateTime.now().toIso8601String());
-      }
-      if (mounted) {
-        setState(() {
-          _dismissedBackupName = key;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error saving banner state: $e');
-    }
   }
 
   @override
@@ -307,175 +267,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
 
-                // Cloud Backup Available Banner (Shows if there are no local products or the user has an empty database)
-                if ((ref.watch(productsProvider).value?.isEmpty ?? true) && _dismissedBackupName != 'empty_db_setup_dismissed')
-                  AnimateIn(
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
-                      margin: const EdgeInsets.only(bottom: 20),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryBlue.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.2)),
+                // Silent automatic product loading pill (never asks the user to sync/restore)
+                if ((ref.watch(productsProvider).value?.isEmpty ?? true) &&
+                    ref.watch(syncStatusProvider) == SyncStatus.syncing)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.25),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primaryBlue.withValues(alpha: 0.15),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.cloud_download_rounded, color: AppTheme.primaryBlue, size: 24),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Set Up POS Terminal',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                        color: Theme.of(context).brightness == Brightness.dark ? Colors.white : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'No local product data detected. You can restore your data from a cloud backup or sync live data.',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12,
-                                        color: context.subText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppTheme.primaryBlue,
                           ),
-                          const SizedBox(height: 16),
-                          // Action Buttons
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              TextButton(
-                                onPressed: () async {
-                                  final confirm = await showDialog<bool>(
-                                    context: context,
-                                    builder: (ctx) {
-                                      final isDark = Theme.of(ctx).brightness == Brightness.dark;
-                                      final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
-                                      final subTextColor = isDark ? Colors.white70 : const Color(0xFF475569);
-                                      return AlertDialog(
-                                        backgroundColor: context.cardColor,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                        title: Text(
-                                          'Confirm Start Fresh',
-                                          style: GoogleFonts.plusJakartaSans(
-                                            fontWeight: FontWeight.bold,
-                                            color: textColor,
-                                            fontSize: 18,
-                                          ),
-                                        ),
-                                        content: Text(
-                                          'Are you sure you want to start with an empty database? Any existing cloud backups will be ignored.',
-                                          style: GoogleFonts.plusJakartaSans(
-                                            color: subTextColor,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.pop(ctx, false),
-                                            child: Text('Cancel', style: TextStyle(color: subTextColor)),
-                                          ),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppTheme.errorRed,
-                                              foregroundColor: Colors.white,
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                            ),
-                                            onPressed: () => Navigator.pop(ctx, true),
-                                            child: const Text('Confirm'),
-                                          ),
-                                        ],
-                                      );
-                                    },
-                                  );
-                                  if (confirm == true) {
-                                    _dismissBanner('empty_db_setup_dismissed');
-                                  }
-                                },
-                                child: Text(
-                                  'Start Fresh (Empty DB)',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    color: context.subText,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.primaryBlue,
-                                  side: const BorderSide(color: AppTheme.primaryBlue),
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                ),
-                                onPressed: () async {
-                                  final selectedBackup = await showModalBottomSheet<Map<String, dynamic>>(
-                                    context: context,
-                                    isScrollControlled: true,
-                                    shape: const RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                                    ),
-                                    builder: (context) => const CloudBackupsSheet(isSelectionMode: true),
-                                  );
-                                  
-                                  if (selectedBackup != null && context.mounted) {
-                                    await BackupService.instance.restoreCloudBackup(context, selectedBackup['ref']);
-                                  }
-                                },
-                                icon: const Icon(Icons.cloud_download_rounded, size: 14),
-                                label: Text(
-                                  'Restore Backup',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primaryGreen,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                  elevation: 0,
-                                ),
-                                onPressed: () async {
-                                  await ref.read(syncServiceProvider).syncNow();
-                                },
-                                icon: const Icon(Icons.sync, size: 14),
-                                label: Text(
-                                  'Sync Live Data',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            ref.watch(settingsProvider).languageCode == 'si'
+                                ? 'ඔබේ ගිණුමේ භාණ්ඩ ස්වයංක්‍රීයව load වෙමින්...'
+                                : 'Loading your products automatically...',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: context.onSurface,
+                            ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
 
@@ -888,50 +717,144 @@ class _RestockItemRow extends ConsumerWidget {
   }
 }
 
-class _TodaySalesCard extends StatelessWidget {
+class _TodaySalesCard extends ConsumerWidget {
   final Map<String, dynamic> stats;
 
   const _TodaySalesCard({required this.stats});
 
-  @override
-  Widget build(BuildContext context) {
-
-    // Safely convert to double
+  Future<void> _shareDaySummary(BuildContext context, WidgetRef ref) async {
+    final settings = ref.read(settingsProvider);
+    final isSi = settings.languageCode == 'si';
     final totalSales = (stats['total_sales'] as num?)?.toDouble() ?? 0.0;
+    final profit = (stats['total_profit'] as num?)?.toDouble() ?? 0.0;
+    final expenses = (stats['today_expenses'] as num?)?.toDouble() ?? 0.0;
+    final cashSales = (stats['cash_sales'] as num?)?.toDouble() ?? 0.0;
+    final cardSales = (stats['card_sales'] as num?)?.toDouble() ?? 0.0;
+    final creditSales = (stats['credit_sales'] as num?)?.toDouble() ?? 0.0;
+    final drawerCash = (stats['expected_drawer_cash'] as num?)?.toDouble() ?? 0.0;
     final billCount = (stats['bill_count'] as num?)?.toInt() ?? 0;
-    
+    final refunds = (stats['refunds'] as num?)?.toDouble() ?? 0.0;
+    final voidedCount = (stats['voided_count'] as num?)?.toInt() ?? 0;
+    final products = ref.read(productsProvider).valueOrNull ?? [];
+    final negCount = products
+        .where((p) => (p.trackBatches ? p.calculatedStock : p.stock) < 0)
+        .length;
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    final msg = isSi
+        ? '📊 *${settings.shopName}* — දවසේ සාරාංශය ($dateStr)\n'
+            '• මුළු විකුණුම්: ${Formatters.currency(totalSales)} (බිල් $billCount)\n'
+            '• Cash: ${Formatters.currency(cashSales)} | Card: ${Formatters.currency(cardSales)} | Credit: ${Formatters.currency(creditSales)}\n'
+            '• ලාච්චුවේ තියෙන්න ඕන Cash: ${Formatters.currency(drawerCash)}\n'
+            '• ලාභය: ${Formatters.currency(profit)} | වියදම්: ${Formatters.currency(expenses)}\n'
+            '• Refunds: ${Formatters.currency(refunds)} | Voided: $voidedCount | Negative Stock: $negCount'
+        : '📊 *${settings.shopName}* — Daily Summary ($dateStr)\n'
+            '• Total Sales: ${Formatters.currency(totalSales)} ($billCount bills)\n'
+            '• Cash: ${Formatters.currency(cashSales)} | Card: ${Formatters.currency(cardSales)} | Credit: ${Formatters.currency(creditSales)}\n'
+            '• Expected Drawer Cash: ${Formatters.currency(drawerCash)}\n'
+            '• Profit: ${Formatters.currency(profit)} | Expenses: ${Formatters.currency(expenses)}\n'
+            '• Refunds: ${Formatters.currency(refunds)} | Voided: $voidedCount | Negative Stock: $negCount';
+
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(msg)}');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(isSi ? 'WhatsApp open කළ නොහැක.' : 'Could not open WhatsApp.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final isSi = settings.languageCode == 'si';
+    final totalSales = (stats['total_sales'] as num?)?.toDouble() ?? 0.0;
+    final profit = (stats['total_profit'] as num?)?.toDouble() ?? 0.0;
+    final expenses = (stats['today_expenses'] as num?)?.toDouble() ?? 0.0;
+    final cashSales = (stats['cash_sales'] as num?)?.toDouble() ?? 0.0;
+    final cardSales = (stats['card_sales'] as num?)?.toDouble() ?? 0.0;
+    final creditSales = (stats['credit_sales'] as num?)?.toDouble() ?? 0.0;
+    final drawerCash = (stats['expected_drawer_cash'] as num?)?.toDouble() ?? 0.0;
+    final refundCount = (stats['refund_count'] as num?)?.toInt() ?? 0;
+    final voidedCount = (stats['voided_count'] as num?)?.toInt() ?? 0;
+    final billCount = (stats['bill_count'] as num?)?.toInt() ?? 0;
+    final products = ref.watch(productsProvider).valueOrNull ?? [];
+    final negStockCount = products
+        .where((p) => !p.deleted && (p.trackBatches ? p.calculatedStock : p.stock) < 0)
+        .length;
+
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                AppLocalizations.of(context)!.todaySales,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: context.subText,
-                  letterSpacing: 1.5,
+              Expanded(
+                child: Text(
+                  AppLocalizations.of(context)!.todaySales,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: context.subText,
+                    letterSpacing: 1.4,
+                  ),
                 ),
               ),
-              Icon(
-                Icons.today,
-                color: AppTheme.primaryGreen.withValues(alpha: 0.5),
-                size: 20,
+              IconButton(
+                onPressed: () => _shareDaySummary(context, ref),
+                tooltip: isSi ? 'දවසේ සාරාංශය WhatsApp කරන්න' : 'Share Daily Summary on WhatsApp',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: const Icon(Icons.share_rounded, size: 18, color: Color(0xFF25D366)),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            Formatters.currency(totalSales),
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 36,
-              fontWeight: FontWeight.w800,
-              color: context.onSurface,
-              letterSpacing: -1.5,
-            ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  Formatters.currency(totalSales),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    color: context.onSurface,
+                    letterSpacing: -1.2,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: context.subText.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.receipt_long, size: 13, color: context.subText),
+                    const SizedBox(width: 4),
+                    Text(
+                      billCount == 1
+                          ? AppLocalizations.of(context)!.billGenerated(billCount.toString())
+                          : AppLocalizations.of(context)!.billsGenerated(billCount.toString()),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: context.subText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           if (stats['refunds'] != null && (stats['refunds'] as num) > 0)
             Padding(
@@ -939,9 +862,9 @@ class _TodaySalesCard extends StatelessWidget {
               child: Text(
                 AppLocalizations.of(context)!.refundedToday(Formatters.currency(stats['refunds'])),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   color: AppTheme.errorRed,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -962,7 +885,7 @@ class _TodaySalesCard extends StatelessWidget {
                     Text(
                       'Total Savings: ${Formatters.currency(stats['total_discounts'])}',
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         color: AppTheme.primaryGreen,
                         fontWeight: FontWeight.w600,
                       ),
@@ -971,36 +894,178 @@ class _TodaySalesCard extends StatelessWidget {
                 ),
               ),
             ),
+          const SizedBox(height: 12),
+          // Cash / Card / Credit breakdown strip
+          Row(
+            children: [
+              _miniMetricTile(context, isSi ? 'Cash' : 'Cash', Formatters.currency(cashSales), AppTheme.primaryGreen),
+              const SizedBox(width: 8),
+              _miniMetricTile(context, isSi ? 'Card' : 'Card', Formatters.currency(cardSales), AppTheme.primaryBlue),
+              const SizedBox(width: 8),
+              _miniMetricTile(context, isSi ? 'Credit' : 'Credit', Formatters.currency(creditSales), AppTheme.warningOrange),
+            ],
+          ),
           const SizedBox(height: 8),
+          // Expected Drawer Cash + Profit + Expenses
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: context.subText.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(4),
+              color: AppTheme.primaryGreen.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.22)),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runSpacing: 4,
+              spacing: 12,
               children: [
-                Icon(
-                  Icons.receipt_long,
-                  size: 14,
-                  color: context.subText,
-                ),
-                const SizedBox(width: 4),
                 Text(
-                  billCount == 1 
-                    ? AppLocalizations.of(context)!.billGenerated(billCount.toString())
-                    : AppLocalizations.of(context)!.billsGenerated(billCount.toString()),
-                  style: TextStyle(
-                    fontSize: 12,
+                  '${isSi ? "ලාච්චුවේ Cash" : "Drawer Cash"}: ${Formatters.currency(drawerCash)}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primaryGreen,
+                  ),
+                ),
+                Text(
+                  '${isSi ? "ලාභය" : "Profit"}: ${Formatters.currency(profit)}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: context.onSurface,
+                  ),
+                ),
+                Text(
+                  '${isSi ? "වියදම්" : "Exp"}: ${Formatters.currency(expenses)}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
                     color: context.subText,
-                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
             ),
           ),
+          // Owner Exceptions strip (Voided / Refunds / Negative Stock)
+          if (voidedCount > 0 || refundCount > 0 || negStockCount > 0) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (voidedCount > 0)
+                  _alertPill(
+                    context,
+                    icon: Icons.cancel_outlined,
+                    label: '${isSi ? "Void" : "Voided"}: $voidedCount',
+                    color: AppTheme.errorRed,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const SalesHistoryScreen()),
+                    ),
+                  ),
+                if (refundCount > 0)
+                  _alertPill(
+                    context,
+                    icon: Icons.assignment_return_outlined,
+                    label: '${isSi ? "Refund" : "Refunds"}: $refundCount',
+                    color: const Color(0xFFF59E0B),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const SalesHistoryScreen()),
+                    ),
+                  ),
+                if (negStockCount > 0)
+                  _alertPill(
+                    context,
+                    icon: Icons.inventory_2_outlined,
+                    label: '${isSi ? "Neg Stock" : "Neg Stock"}: $negStockCount',
+                    color: AppTheme.errorRed,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const StockScreen()),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _miniMetricTile(BuildContext context, String label, String value, Color accent) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.22)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: context.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _alertPill(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -46,3 +46,37 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Node / Firebase Functions
+functions/node_modules/
+node_modules/
+
+# Secrets & Keystores (never commit)
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+key.properties
+*serviceAccount*.json
+*credentials*.json
+
+# Local Databases & Dev/Debug Artifacts
+*.db
+*.sqlite
+*.sqlite3
+run_crash_log.txt
+sim_logs.txt
+xcodebuild_log*.txt
+flutter_0*.png
+IconKitchen-Output*.zip
+quickbill-landing-html.zip
+/fix_*.py
+/refactor_*.py
+/update_grid.py
+/check_db.dart
+/test_chunk.dart
+/test_gemini.dart
+/sample_data.sql

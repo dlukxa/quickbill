@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/theme.dart';
 import '../../models/product.dart';
 import '../../providers/product_provider.dart';
+import '../../services/sync_service.dart';
 import '../../utils/formatters.dart';
 import 'add_product_screen.dart';
 import 'add_batch_screen.dart';
@@ -15,12 +16,14 @@ import '../../generated/l10n/app_localizations.dart';
 import '../../utils/l10n_extensions.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../models/employee.dart';
 import '../inventory/stock_history_screen.dart';
 import '../../providers/forecasting_provider.dart';
 import 'archived_products_screen.dart';
 import 'product_analysis_screen.dart';
 import 'product_price_manager_screen.dart';
-import '../desktop/desktop_inventory_view.dart';
+import '../../widgets/inventory/bulk_price_update_dialog.dart';
+import '../../widgets/inventory/expiry_clearance_dialog.dart';
 import '../../utils/category_icon_util.dart';
 import '../../utils/category_constants.dart';
 import '../../widgets/cached_product_image.dart';
@@ -40,6 +43,7 @@ class StockScreen extends ConsumerStatefulWidget {
 
 class _StockScreenState extends ConsumerState<StockScreen> {
   String _filter = 'all'; // all, low, out
+  String _sortBy = 'name'; // name, stock_asc, stock_desc, price_desc
   String? _selectedMainCategory; // null = show all
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -314,6 +318,24 @@ class _StockScreenState extends ConsumerState<StockScreen> {
     final lowStockAsync = ref.watch(lowStockProductsProvider);
     final expirySummary = ref.watch(expirySummaryProvider);
     final totalExpiryAlerts = expirySummary.totalExpiredProducts + expirySummary.expiringSoonProducts;
+    final currentEmployee = ref.watch(currentEmployeeProvider).value;
+    final canManageInventory = currentEmployee?.permissions.canManageInventory ?? false;
+    final settings = ref.watch(settingsProvider);
+    final hideCost = settings.hideCostPriceFromCashier &&
+        currentEmployee != null &&
+        currentEmployee.role != EmployeeRole.owner;
+    final isSi = settings.languageCode == 'si';
+    final allProducts = productsAsync.valueOrNull ?? const <Product>[];
+    final activeProducts = allProducts.where((p) => !p.deleted).toList();
+    final lowCount = activeProducts.where((p) => p.isLowStock).length;
+    final outCount = activeProducts.where((p) => p.isOutOfStock).length;
+    final totalValuation = activeProducts.fold<double>(
+      0.0,
+      (sum, p) {
+        final qty = p.trackBatches ? p.calculatedStock : p.stock;
+        return sum + ((qty > 0 ? qty : 0) * (p.costPrice ?? 0.0));
+      },
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -355,55 +377,10 @@ class _StockScreenState extends ConsumerState<StockScreen> {
               );
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.table_chart_rounded),
-            tooltip: 'Excel Inventory Table',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => Scaffold(
-                    appBar: AppBar(
-                      title: const Text('Excel Inventory Table'),
-                    ),
-                    body: const DesktopInventoryView(),
-                  ),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.price_change_outlined),
-            tooltip: 'Price & Unit Manager',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ProductPriceManagerScreen(),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.archive_outlined),
-            tooltip: 'Archived Products',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ArchivedProductsScreen(),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.file_upload_outlined),
-            tooltip: 'Import CSV Inventory',
-            onPressed: () => CsvImportWizardSheet.show(context),
-          ),
-          if (ref.watch(currentEmployeeProvider).value?.permissions.canManageInventory ?? false)
+          if (canManageInventory)
             IconButton(
               icon: const Icon(Icons.add),
+              tooltip: 'Add New Product',
               onPressed: () {
                 Navigator.push(
                   context,
@@ -413,6 +390,89 @@ class _StockScreenState extends ConsumerState<StockScreen> {
                 );
               },
             ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            tooltip: 'More Stock Tools',
+            onSelected: (value) async {
+              switch (value) {
+                case 'bulk_price':
+                  await BulkPriceUpdateDialog.show(context, activeProducts);
+                  break;
+                case 'expiry_clearance':
+                  await ExpiryClearanceDialog.show(context, activeProducts);
+                  break;
+                case 'price_manager':
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ProductPriceManagerScreen(),
+                    ),
+                  );
+                  break;
+                case 'archived':
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ArchivedProductsScreen(),
+                    ),
+                  );
+                  break;
+                case 'import_csv':
+                  await CsvImportWizardSheet.show(context);
+                  break;
+              }
+            },
+            itemBuilder: (_) => [
+              if (canManageInventory) ...[
+                PopupMenuItem(
+                  value: 'bulk_price',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.price_change_rounded, size: 20, color: AppTheme.primaryBlue),
+                    title: Text(isSi ? 'එකපාර මිල වෙනස් (Bulk Price)' : 'Bulk Price Update'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'expiry_clearance',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.local_offer_outlined, size: 20, color: Color(0xFFF59E0B)),
+                    title: Text(isSi ? 'කල් ඉකුත් වන භාණ්ඩ (Clearance)' : 'Expiry Clearance'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'price_manager',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.price_change_outlined, size: 20),
+                    title: Text(isSi ? 'මිල සහ ඒකක (Price & Unit)' : 'Price & Unit Manager'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'import_csv',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.file_upload_outlined, size: 20),
+                    title: Text(isSi ? 'CSV Import කරන්න' : 'Import CSV Inventory'),
+                  ),
+                ),
+                const PopupMenuDivider(),
+              ],
+              PopupMenuItem(
+                value: 'archived',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.archive_outlined, size: 20),
+                  title: Text(isSi ? 'Archived භාණ්ඩ' : 'Archived Products'),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: Column(
@@ -468,11 +528,104 @@ class _StockScreenState extends ConsumerState<StockScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  tooltip: isSi ? 'Sort කරන්න' : 'Sort Products',
+                  initialValue: _sortBy,
+                  onSelected: (val) => setState(() => _sortBy = val),
+                  child: Container(
+                    height: 48,
+                    width: 46,
+                    decoration: BoxDecoration(
+                      color: _sortBy != 'name'
+                          ? AppTheme.primaryGreen.withValues(alpha: 0.14)
+                          : context.cardColor,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: _sortBy != 'name'
+                            ? AppTheme.primaryGreen
+                            : context.borderColor.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.sort_rounded,
+                      size: 20,
+                      color: _sortBy != 'name' ? AppTheme.primaryGreen : context.onSurface,
+                    ),
+                  ),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'name', child: Text(isSi ? 'නම (A–Z)' : 'Name (A–Z)')),
+                    PopupMenuItem(value: 'stock_asc', child: Text(isSi ? 'Stock: අඩුම → වැඩිම' : 'Stock: Low → High')),
+                    PopupMenuItem(value: 'stock_desc', child: Text(isSi ? 'Stock: වැඩිම → අඩුම' : 'Stock: High → Low')),
+                    PopupMenuItem(value: 'price_desc', child: Text(isSi ? 'මිල: වැඩිම → අඩුම' : 'Price: High → Low')),
+                  ],
+                ),
+                const SizedBox(width: 8),
                 _buildFilterButton(),
               ],
             ),
           ),
+
+          // Compact Mobile Stock KPI & Quick Filter Strip
+          SizedBox(
+            height: 42,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                _buildQuickStatPill(
+                  label: isSi ? 'සියල්ල' : 'All',
+                  value: '${activeProducts.length}',
+                  color: AppTheme.primaryBlue,
+                  selected: _filter == 'all',
+                  onTap: () => setState(() => _filter = 'all'),
+                ),
+                const SizedBox(width: 8),
+                _buildQuickStatPill(
+                  label: isSi ? 'අඩු' : 'Low',
+                  value: '$lowCount',
+                  color: const Color(0xFFF59E0B),
+                  selected: _filter == 'low',
+                  onTap: () => setState(() => _filter = 'low'),
+                ),
+                const SizedBox(width: 8),
+                _buildQuickStatPill(
+                  label: isSi ? 'ඉවර / -' : 'Out / Neg',
+                  value: '$outCount',
+                  color: AppTheme.errorRed,
+                  selected: _filter == 'out',
+                  onTap: () => setState(() => _filter = 'out'),
+                ),
+                if (!hideCost && activeProducts.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: context.cardColor,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: context.borderColor.withValues(alpha: 0.6)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.account_balance_wallet_outlined, size: 14, color: context.subText),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${isSi ? "වටිනාකම" : "Value"}: ${Formatters.currency(totalValuation)}',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: context.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
 
           // Prominent Add Product Banner
           if (ref.watch(currentEmployeeProvider).value?.permissions.canManageInventory ?? false)
@@ -553,6 +706,31 @@ class _StockScreenState extends ConsumerState<StockScreen> {
             ),
 
           // Product list
+          if ((productsAsync.valueOrNull?.isEmpty ?? false) &&
+              ref.watch(syncStatusProvider) == SyncStatus.syncing)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryBlue),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    isSi
+                        ? 'භාණ්ඩ ස්වයංක්‍රීයව load වෙමින්...'
+                        : 'Loading products automatically...',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      color: context.subText,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: _filter == 'low'
                 ? lowStockAsync.when(
@@ -577,8 +755,62 @@ class _StockScreenState extends ConsumerState<StockScreen> {
     );
   }
 
+  Widget _buildQuickStatPill({
+    required String label,
+    required String value,
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? color.withValues(alpha: 0.18) : context.cardColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? color : context.borderColor.withValues(alpha: 0.6),
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: selected ? color : context.subText,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: selected ? 0.28 : 0.14),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                value,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   List<Product> _applyFilters(List<Product> products) {
-    List<Product> filtered = products;
+    List<Product> filtered = [...products];
 
     // Search query filter with Sinhala/Singlish intelligence
     final query = _searchQuery.trim();
@@ -592,6 +824,33 @@ class _StockScreenState extends ConsumerState<StockScreen> {
         final main = CategoryConstants.getMainCategory(p.category);
         return main == _selectedMainCategory;
       }).toList();
+    }
+
+    // Quick mobile sorting
+    switch (_sortBy) {
+      case 'stock_asc':
+        filtered.sort((a, b) {
+          final sA = a.trackBatches ? a.calculatedStock : a.stock;
+          final sB = b.trackBatches ? b.calculatedStock : b.stock;
+          return sA.compareTo(sB);
+        });
+        break;
+      case 'stock_desc':
+        filtered.sort((a, b) {
+          final sA = a.trackBatches ? a.calculatedStock : a.stock;
+          final sB = b.trackBatches ? b.calculatedStock : b.stock;
+          return sB.compareTo(sA);
+        });
+        break;
+      case 'price_desc':
+        filtered.sort((a, b) => b.price.compareTo(a.price));
+        break;
+      case 'name':
+      default:
+        if (query.isEmpty) {
+          filtered.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        }
+        break;
     }
 
     return filtered;
@@ -814,6 +1073,24 @@ class _StockScreenState extends ConsumerState<StockScreen> {
                           ],
                         ),
                       ),
+                      if ((product.trackBatches ? product.calculatedStock : product.stock) < 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.errorRed.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.45)),
+                          ),
+                          child: const Text(
+                            'NEGATIVE',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: AppTheme.errorRed,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
                       if (product.trackBatches)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

@@ -1,20 +1,52 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:quickbill/models/employee.dart';
 import 'package:quickbill/providers/desktop_nav_provider.dart';
+import 'package:quickbill/providers/employee_provider.dart';
 import 'package:quickbill/screens/desktop/desktop_shell.dart';
+
+class _TestEmployeeNotifier extends CurrentEmployeeNotifier {
+  _TestEmployeeNotifier(super.ref, Employee initial) {
+    state = AsyncValue.data(initial);
+  }
+
+  @override
+  Future<void> loadSession() async {}
+}
+
+Employee _ownerEmployee() => Employee(
+      id: 1,
+      name: 'Shop Owner',
+      pin: Employee.hashPin('1234'),
+      role: EmployeeRole.owner,
+      status: EmployeeStatus.active,
+    );
+
+Employee _restrictedCashier() => Employee(
+      id: 2,
+      name: 'Cashier 1',
+      pin: Employee.hashPin('5678'),
+      role: EmployeeRole.staff,
+      permissions: EmployeePermissions.cashier(),
+      status: EmployeeStatus.active,
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Desktop Sidebar - Collapsible & Resizable Navigation Suite', () {
-    testWidgets('1. Sized-up mode displays full labels, shortcuts, and default width', (tester) async {
+    testWidgets('1. Sized-up mode displays full labels, shortcuts, and default width for Owner', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            currentEmployeeProvider.overrideWith((ref) => _TestEmployeeNotifier(ref, _ownerEmployee())),
+          ],
+          child: const MaterialApp(
             home: DesktopShell(),
           ),
         ),
@@ -39,6 +71,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           desktopSidebarCollapsedProvider.overrideWith((ref) => true),
+          currentEmployeeProvider.overrideWith((ref) => _TestEmployeeNotifier(ref, _ownerEmployee())),
         ],
       );
       addTearDown(container.dispose);
@@ -72,7 +105,11 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final container = ProviderContainer();
+      final container = ProviderContainer(
+        overrides: [
+          currentEmployeeProvider.overrideWith((ref) => _TestEmployeeNotifier(ref, _ownerEmployee())),
+        ],
+      );
       addTearDown(container.dispose);
 
       await tester.pumpWidget(
@@ -116,7 +153,11 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final container = ProviderContainer();
+      final container = ProviderContainer(
+        overrides: [
+          currentEmployeeProvider.overrideWith((ref) => _TestEmployeeNotifier(ref, _ownerEmployee())),
+        ],
+      );
       addTearDown(container.dispose);
 
       await tester.pumpWidget(
@@ -138,6 +179,51 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(container.read(desktopNavIndexProvider), 2);
+    });
+
+    testWidgets('5. Restricted cashier cannot bypass permissions via F2/F3/F10 shortcuts', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final container = ProviderContainer(
+        overrides: [
+          currentEmployeeProvider.overrideWith((ref) => _TestEmployeeNotifier(ref, _restrictedCashier())),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: DesktopShell(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Restricted nav items are hidden
+      expect(find.text('Dashboard'), findsNothing);
+      expect(find.text('Inventory'), findsNothing);
+
+      // Pressing F2 (Dashboard), F3 (Inventory), F10 (Settings) must stay on POS (index 0)
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pump();
+      expect(container.read(desktopNavIndexProvider), 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.pump();
+      expect(container.read(desktopNavIndexProvider), 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.pump();
+      expect(container.read(desktopNavIndexProvider), 0);
+
+      // Pressing F4 (Invoices & Sales — allowed for cashiers) succeeds
+      await tester.sendKeyEvent(LogicalKeyboardKey.f4);
+      await tester.pump();
+      expect(container.read(desktopNavIndexProvider), 3);
     });
   });
 }

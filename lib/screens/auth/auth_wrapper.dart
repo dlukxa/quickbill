@@ -4,7 +4,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/auth_service.dart';
 import '../../providers/subscription_provider.dart';
 import '../home/home_screen.dart';
-import 'shop_setup_screen.dart';
 import '../../providers/preference_provider.dart';
 import '../subscription/subscription_paywall_screen.dart';
 import 'profile_picker_screen.dart';
@@ -61,14 +60,17 @@ class AuthWrapper extends ConsumerWidget {
                 return const DeviceRestrictedScreen();
               }
 
-              // Data Presence Check: If we are the authorized device but have 0 products,
-              // we likely need an immediate sync to show the dashboard correctly.
-              Future.microtask(() async {
-                final productCount = await DatabaseService.instance.getTableRecordCount('products');
-                if (productCount == 0) {
-                  ref.read(syncServiceProvider).startSync();
-                }
-              });
+              // Data Presence Check: If we are the authorized device and sync
+              // isn't already running, check if we have 0 products and trigger sync.
+              final syncSvc = ref.read(syncServiceProvider);
+              if (!syncSvc.isSyncRunning) {
+                Future.microtask(() async {
+                  final productCount = await DatabaseService.instance.getTableRecordCount('products');
+                  if (productCount == 0 && !syncSvc.isSyncRunning) {
+                    syncSvc.startSync();
+                  }
+                });
+              }
               
               return _buildMainFlow(context, ref, user, settings, subscriptionAsync);
             },
@@ -87,18 +89,10 @@ class AuthWrapper extends ConsumerWidget {
   }
 
   Widget _buildMainFlow(BuildContext context, WidgetRef ref, User user, dynamic settings, AsyncValue<Subscription?> subscriptionAsync) {
-    // 1. Setup Check: Owners must complete initial shop setup first.
-    // Staff members skip this check and go straight to the app.
-    final currentEmployeeAsync = ref.watch(currentEmployeeProvider);
-    final isEmployeeLoggedIn = currentEmployeeAsync.valueOrNull != null;
-
-    if (!settings.isSetupComplete && !isEmployeeLoggedIn) {
-      // Go straight to ShopSetupScreen.
-      ref.watch(settingsSyncProvider); // trigger sync in background
-      return const ShopSetupScreen();
-    }
-
-    // 2. Subscription Check: If expired/invalid after trial, show paywall screen.
+    // Do NOT block phone login with a forced multi-step ShopSetupScreen wizard.
+    // Cloud shop settings & catalog sync automatically in the background, and
+    // shop owners can edit their shop name/details anytime in Settings.
+    // 1. Subscription Check: If expired/invalid after trial, show paywall screen.
     final subscription = subscriptionAsync.value;
     if (subscription != null && !subscription.isValid) {
       return const SubscriptionPaywallScreen(isDismissible: false);

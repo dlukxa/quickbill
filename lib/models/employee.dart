@@ -22,6 +22,7 @@ class EmployeePermissions {
   final bool canManageCashDrawer;
   final bool canCloseShift;
   final bool canViewCostPrice;
+  final bool canSellOutOfStock;
   final double maxDiscountPercent;
 
   const EmployeePermissions({
@@ -35,6 +36,7 @@ class EmployeePermissions {
     this.canManageCashDrawer = false,
     this.canCloseShift = false,
     this.canViewCostPrice = false,
+    this.canSellOutOfStock = false,
     this.maxDiscountPercent = 0,
   });
 
@@ -66,6 +68,7 @@ class EmployeePermissions {
       canManageCashDrawer: true,
       canCloseShift: true,
       canViewCostPrice: true,
+      canSellOutOfStock: true,
       maxDiscountPercent: 25.0,
     );
   }
@@ -82,6 +85,7 @@ class EmployeePermissions {
       canManageCashDrawer: true,
       canCloseShift: true,
       canViewCostPrice: true,
+      canSellOutOfStock: true,
       maxDiscountPercent: 100.0,
     );
   }
@@ -98,6 +102,7 @@ class EmployeePermissions {
       'canManageCashDrawer': canManageCashDrawer,
       'canCloseShift': canCloseShift,
       'canViewCostPrice': canViewCostPrice,
+      'canSellOutOfStock': canSellOutOfStock,
       'maxDiscountPercent': maxDiscountPercent,
     });
   }
@@ -116,6 +121,7 @@ class EmployeePermissions {
         canManageCashDrawer: map['canManageCashDrawer'] ?? false,
         canCloseShift: map['canCloseShift'] ?? false,
         canViewCostPrice: map['canViewCostPrice'] ?? false,
+        canSellOutOfStock: map['canSellOutOfStock'] ?? false,
         maxDiscountPercent: (map['maxDiscountPercent'] ?? 0).toDouble(),
       );
     } catch (e) {
@@ -176,6 +182,7 @@ class Employee {
   bool get canManageCashDrawer => rawRole == EmployeeRole.owner || rawPermissions.canManageCashDrawer;
   bool get canCloseShift => rawRole == EmployeeRole.owner || rawPermissions.canCloseShift;
   bool get canViewCostPrice => rawRole == EmployeeRole.owner || rawPermissions.canViewCostPrice;
+  bool get canSellOutOfStock => rawRole == EmployeeRole.owner || rawPermissions.canSellOutOfStock;
 
   // Static helper to hash PIN
   static String hashPin(String pin) {
@@ -185,10 +192,20 @@ class Employee {
     return digest.toString();
   }
 
-  // Verify PIN
+  // Verify PIN (supports SHA-256 hashed PINs and legacy 4-6 digit plaintext seeds)
   bool verifyPin(String inputPin) {
-    return hashPin(inputPin) == pin;
+    final trimmed = inputPin.trim();
+    if (trimmed.isEmpty) return false;
+    if (hashPin(trimmed) == pin) return true;
+    // Backward-compatible fallback for legacy unhashed 4-6 digit records (e.g. initial '1234' seed)
+    if (pin.length <= 6 && RegExp(r'^\d{4,6}$').hasMatch(pin) && pin == trimmed) {
+      return true;
+    }
+    return false;
   }
+
+  /// Whether this account still uses a weak/default factory PIN (`1234` or `0000`).
+  bool get hasDefaultPin => verifyPin('1234') || verifyPin('0000');
 
   Map<String, dynamic> toMap() {
     return {

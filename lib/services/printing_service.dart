@@ -16,6 +16,7 @@ import 'pdf_service.dart';
 import 'cash_drawer_service.dart';
 import 'sinhala_search_service.dart';
 import 'receipt_image_generator.dart';
+import 'seasonal_theme_service.dart';
 import 'receipt_raster_converter.dart';
 import 'package:intl/intl.dart';
 
@@ -127,9 +128,9 @@ class PrintingService {
         break;
 
       case 'system':
-        await printDesktopReceipt(sale, items, settings, cashReceived: cashReceived, change: change);
-        break;
-
+        // 'system' is a PC/Desktop driver setting; when synced to a phone
+        // (e.g. billing during a power cut), use Bluetooth thermal printer
+        // first and fall back to Android PDF print with the exact same settings.
       case 'bluetooth':
       default:
         final bool btConnected = await isConnected();
@@ -750,6 +751,15 @@ class PrintingService {
     // 8. FOOTER
     if (settings.receiptFooter.isNotEmpty) {
       await _bluetooth.printCustom(settings.receiptFooter, 1, 1);
+    }
+    if (settings.showSeasonalReceiptGreeting) {
+      final season = SeasonalThemeService.resolveForDate();
+      if (season.isActive) {
+        final greeting = season.receiptGreeting(isSi: false);
+        if (greeting.isNotEmpty) {
+          await _bluetooth.printCustom('~ $greeting ~', 0, 1);
+        }
+      }
     }
     await _bluetooth.printCustom('QBPOS.UNIO.LK', 0, 1);
     await _bluetooth.printCustom('* ${sale.billNumber} *', 1, 1);

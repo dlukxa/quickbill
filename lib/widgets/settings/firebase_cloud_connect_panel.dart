@@ -9,6 +9,7 @@ import '../../providers/preference_provider.dart';
 import '../../services/desktop_auth_service.dart';
 import '../../services/desktop_cloud_sync_service.dart';
 import '../../services/sync_service.dart';
+import '../auth/phone_otp_dialog.dart';
 
 /// Quick modal wrapper so the user can connect or sync Firebase right from the POS screen.
 class FirebaseCloudConnectDialog {
@@ -160,6 +161,37 @@ class _FirebaseCloudConnectPanelState
           ? 'සාර්ථකව සම්බන්ධ වුණා (${creds.email ?? "Google"})! Upload කළ දත්ත: ${res.uploadedCount} • Cloud එකෙන් ලබාගත් අමතර දත්ත: ${res.downloadedCount}'
           : 'Connected (${creds.email ?? "Google"})! Uploaded ${res.uploadedCount} • Downloaded ${res.downloadedCount}.';
     });
+  }
+
+  Future<void> _handlePhoneOtpLoginAndSync() async {
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final creds = await PhoneOtpDialog.showLogin(context, isSi: isSi);
+    if (creds == null || !mounted) return;
+    setState(() {
+      _isBusy = true;
+      _isErrorBanner = false;
+      _resultBanner = null;
+      _progress = 0.08;
+      _progressLabel = isSi
+          ? 'දුරකථන අංකය තහවුරු වුණා! දත්ත සම්බන්ධ කරමින්...'
+          : 'Phone verified! Syncing shop data...';
+    });
+    try {
+      await _runPostLoginDataSync(creds);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isErrorBanner = true;
+        _resultBanner = e.toString().replaceAll('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBusy = false;
+          _progressLabel = null;
+        });
+      }
+    }
   }
 
   Future<void> _handleGoogleLoginAndSync() async {
@@ -742,10 +774,41 @@ class _FirebaseCloudConnectPanelState
 
           const SizedBox(height: 16),
 
-          // Primary Sign in with Google button
+          // Primary Sign in with Phone SMS OTP button
           SizedBox(
             width: double.infinity,
             height: 50,
+            child: ElevatedButton.icon(
+              onPressed: _isBusy ? null : _handlePhoneOtpLoginAndSync,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryGreen,
+                foregroundColor: Colors.black87,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.sms_outlined, size: 20, color: Colors.black87),
+              label: Text(
+                isSi
+                    ? 'Phone SMS OTP එකෙන් Login වී Data Connect කරන්න'
+                    : 'Continue with Phone (SMS OTP) & Connect Data',
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.notoSansSinhala(
+                  fontSize: 14.2,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.black87,
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // Secondary Sign in with Google button (existing Google/Email shops)
+          SizedBox(
+            width: double.infinity,
+            height: 48,
             child: ElevatedButton(
               onPressed: _isBusy ? null : _handleGoogleLoginAndSync,
               style: ElevatedButton.styleFrom(

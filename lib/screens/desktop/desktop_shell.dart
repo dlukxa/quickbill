@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,9 +14,13 @@ import '../../providers/employee_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../services/auto_backup_service.dart';
 import '../../services/cash_drawer_service.dart';
+import '../../services/desktop_license_service.dart';
+import '../../services/seasonal_theme_service.dart';
 import '../../services/sync_service.dart';
 import '../../services/startup_logger.dart';
 import '../../services/windows_update_service.dart';
+import '../../widgets/desktop_license_banner.dart';
+import '../../widgets/seasonal_ambient_overlay.dart';
 import '../../widgets/update_dialog.dart';
 import '../../utils/pos_l10n.dart';
 import 'desktop_ask_view.dart';
@@ -47,7 +52,16 @@ export '../../providers/desktop_nav_provider.dart';
 /// - Background cloud sync management
 /// - Lock screen & Cash Drawer ejectors
 class DesktopShell extends ConsumerStatefulWidget {
-  const DesktopShell({super.key});
+  final DesktopLicenseState? licenseState;
+  final Future<DesktopLicenseState?> Function()? onVerifyLicense;
+  final Future<DesktopLicenseState?> Function()? onGoogleActivateLicense;
+
+  const DesktopShell({
+    super.key,
+    this.licenseState,
+    this.onVerifyLicense,
+    this.onGoogleActivateLicense,
+  });
 
   @override
   ConsumerState<DesktopShell> createState() => _DesktopShellState();
@@ -58,6 +72,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _isDragging = false;
   Timer? _backupDelayTimer;
   Timer? _updateDelayTimer;
+  Timer? _idleTimer;
+  bool _isPosIdle = false;
+  static const Duration _kIdleActivationDelay = Duration(seconds: 6);
 
   static const double _kCollapsedWidth = 68.0;
   static const double _kMinExpandedWidth = 180.0;
@@ -86,6 +103,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _backupDelayTimer = Timer(const Duration(seconds: 6), () {
       AutoBackupService.instance.runDailyBackupIfDue();
     });
+
+    // Start idle timer so seasonal ambient effects gently appear only when idle
+    _resetIdleTimer();
 
     // Check for Windows desktop updates in background
     if (Platform.isWindows) {
@@ -130,8 +150,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     } catch (_) {}
   }
 
+  void _resetIdleTimer() {
+    _idleTimer?.cancel();
+    if (_isPosIdle && mounted) {
+      setState(() => _isPosIdle = false);
+    }
+    _idleTimer = Timer(_kIdleActivationDelay, () {
+      if (mounted && !_isPosIdle) {
+        setState(() => _isPosIdle = true);
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _idleTimer?.cancel();
     _backupDelayTimer?.cancel();
     _updateDelayTimer?.cancel();
     try {
@@ -141,7 +174,51 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     super.dispose();
   }
 
+  bool _canAccessTab(Employee? emp, int index) {
+    if (emp == null) return false;
+    switch (index) {
+      case 0: // POS Terminal
+      case 3: // Invoices & Sales
+      case 4: // Customers
+        return true;
+      case 1: // Dashboard
+      case 6: // Expenses
+      case 9: // Timeline
+      case 10: // Ask QuickBill
+        return emp.canViewReports;
+      case 2: // Inventory
+      case 5: // Suppliers & Purchases
+      case 8: // Batches
+        return emp.canManageInventory;
+      case 7: // Settings
+        return emp.canManageEmployees || emp.isAdmin;
+      case 11: // Staff & Access (Owner Only)
+        return emp.isAdmin;
+      default:
+        return false;
+    }
+  }
+
   void _navigateTo(int index) {
+    final currentEmp = ref.read(currentEmployeeProvider).value;
+    if (!_canAccessTab(currentEmp, index)) {
+      if (mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isSi
+                  ? 'මෙම පිටුවට පිවිසීමට ඔබට අවසර නැත (Owner අවසරය අවශ්‍යයි).'
+                  : 'Access denied: your account does not have permission for this section.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
     if (ref.read(desktopNavIndexProvider) == index) return;
     ref.read(desktopNavIndexProvider.notifier).state = index;
   }
@@ -155,6 +232,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    _resetIdleTimer();
 
     final key = event.logicalKey;
 
@@ -212,7 +290,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   void _ejectCashDrawer() async {
+    final currentEmp = ref.read(currentEmployeeProvider).value;
     final settings = ref.read(settingsProvider);
+    if (currentEmp != null && !currentEmp.canManageCashDrawer) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              settings.languageCode == 'si'
+                  ? 'මුදල් ලාච්චුව විවෘත කිරීමට ඔබට අවසර නැත.'
+                  : 'Access denied: Cash Drawer permission required.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
     final posL10n = PosL10n.of(settings.languageCode);
     final res = await CashDrawerService.instance.openCashDrawer(settings, isManual: true);
     if (mounted) {
@@ -248,7 +343,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
     final isCollapsed = ref.watch(desktopSidebarCollapsedProvider);
     final sidebarWidth = ref.watch(desktopSidebarWidthProvider);
-    final selectedIndex = ref.watch(desktopNavIndexProvider);
+    final rawSelectedIndex = ref.watch(desktopNavIndexProvider);
+    final selectedIndex = _canAccessTab(currentEmp, rawSelectedIndex) ? rawSelectedIndex : 0;
+    final seasonOverride = ref.watch(seasonalThemeOverrideProvider);
+    final seasonalTheme = SeasonalThemeService.resolve(override: seasonOverride);
+    final activeAccent = seasonalTheme.isActive ? seasonalTheme.primaryAccent : AppTheme.primaryGreen;
 
     final effectiveWidth = isCollapsed ? _kCollapsedWidth : sidebarWidth;
     final sidebarBg = isDark ? const Color(0xFF161B26) : const Color(0xFFF8FAFC);
@@ -258,8 +357,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       focusNode: _keyboardFocusNode,
       autofocus: true,
       onKeyEvent: _handleKeyEvent,
-      child: Scaffold(
-        body: Row(
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _resetIdleTimer(),
+        onPointerMove: (_) => _resetIdleTimer(),
+        onPointerHover: (_) => _resetIdleTimer(),
+        onPointerSignal: (_) => _resetIdleTimer(),
+        child: Scaffold(
+          body: Stack(
+          children: [
+            Row(
           children: [
             // Collapsible / Resizable Navigation Sidebar
             AnimatedContainer(
@@ -293,27 +400,27 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           ),
                           children: [
                             _buildNavItem(0, posL10n.posTerminal, Icons.point_of_sale_rounded, 'F1', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canViewReports)
+                            if (currentEmp != null && currentEmp.canViewReports)
                               _buildNavItem(1, posL10n.dashboardNav, Icons.analytics_rounded, 'F2', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canManageInventory)
+                            if (currentEmp != null && currentEmp.canManageInventory)
                               _buildNavItem(2, posL10n.inventoryNav, Icons.inventory_2_rounded, 'F3', showCollapsed, selectedIndex),
                             _buildNavItem(3, posL10n.invoicesAndSalesNav, Icons.receipt_long_rounded, 'F4', showCollapsed, selectedIndex),
                             _buildNavItem(4, posL10n.customersNav, Icons.people_alt_rounded, 'F5', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canManageInventory)
+                            if (currentEmp != null && currentEmp.canManageInventory)
                               _buildNavItem(5, posL10n.suppliersGrnNav, Icons.local_shipping_rounded, 'F6', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canViewReports)
+                            if (currentEmp != null && currentEmp.canViewReports)
                               _buildNavItem(6, posL10n.expensesNav, Icons.payments_rounded, 'F7', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canManageInventory)
+                            if (currentEmp != null && currentEmp.canManageInventory)
                               _buildNavItem(8, 'Batches', Icons.layers_rounded, 'F8', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canViewReports)
+                            if (currentEmp != null && currentEmp.canViewReports)
                               _buildNavItem(9, posL10n.timelineNavLabel, Icons.timeline_rounded, 'F12', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canViewReports)
+                            if (currentEmp != null && currentEmp.canViewReports)
                               _buildNavItem(10, settings.languageCode == 'si' ? 'අහන්න (Ask)' : 'Ask QuickBill', Icons.auto_awesome_rounded, 'Ctrl+K', showCollapsed, selectedIndex),
-                            if (currentEmp == null || currentEmp.canManageEmployees || currentEmp.isAdmin) ...[
+                            if (currentEmp != null && (currentEmp.canManageEmployees || currentEmp.isAdmin)) ...[
                               const SizedBox(height: 8),
                               const Divider(height: 1, color: Color(0xFF334155)),
                               const SizedBox(height: 8),
-                              if (currentEmp == null || currentEmp.isAdmin)
+                              if (currentEmp.isAdmin)
                                 _buildNavItem(11, 'Staff & Access', Icons.admin_panel_settings_rounded, 'F9', showCollapsed, selectedIndex),
                               _buildNavItem(7, posL10n.settingsNav, Icons.settings_rounded, 'F10', showCollapsed, selectedIndex),
                             ],
@@ -382,25 +489,152 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
             // Main Content Area with IndexedStack to PRESERVE cart state
             Expanded(
-              child: IndexedStack(
-                index: selectedIndex,
+              child: Column(
                 children: [
-                  const DesktopPosScreen(),
-                  DesktopDashboardView(onNavigateTo: _navigateTo),
-                  const DesktopInventoryView(),
-                  const DesktopSalesView(),
-                  const DesktopCustomersView(),
-                  const DesktopSuppliersView(),
-                  const DesktopExpensesView(),
-                  const DesktopSettingsView(),
-                  const DesktopBatchManagementView(),
-                  const DesktopTimelineView(),
-                  DesktopAskView(onNavigateTo: _navigateTo),
-                  const DesktopStaffAccessView(),
+                  if (DesktopLicenseBanner.shouldShow(widget.licenseState))
+                    DesktopLicenseBanner(
+                      licenseState: widget.licenseState!,
+                      onVerifyPressed: widget.onVerifyLicense,
+                      onGoogleSignInPressed: widget.onGoogleActivateLicense,
+                      isSi: posL10n.isSi,
+                    ),
+                  Expanded(
+                    child: IndexedStack(
+                      index: selectedIndex,
+                      children: [
+                        const DesktopPosScreen(),
+                        DesktopDashboardView(onNavigateTo: _navigateTo),
+                        const DesktopInventoryView(),
+                        const DesktopSalesView(),
+                        const DesktopCustomersView(),
+                        const DesktopSuppliersView(),
+                        const DesktopExpensesView(),
+                        const DesktopSettingsView(),
+                        const DesktopBatchManagementView(),
+                        const DesktopTimelineView(),
+                        DesktopAskView(onNavigateTo: _navigateTo),
+                        const DesktopStaffAccessView(),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
           ],
+        ),
+        // Full-screen non-blocking seasonal ambient effects (ONLY active while idle!)
+        if (seasonalTheme.isActive)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _isPosIdle ? 1.0 : 0.0,
+                duration: Duration(milliseconds: _isPosIdle ? 900 : 350),
+                curve: Curves.easeInOut,
+                child: SeasonalAmbientOverlay(
+                  theme: seasonalTheme,
+                  isDark: isDark,
+                  active: _isPosIdle,
+                ),
+              ),
+            ),
+          ),
+        // Developer-only live season preview switcher (positioned clear of POS Checkout button; hidden in release builds)
+        if (kDebugMode)
+          Positioned(
+            left: effectiveWidth + 16,
+            bottom: 14,
+            child: PopupMenuButton<String>(
+              tooltip: 'DEV ONLY: Preview Seasonal Ambient Effect',
+              onSelected: (val) {
+                if (val == 'auto') {
+                  ref.read(seasonalThemeOverrideProvider.notifier).state = null;
+                } else {
+                  final id = RetailSeasonId.values.firstWhere((e) => e.name == val);
+                  ref.read(seasonalThemeOverrideProvider.notifier).state = id;
+                }
+                // Show preview immediately in debug mode without waiting 6s idle
+                _idleTimer?.cancel();
+                setState(() => _isPosIdle = true);
+              },
+              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'auto',
+                  child: Row(
+                    children: [
+                      Icon(Icons.auto_mode_rounded, size: 16, color: seasonOverride == null ? activeAccent : Colors.grey),
+                      const SizedBox(width: 8),
+                      const Text('Auto (Today)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                ...SeasonalThemeService.allSeasons.map(
+                  (s) => PopupMenuItem(
+                    value: s.id.name,
+                    child: Row(
+                      children: [
+                        Text(s.emoji, style: const TextStyle(fontSize: 15)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            posL10n.isSi ? s.titleSi : s.titleEn,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: seasonOverride == s.id ? FontWeight.w800 : FontWeight.w500,
+                              color: seasonOverride == s.id ? s.primaryAccent : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: RetailSeasonId.none.name,
+                  child: Row(
+                    children: [
+                      Icon(Icons.visibility_off_outlined, size: 16, color: seasonOverride == RetailSeasonId.none ? Colors.redAccent : Colors.grey),
+                      const SizedBox(width: 8),
+                      const Text('Off (Normal)', style: TextStyle(fontSize: 12.5)),
+                    ],
+                  ),
+                ),
+              ],
+              child: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(20),
+                color: isDark ? const Color(0xFF1E293B).withValues(alpha: 0.9) : Colors.white.withValues(alpha: 0.92),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: activeAccent.withValues(alpha: 0.6)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(seasonalTheme.isActive ? seasonalTheme.emoji : '🎨', style: const TextStyle(fontSize: 13)),
+                      const SizedBox(width: 5),
+                      Text(
+                        'DEV Season',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          ],
+        ),
         ),
       ),
     );
@@ -703,16 +937,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           Tooltip(
-            message: posL10n.lockTerminalTooltip,
-            child: IconButton(
-              icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),
-              onPressed: _lockTerminal,
-              splashRadius: 18,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            ),
-          ),
-          Tooltip(
             message: posL10n.expandSidebar,
             child: IconButton(
               icon: const Icon(Icons.chevron_right_rounded, size: 20, color: Color(0xFF94A3B8)),
@@ -766,11 +990,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   icon: const Icon(Icons.point_of_sale_rounded, size: 18, color: AppTheme.primaryGreen),
                   tooltip: posL10n.openCashDrawerTooltip,
                   onPressed: _ejectCashDrawer,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.lock_outline_rounded, size: 18, color: Colors.orange),
-                  tooltip: posL10n.lockTerminalTooltip,
-                  onPressed: _lockTerminal,
                 ),
                 IconButton(
                   icon: const Icon(Icons.chevron_left_rounded, size: 20, color: Color(0xFF94A3B8)),
@@ -831,7 +1050,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                         ],
                       ),
                     ),
-                    const Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF94A3B8)),
                   ],
                 ),
               ),

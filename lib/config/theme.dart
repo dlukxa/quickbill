@@ -12,17 +12,17 @@ class AppTheme {
   static const Color lightBlue     = Color(0xFFFFB703);
   static const Color darkBlue      = Color(0xFFE85D04);
 
-  static const Color warningOrange = Color(0xFF0077B6); // Tech Blue (as secondary)
+  static const Color warningOrange = Color(0xFF0096C7); // Concept C logo electric cyan-blue
   static const Color errorRed      = Color(0xFFEF4444);
   static const Color lightOrange   = Color(0xFFFFB703);
   static const Color primaryPurple = Color(0xFF6366F1);
 
-  // ── Dark palette (default) ────────────────────────────────────────
-  static const Color backgroundWhite = Color(0xFF0F1117); // dark scaffold
-  static const Color backgroundGrey  = Color(0xFF1A1D27); // dark card
+  // ── Dark palette (default — matched to Concept C logo #0A1121) ────
+  static const Color backgroundWhite = Color(0xFF0A1121); // exact logo midnight navy
+  static const Color backgroundGrey  = Color(0xFF131C31); // elevated navy card
   static const Color textPrimary     = Color(0xFFFFFFFF);
-  static const Color textSecondary   = Color(0xFF8B95A9);
-  static const Color dividerColor    = Color(0xFF2A2D3A);
+  static const Color textSecondary   = Color(0xFF94A3B8);
+  static const Color dividerColor    = Color(0xFF22304A);
 
   static const LinearGradient primaryGradient = LinearGradient(
     colors: [Color(0xFFFB8500), Color(0xFFFFB703)],
@@ -39,11 +39,11 @@ class AppTheme {
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
 
-    final Color scaffoldBg  = isDark ? const Color(0xFF0F1117) : const Color(0xFFF8FAFC);
-    final Color cardBg      = isDark ? const Color(0xFF1A1D27) : const Color(0xFFFFFFFF);
-    final Color divider     = isDark ? const Color(0xFF2A2D3A) : const Color(0xFFE2E8F0);
+    final Color scaffoldBg  = isDark ? const Color(0xFF0A1121) : const Color(0xFFF8FAFC);
+    final Color cardBg      = isDark ? const Color(0xFF131C31) : const Color(0xFFFFFFFF);
+    final Color divider     = isDark ? const Color(0xFF22304A) : const Color(0xFFE2E8F0);
     final Color txtPrimary  = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A);
-    final Color txtSecond   = isDark ? const Color(0xFF8B95A9) : const Color(0xFF64748B);
+    final Color txtSecond   = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return ThemeData(
       useMaterial3: true,

@@ -41,6 +41,7 @@ import '../../widgets/cloud_backups_sheet.dart';
 import '../desktop/link_to_pc_screen.dart';
 import 'subscription_settings_screen.dart';
 import '../stock/csv_import_wizard_sheet.dart';
+import '../../widgets/auth/phone_otp_dialog.dart';
 
 ImageProvider _getShopLogoImageProvider(String urlOrPath) {
   final trimmed = urlOrPath.trim();
@@ -179,7 +180,7 @@ class SettingsScreen extends ConsumerWidget {
               delay: const Duration(milliseconds: 265),
               child: _CategoryCard(
                 title: 'Open on PC',
-                subtitle: 'Link this shop to a Windows PC terminal',
+                subtitle: 'Link this shop to a PC / Mac terminal',
                 icon: Icons.computer_rounded,
                 iconColor: AppTheme.primaryBlue,
                 onTap: () => Navigator.push(
@@ -216,7 +217,53 @@ class SettingsScreen extends ConsumerWidget {
                 _SectionHeader(title: AppLocalizations.of(context)!.account),
                 AppCard(
                   padding: EdgeInsets.zero,
-                  child: ListTile(
+                  child: Column(
+                    children: [
+                      if (currentEmployee?.role == EmployeeRole.owner &&
+                          AuthService.instance.currentUser != null) ...[
+                        ListTile(
+                          leading: const Icon(Icons.sms_outlined, color: Color(0xFF0096C7)),
+                          title: Text(
+                            settings.languageCode == 'si'
+                                ? 'දුරකථන අංකය සම්බන්ධ කරන්න (SMS OTP)'
+                                : 'Link Phone Number (SMS OTP)',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            (AuthService.instance.currentUser?.phoneNumber ?? '').isNotEmpty
+                                ? (settings.languageCode == 'si'
+                                    ? 'සම්බන්ධයි: ${AuthService.instance.currentUser!.phoneNumber}'
+                                    : 'Linked: ${AuthService.instance.currentUser!.phoneNumber}')
+                                : (settings.languageCode == 'si'
+                                    ? 'ඔබේ Google/Email ගිණුමට SMS OTP Login එකතු කරන්න'
+                                    : 'Add SMS OTP login to your existing Google/Email account'),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final linked = await PhoneOtpDialog.showMobileLink(
+                              context,
+                              isSi: settings.languageCode == 'si',
+                              initialPhone: settings.shopPhone.isNotEmpty
+                                  ? settings.shopPhone
+                                  : AuthService.instance.currentUser?.phoneNumber,
+                            );
+                            if (linked != null && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    settings.languageCode == 'si'
+                                        ? '✓ $linked සාර්ථකව සම්බන්ධ විය!'
+                                        : '✓ Linked $linked successfully!',
+                                  ),
+                                  backgroundColor: AppTheme.primaryGreen,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        const Divider(height: 1),
+                      ],
+                      ListTile(
                     leading: const Icon(Icons.logout, color: Colors.red),
                     title: Text(
                       AppLocalizations.of(context)!.signOut, 
@@ -260,6 +307,8 @@ class SettingsScreen extends ConsumerWidget {
                         );
                       }
                     },
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -990,26 +1039,28 @@ class _PreferenceSettingsPage extends ConsumerWidget {
                   activeThumbColor: AppTheme.primaryGreen,
                   onChanged: (value) => notifier.updateEnableAnimations(value),
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(
-                    Icons.mouse_rounded,
-                    color: AppTheme.primaryGreen,
+                if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) ...[
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(
+                      Icons.mouse_rounded,
+                      color: AppTheme.primaryGreen,
+                    ),
+                    title: Text(
+                      settings.languageCode == 'si'
+                          ? 'Hover Effects (මූසික ප්‍රයෝග)'
+                          : 'Hover Effects',
+                    ),
+                    subtitle: Text(
+                      settings.languageCode == 'si'
+                          ? 'OFF කළහොත් hover highlight සහ zoom වීම නවතී'
+                          : 'Turn OFF to disable hover highlights and scaling',
+                    ),
+                    value: settings.enableHoverEffects,
+                    activeThumbColor: AppTheme.primaryGreen,
+                    onChanged: (value) => notifier.updateEnableHoverEffects(value),
                   ),
-                  title: Text(
-                    settings.languageCode == 'si'
-                        ? 'Hover Effects (මූසික ප්‍රයෝග)'
-                        : 'Hover Effects',
-                  ),
-                  subtitle: Text(
-                    settings.languageCode == 'si'
-                        ? 'OFF කළහොත් hover highlight සහ zoom වීම නවතී'
-                        : 'Turn OFF to disable hover highlights and scaling',
-                  ),
-                  value: settings.enableHoverEffects,
-                  activeThumbColor: AppTheme.primaryGreen,
-                  onChanged: (value) => notifier.updateEnableHoverEffects(value),
-                ),
+                ],
               ],
             ),
           ),
@@ -1018,21 +1069,42 @@ class _PreferenceSettingsPage extends ConsumerWidget {
             _SectionHeader(title: AppLocalizations.of(context)!.stockAlerts),
             AppCard(
               padding: EdgeInsets.zero,
-              child: ListTile(
-                leading: const Icon(Icons.notifications),
-                title: Text(AppLocalizations.of(context)!.lowStockThreshold),
-                subtitle: Text(AppLocalizations.of(context)!.lowStockAlertSubtitle(settings.lowStockThreshold)),
-                trailing: const Icon(Icons.edit, size: 20),
-                onTap: () => _showEditDialog(
-                  context,
-                  AppLocalizations.of(context)!.lowStockThreshold,
-                  settings.lowStockThreshold.toString(),
-                  (val) {
-                    final threshold = int.tryParse(val) ?? 10;
-                    notifier.updateLowStockThreshold(threshold);
-                  },
-                  keyboardType: TextInputType.number,
-                ),
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.notifications),
+                    title: Text(AppLocalizations.of(context)!.lowStockThreshold),
+                    subtitle: Text(AppLocalizations.of(context)!.lowStockAlertSubtitle(settings.lowStockThreshold)),
+                    trailing: const Icon(Icons.edit, size: 20),
+                    onTap: () => _showEditDialog(
+                      context,
+                      AppLocalizations.of(context)!.lowStockThreshold,
+                      settings.lowStockThreshold.toString(),
+                      (val) {
+                        final threshold = int.tryParse(val) ?? 10;
+                        notifier.updateLowStockThreshold(threshold);
+                      },
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.inventory_2_outlined, color: Colors.amber),
+                    title: Text(
+                      settings.languageCode == 'si'
+                          ? 'Stock නැතුව විකුණන්න (Allow Negative Stock)'
+                          : 'Allow Negative Stock',
+                    ),
+                    subtitle: Text(
+                      settings.languageCode == 'si'
+                          ? 'සීනි/හාල් වගේ භාණ්ඩ Stock 0 වුණත් බිල් කරන්න ඉඩ දෙන්න'
+                          : 'Allow selling items even when stock is 0 (reconciles on restock)',
+                    ),
+                    value: settings.allowNegativeStock,
+                    activeThumbColor: AppTheme.primaryGreen,
+                    onChanged: (value) => notifier.setAllowNegativeStock(value),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 24),
@@ -1546,7 +1618,9 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
     _portController = TextEditingController(text: settings.printerPort.toString());
     _comPortController = TextEditingController(text: settings.cashDrawerComPort);
     _checkStatus();
-    _loadSystemPrinters();
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      _loadSystemPrinters();
+    }
   }
 
   @override
@@ -1633,6 +1707,11 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final theme = Theme.of(context);
+    final isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+    final effectiveConnType =
+        (!isDesktop && settings.printerConnectionType == 'system')
+            ? 'bluetooth'
+            : settings.printerConnectionType;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -1646,24 +1725,25 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
           ),
           const SizedBox(height: 8),
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment<String>(
+            segments: [
+              const ButtonSegment<String>(
                 value: 'bluetooth',
                 label: Text('Bluetooth'),
                 icon: Icon(Icons.bluetooth),
               ),
-              ButtonSegment<String>(
+              const ButtonSegment<String>(
                 value: 'network',
                 label: Text('Wi-Fi / LAN'),
                 icon: Icon(Icons.wifi),
               ),
-              ButtonSegment<String>(
-                value: 'system',
-                label: Text('Desktop / OS'),
-                icon: Icon(Icons.desktop_windows),
-              ),
+              if (isDesktop)
+                const ButtonSegment<String>(
+                  value: 'system',
+                  label: Text('Desktop / OS'),
+                  icon: Icon(Icons.desktop_windows),
+                ),
             ],
-            selected: {settings.printerConnectionType},
+            selected: {effectiveConnType},
             onSelectionChanged: (Set<String> newSelection) {
               notifier.updatePrinterConnectionType(newSelection.first);
             },
@@ -1756,7 +1836,7 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
           const SizedBox(height: 8),
 
           // 3. Dynamic Configuration Section by Connection Type
-          if (settings.printerConnectionType == 'bluetooth') ...[
+          if (effectiveConnType == 'bluetooth') ...[
             // Bluetooth Thermal Section
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -1814,7 +1894,7 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
                 ),
               ),
             ],
-          ] else if (settings.printerConnectionType == 'network') ...[
+          ] else if (effectiveConnType == 'network') ...[
             // Wi-Fi / LAN Network Section
             Text(
               'Wi-Fi / Ethernet Network Printer (Raw TCP Port 9100)',
@@ -1954,120 +2034,121 @@ class _PrinterSectionState extends ConsumerState<_PrinterSection> {
             },
           ),
 
-          const SizedBox(height: 16),
-          const Divider(),
-          const SizedBox(height: 8),
-
-          // 5. Cash Drawer Configuration Section
-          Row(
-            children: [
-              const Icon(Icons.point_of_sale_rounded, color: AppTheme.primaryGreen, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                'Cash Drawer (මුදල් ලාච්චුව)',
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Automatically kicks the cash drawer on Windows desktop when entering cash payment or completing cash sales. Supports ESC/POS RJ11/RJ12 printer kick and USB serial triggers.',
-            style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
-          ),
-          const SizedBox(height: 12),
-
-          // Auto-Open on Cash Start
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-Eject Drawer when Starting Cash Payment', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Instantly opens drawer when Cash checkout starts or is chosen in POS'),
-            value: settings.autoOpenCashDrawerOnCashStart,
-            onChanged: (enabled) {
-              notifier.updateAutoOpenCashDrawerOnCashStart(enabled);
-            },
-          ),
-
-          // Auto-Open on Sale Complete
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-Eject Drawer on Completing Cash Sale', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Opens drawer when cash transaction payment is completed'),
-            value: settings.autoOpenCashDrawerOnSaleComplete,
-            onChanged: (enabled) {
-              notifier.updateAutoOpenCashDrawerOnSaleComplete(enabled);
-            },
-          ),
-
-          const SizedBox(height: 12),
-          Text(
-            'Drawer Trigger Hardware',
-            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 6),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment<String>(
-                value: 'printer',
-                label: Text('Receipt Printer (RJ11/RJ12)'),
-                icon: Icon(Icons.print),
-              ),
-              ButtonSegment<String>(
-                value: 'com_port',
-                label: Text('USB Serial Trigger (COM)'),
-                icon: Icon(Icons.usb),
-              ),
-            ],
-            selected: {settings.cashDrawerTriggerType},
-            onSelectionChanged: (Set<String> newSelection) {
-              notifier.updateCashDrawerTriggerType(newSelection.first);
-            },
-          ),
-
-          if (settings.cashDrawerTriggerType == 'com_port') ...[
-            const SizedBox(height: 12),
+          // 5. Cash Drawer Configuration Section (Desktop / Windows / macOS only)
+          if (isDesktop) ...[
+            const SizedBox(height: 16),
+            const Divider(),
+            const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _comPortController,
-                    decoration: const InputDecoration(
-                      labelText: 'Serial COM Port (e.g. COM1, COM2, COM3)',
-                      hintText: 'COM1',
-                      prefixIcon: Icon(Icons.settings_ethernet),
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    ),
-                    onSubmitted: (val) {
-                      notifier.updateCashDrawerComPort(val);
-                    },
-                  ),
-                ),
+                const Icon(Icons.point_of_sale_rounded, color: AppTheme.primaryGreen, size: 22),
                 const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: () {
-                    notifier.updateCashDrawerComPort(_comPortController.text);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('COM port saved!'), duration: Duration(seconds: 2)),
-                    );
-                  },
-                  child: const Text('Save Port'),
+                Text(
+                  'Cash Drawer (මුදල් ලාච්චුව)',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                 ),
               ],
             ),
-          ],
-
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: _isTestingCashDrawer ? null : () => _testCashDrawer(settings),
-            icon: _isTestingCashDrawer
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.point_of_sale_rounded, color: AppTheme.primaryGreen),
-            label: const Text('Test Eject Cash Drawer Now', style: TextStyle(fontWeight: FontWeight.bold)),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              side: const BorderSide(color: AppTheme.primaryGreen),
+            const SizedBox(height: 6),
+            Text(
+              'Automatically kicks the cash drawer on Windows desktop when entering cash payment or completing cash sales. Supports ESC/POS RJ11/RJ12 printer kick and USB serial triggers.',
+              style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
             ),
-          ),
+            const SizedBox(height: 12),
+
+            // Auto-Open on Cash Start
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-Eject Drawer when Starting Cash Payment', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Instantly opens drawer when Cash checkout starts or is chosen in POS'),
+              value: settings.autoOpenCashDrawerOnCashStart,
+              onChanged: (enabled) {
+                notifier.updateAutoOpenCashDrawerOnCashStart(enabled);
+              },
+            ),
+
+            // Auto-Open on Sale Complete
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-Eject Drawer on Completing Cash Sale', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Opens drawer when cash transaction payment is completed'),
+              value: settings.autoOpenCashDrawerOnSaleComplete,
+              onChanged: (enabled) {
+                notifier.updateAutoOpenCashDrawerOnSaleComplete(enabled);
+              },
+            ),
+
+            const SizedBox(height: 12),
+            Text(
+              'Drawer Trigger Hardware',
+              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment<String>(
+                  value: 'printer',
+                  label: Text('Receipt Printer (RJ11/RJ12)'),
+                  icon: Icon(Icons.print),
+                ),
+                ButtonSegment<String>(
+                  value: 'com_port',
+                  label: Text('USB Serial Trigger (COM)'),
+                  icon: Icon(Icons.usb),
+                ),
+              ],
+              selected: {settings.cashDrawerTriggerType},
+              onSelectionChanged: (Set<String> newSelection) {
+                notifier.updateCashDrawerTriggerType(newSelection.first);
+              },
+            ),
+
+            if (settings.cashDrawerTriggerType == 'com_port') ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _comPortController,
+                      decoration: const InputDecoration(
+                        labelText: 'Serial COM Port (e.g. COM1, COM2, COM3)',
+                        hintText: 'COM1',
+                        prefixIcon: Icon(Icons.settings_ethernet),
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      onSubmitted: (val) {
+                        notifier.updateCashDrawerComPort(val);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () {
+                      notifier.updateCashDrawerComPort(_comPortController.text);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('COM port saved!'), duration: Duration(seconds: 2)),
+                      );
+                    },
+                    child: const Text('Save Port'),
+                  ),
+                ],
+              ),
+            ],
+
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: _isTestingCashDrawer ? null : () => _testCashDrawer(settings),
+              icon: _isTestingCashDrawer
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.point_of_sale_rounded, color: AppTheme.primaryGreen),
+              label: const Text('Test Eject Cash Drawer Now', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                side: const BorderSide(color: AppTheme.primaryGreen),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -2433,6 +2514,62 @@ class _ReceiptSettingsPage extends ConsumerWidget {
                     );
                   },
                 ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.edit_note_rounded, color: AppTheme.primaryBlue),
+                  title: Text(AppLocalizations.of(context)!.receiptFooter, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    settings.receiptFooter.trim().isEmpty
+                        ? (settings.languageCode == 'si' ? 'සකසා නැත' : 'Not set')
+                        : settings.receiptFooter,
+                  ),
+                  trailing: const Icon(Icons.edit, size: 18),
+                  onTap: () => _showEditDialog(
+                    context,
+                    AppLocalizations.of(context)!.editReceiptFooter,
+                    settings.receiptFooter,
+                    (val) => notifier.updateReceiptFooter(val.trim()),
+                    maxLines: 2,
+                  ),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(Icons.print_outlined, color: AppTheme.primaryGreen),
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'Auto-Print බිල Complete වූ ගමන්'
+                        : 'Auto-Print Receipt on Checkout',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    settings.languageCode == 'si'
+                        ? 'Bluetooth / Wi-Fi printer connect නම් auto print වෙනවා'
+                        : 'Auto-print via Bluetooth / Wi-Fi printer after sale',
+                  ),
+                  value: settings.autoPrintReceipt,
+                  activeThumbColor: AppTheme.primaryGreen,
+                  onChanged: (val) => notifier.updateAutoPrintReceipt(val),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.bluetooth_connected_rounded, color: Colors.blue),
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'Printer සම්බන්ධ කරන්න (Bluetooth / Wi-Fi)'
+                        : 'Printer Connection (Bluetooth / Wi-Fi)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    settings.printerConnectionType == 'network'
+                        ? 'Wi-Fi / LAN (${settings.printerIpAddress}:${settings.printerPort})'
+                        : 'Bluetooth Thermal (${settings.printerPaperSize})',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const _DeviceSettingsPage()),
+                  ),
+                ),
               ],
             ),
           ),
@@ -2514,6 +2651,22 @@ class _ReceiptSettingsPage extends ConsumerWidget {
                   value: settings.showReceiptCustomer,
                   activeThumbColor: AppTheme.primaryGreen,
                   onChanged: (val) => notifier.updateReceiptToggles(showCustomer: val),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: Text(
+                    settings.languageCode == 'si'
+                        ? 'උත්සව සුභ පැතුම් (Seasonal Greetings)'
+                        : 'Print Seasonal Greetings on Receipts',
+                  ),
+                  subtitle: Text(
+                    settings.languageCode == 'si'
+                        ? 'නත්තල්, අවුරුදු, වෙසක්, දීපවාලි කාලවලදී බිල්පතේ සුභ පැතුම print කරන්න'
+                        : 'Automatically print festive greetings during seasonal periods',
+                  ),
+                  value: settings.showSeasonalReceiptGreeting,
+                  activeThumbColor: AppTheme.primaryGreen,
+                  onChanged: (val) => notifier.setShowSeasonalReceiptGreeting(val),
                 ),
               ],
             ),

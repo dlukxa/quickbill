@@ -209,8 +209,11 @@ class DatabaseService {
         // so multiple batches can share the same product barcode.
       } else {
         // Different product! Skip to avoid constraint violations and cross-product barcode issues.
-        debugPrint(
-            "⚠️ Barcode '$trimmed' is already mapped to product ID $existingProductId, skipping lookup insert.");
+        // Only log meaningful barcodes (avoids thousands of logcat writes for '0'/'1'/'2'/'3' placeholders).
+        if (trimmed.length >= 4) {
+          debugPrint(
+              "⚠️ Barcode '$trimmed' is already mapped to product ID $existingProductId, skipping lookup insert.");
+        }
       }
     }
   }
@@ -2950,7 +2953,11 @@ class DatabaseService {
     });
   }
 
-  Future<int> insertSale(Sale sale, List<CartItem> cartItems) async {
+  Future<int> insertSale(
+    Sale sale,
+    List<CartItem> cartItems, {
+    bool allowNegativeStock = false,
+  }) async {
     final db = await database;
 
     // Use transaction for atomic operation
@@ -3180,17 +3187,27 @@ class DatabaseService {
               }
             }
 
-            // Deduct total component stock from products table (never allow negative stock)
-            final updatedCompRows = await txn.rawUpdate('''
-              UPDATE products
-              SET stock = stock - ?, updated_at = ?, synced = 0
-              WHERE id = ? AND stock >= ?
-            ''', [
-              totalComponentQtyToDeplete,
-              DateTime.now().toIso8601String(),
-              compId,
-              totalComponentQtyToDeplete - 0.0001,
-            ]);
+            // Deduct total component stock from products table (allow negative only when enabled by shop owner)
+            final updatedCompRows = allowNegativeStock
+                ? await txn.rawUpdate('''
+                    UPDATE products
+                    SET stock = stock - ?, updated_at = ?, synced = 0
+                    WHERE id = ?
+                  ''', [
+                    totalComponentQtyToDeplete,
+                    DateTime.now().toIso8601String(),
+                    compId,
+                  ])
+                : await txn.rawUpdate('''
+                    UPDATE products
+                    SET stock = stock - ?, updated_at = ?, synced = 0
+                    WHERE id = ? AND stock >= ?
+                  ''', [
+                    totalComponentQtyToDeplete,
+                    DateTime.now().toIso8601String(),
+                    compId,
+                    totalComponentQtyToDeplete - 0.0001,
+                  ]);
             if (updatedCompRows == 0) {
               throw Exception(
                   'Insufficient stock for package component #$compId.');
@@ -3252,7 +3269,8 @@ class DatabaseService {
             }
             final double currentBatchStock =
                 (batchData.first['stock'] as num?)?.toDouble() ?? 0.0;
-            if (currentBatchStock + 0.0001 < requiredBaseQty) {
+            if (!allowNegativeStock &&
+                currentBatchStock + 0.0001 < requiredBaseQty) {
               throw Exception(
                   'Insufficient stock in batch ${cartItem.batchNumber ?? cartItem.batchId}.');
             }
@@ -3285,16 +3303,26 @@ class DatabaseService {
             await _insertWithId(txn, 'sale_items', saleItem.toMap());
 
             // Atomic conditional stock deduction
-            final updatedRows = await txn.rawUpdate('''
-              UPDATE product_batches 
-              SET stock = stock - ?, updated_at = ?, synced = 0
-              WHERE id = ? AND deleted = 0 AND stock >= ?
-            ''', [
-              requiredBaseQty,
-              DateTime.now().toIso8601String(),
-              cartItem.batchId,
-              requiredBaseQty - 0.0001
-            ]);
+            final updatedRows = allowNegativeStock
+                ? await txn.rawUpdate('''
+                    UPDATE product_batches
+                    SET stock = stock - ?, updated_at = ?, synced = 0
+                    WHERE id = ? AND deleted = 0
+                  ''', [
+                    requiredBaseQty,
+                    DateTime.now().toIso8601String(),
+                    cartItem.batchId,
+                  ])
+                : await txn.rawUpdate('''
+                    UPDATE product_batches 
+                    SET stock = stock - ?, updated_at = ?, synced = 0
+                    WHERE id = ? AND deleted = 0 AND stock >= ?
+                  ''', [
+                    requiredBaseQty,
+                    DateTime.now().toIso8601String(),
+                    cartItem.batchId,
+                    requiredBaseQty - 0.0001
+                  ]);
             if (updatedRows == 0) {
               throw Exception(
                   'Concurrent stock conflict for batch ${cartItem.batchNumber ?? cartItem.batchId}.');
@@ -3423,8 +3451,33 @@ class DatabaseService {
             }
 
             if (remainingToSell > 0.0001) {
-              throw Exception(
-                  'Insufficient batch stock for ${cartItem.product!.name}.');
+              if (!allowNegativeStock) {
+                throw Exception(
+                    'Insufficient batch stock for ${cartItem.product!.name}.');
+              }
+              final fraction = requiredBaseQty > 0
+                  ? (remainingToSell / requiredBaseQty)
+                  : 1.0;
+              final fallbackSaleItem = SaleItem(
+                saleId: saleId,
+                productId: cartItem.product!.id!,
+                productName: cartItem.product!.name,
+                quantity: remainingToSell,
+                unitPrice: cartItem.itemPrice,
+                total: TaxCalculator.round2(cartItem.total * fraction),
+                costPrice: fallbackCost,
+                discount: fraction * cartItem.discount,
+                soldUnit: cartItem.itemUnit,
+                soldQuantity: cartItem.quantity * fraction,
+                sellingMode: cartItem.sellingMode,
+                packSize: cartItem.packSize,
+                taxStatus: lineTaxStatus,
+                taxRate: lineTaxRate,
+                taxAmount: TaxCalculator.round2(lineTaxAmount * fraction),
+                taxableAmount:
+                    TaxCalculator.round2(lineTaxableAmount * fraction),
+              );
+              await _insertWithId(txn, 'sale_items', fallbackSaleItem.toMap());
             }
           }
         } else {
@@ -3463,16 +3516,26 @@ class DatabaseService {
             WHERE id = ?
           ''', [cartItem.product!.id, nowIso, cartItem.product!.id]);
         } else if (cartItem.product!.type == 'product') {
-          final updatedProdRows = await txn.rawUpdate('''
-            UPDATE products 
-            SET stock = stock - ?, updated_at = ?, synced = 0
-            WHERE id = ? AND stock >= ?
-          ''', [
-            cartItem.baseQuantity,
-            nowIso,
-            cartItem.product!.id,
-            cartItem.baseQuantity - 0.0001,
-          ]);
+          final updatedProdRows = allowNegativeStock
+              ? await txn.rawUpdate('''
+                  UPDATE products 
+                  SET stock = stock - ?, updated_at = ?, synced = 0
+                  WHERE id = ?
+                ''', [
+                  cartItem.baseQuantity,
+                  nowIso,
+                  cartItem.product!.id,
+                ])
+              : await txn.rawUpdate('''
+                  UPDATE products 
+                  SET stock = stock - ?, updated_at = ?, synced = 0
+                  WHERE id = ? AND stock >= ?
+                ''', [
+                  cartItem.baseQuantity,
+                  nowIso,
+                  cartItem.product!.id,
+                  cartItem.baseQuantity - 0.0001,
+                ]);
           if (updatedProdRows == 0) {
             throw Exception(
                 'Insufficient stock for ${cartItem.product!.name}. Stock cannot go negative.');
@@ -3745,12 +3808,43 @@ class DatabaseService {
       WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at >= ?
     ''', [branchId, branchId, startOfDay]);
 
-    // 3. Get today's refunds
+    // 3. Get today's refunds (amount + count)
     final refundsResult = await db.rawQuery('''
-      SELECT COALESCE(SUM(refund_amount), 0) as total_refunds
+      SELECT
+        COALESCE(SUM(refund_amount), 0) as total_refunds,
+        COUNT(*) as refund_count
       FROM sales_returns
       WHERE (branch_id = ? OR ? = 0) AND return_date >= ?
     ''', [branchId, branchId, startOfDay]);
+
+    // 3b. Payment method breakdown (Cash / Card / Credit) for owner drawer monitoring
+    final paymentBreakdownResult = await db.rawQuery('''
+      SELECT
+        LOWER(COALESCE(payment_method, 'cash')) as method,
+        COALESCE(SUM(total), 0) as amount
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND created_at >= ?
+      GROUP BY LOWER(COALESCE(payment_method, 'cash'))
+    ''', [branchId, branchId, startOfDay]);
+
+    // 3c. Today's voided/deleted sales count
+    final voidedResult = await db.rawQuery('''
+      SELECT COUNT(*) as voided_count
+      FROM sales
+      WHERE (branch_id = ? OR ? = 0) AND deleted = 1 AND (created_at >= ? OR updated_at >= ?)
+    ''', [branchId, branchId, startOfDay, startOfDay]);
+
+    // 3d. Today's expenses total
+    double todayExpenses = 0.0;
+    try {
+      final expResult = await db.rawQuery('''
+        SELECT COALESCE(SUM(amount), 0) as total_expenses
+        FROM expenses
+        WHERE (branch_id = ? OR ? = 0) AND deleted = 0 AND date >= ?
+      ''', [branchId, branchId, startOfDay]);
+      todayExpenses =
+          (expResult.first['total_expenses'] as num?)?.toDouble() ?? 0.0;
+    } catch (_) {}
 
     // 4. Get COGS (Cost of Goods Sold) for today's sales
     final cogsResult = await db.rawQuery('''
@@ -3780,6 +3874,26 @@ class DatabaseService {
             0.0;
     final double refunds =
         (refundsResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
+    final int refundCount =
+        (refundsResult.first['refund_count'] as num?)?.toInt() ?? 0;
+    final int voidedCount =
+        (voidedResult.first['voided_count'] as num?)?.toInt() ?? 0;
+    double cashSales = 0.0;
+    double cardSales = 0.0;
+    double creditSales = 0.0;
+    for (final row in paymentBreakdownResult) {
+      final method = (row['method'] as String?) ?? 'cash';
+      final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+      if (method.contains('card')) {
+        cardSales += amt;
+      } else if (method.contains('credit')) {
+        creditSales += amt;
+      } else {
+        cashSales += amt;
+      }
+    }
+    final double expectedDrawerCash =
+        (cashSales - refunds).clamp(0.0, double.infinity);
     final int billCount = (salesData['bill_count'] as num?)?.toInt() ?? 0;
     final double rawCogs =
         (cogsResult.first['cogs'] as num?)?.toDouble() ?? 0.0;
@@ -3811,6 +3925,13 @@ class DatabaseService {
       'total_discounts': totalDiscounts,
       'totalDiscounts': totalDiscounts,
       'refunds': refunds,
+      'refund_count': refundCount,
+      'voided_count': voidedCount,
+      'cash_sales': cashSales,
+      'card_sales': cardSales,
+      'credit_sales': creditSales,
+      'today_expenses': todayExpenses,
+      'expected_drawer_cash': expectedDrawerCash,
       'cogs': cogs,
     };
 
@@ -6296,7 +6417,7 @@ class DatabaseService {
             'id': 1, // Traditional ID for the primary owner
             'branch_id': branchId,
             'name': 'Shop Owner',
-            'pin': '1234',
+            'pin': Employee.hashPin('1234'),
             'role': 'owner',
             'status': 'active',
             'created_at': timestamp,
@@ -6348,7 +6469,7 @@ class DatabaseService {
               'id': 2,
               'branch_id': branchId,
               'name': 'Cashier 1',
-              'pin': '1234',
+              'pin': Employee.hashPin('1234'),
               'role': 'staff',
               'status': 'active',
               'created_at': timestamp,

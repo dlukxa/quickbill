@@ -18,8 +18,8 @@ class AIEngineService extends ChangeNotifier {
 
   // ─── Gemma Initialisation ──────────────────────────────────────────────────
 
-  // Local flutter_gemma model is replaced by Cloud API for much better Sinhala/Tamil support
-  bool get isGemmaLoaded => true; 
+  // Reflects whether Cloud AI is configured (disabled on client devices for multi-shop security)
+  bool get isGemmaLoaded => RemoteConfigService.instance.isAiConfigured;
   bool get isInitializing => false;
   String? get lastError => null;
 
@@ -89,10 +89,10 @@ class AIEngineService extends ChangeNotifier {
       // Step 4: Merge all agent data and pass to Gemma for insights or translation
       final combinedData = _synthesizer.synthesize(results);
 
-      if (true) {
-        // Advanced Mode: Always use Cloud AI for non-direct lookups
+      if (isGemmaLoaded) {
+        // Advanced Mode: Use Cloud AI when explicitly configured
         yield* _askGemmaWithContext(query, combinedData ?? '', langCode, history: history);
-      } else if (combinedData != null) {
+      } else if (combinedData != null && combinedData.trim().isNotEmpty) {
         // Lite Mode: Context-based queries
         yield combinedData;
       } else {
