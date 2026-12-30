@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=1.1.13">
 </head>
 <body>
   <a class="skip-link" href="#main-content" data-i18n="skip">මුල් අන්තර්ගතයට යන්න</a>
@@ -28,7 +28,7 @@
         <img src="logo.png?v=3" alt="QuickBill POS" width="36" height="36" fetchpriority="high">
         <span class="logo-text">
           <strong>QuickBill</strong>
-          <small>POS SUITE • v1.1.13</small>
+          <small data-release-badge="header">POS SUITE • v1.1.13</small>
         </span>
       </a>
 
@@ -182,6 +182,8 @@
       <div class="ticker-track" id="ticker-track">
         <div class="ticker-content">
           <span>30-DAY FREE TRIAL</span><i>•</i>
+          <span>⚡ කෙටි බිල් (QUICK BILLS MODE)</span><i>•</i>
+          <span>LOW-RAM / FAST ON ANY PC</span><i>•</i>
           <span>100% OFFLINE SQLITE</span><i>•</i>
           <span>POWER-CUT MOBILE BILLING</span><i>•</i>
           <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
@@ -194,6 +196,8 @@
         </div>
         <div class="ticker-content" aria-hidden="true">
           <span>30-DAY FREE TRIAL</span><i>•</i>
+          <span>⚡ කෙටි බිල් (QUICK BILLS MODE)</span><i>•</i>
+          <span>LOW-RAM / FAST ON ANY PC</span><i>•</i>
           <span>100% OFFLINE SQLITE</span><i>•</i>
           <span>POWER-CUT MOBILE BILLING</span><i>•</i>
           <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
@@ -235,7 +239,7 @@
                 <span class="story-time" data-i18n="st_t2">⚡ උදේ 10:30 — කාර්යබහුලම වෙලාව</span>
               </div>
               <h3 data-i18n="st_h2">පෝලිමක් නැතුව තත්පර 3න් බිල් දාන්න</h3>
-              <p data-i18n="st_p2">Barcode scan කළ සැණින් හෝ Drag-Drop Quick Pins tap කර ටොපි, අයිස්ක්‍රීම් පවා ක්ෂණිකව බිලට දාන්න. Singlish ("seeni") Search, Hold Bills සහ සිල්ලර/තොග මිල මාරු කිරීමද ඇත.</p>
+              <p data-i18n="st_p2">Barcode scan කළ සැණින් හෝ Drag-Drop Quick Pins tap කර ක්ෂණිකව බිලට දාන්න. <strong>⚡ කෙටි බිල් (Quick Bills)</strong> rush mode එකෙන් (`Shift`) එකපාර කිහිප දෙනෙකුගේ ඉතිරි මුදල බලා වෙන වෙනම Print කළ හැකි බිල් Save කරන්න. Singlish ("seeni") Search, Hold Bills සහ සිල්ලර/තොග මිල මාරු කිරීමද ඇත.</p>
             </article>
 
             <article class="story-step" data-step="2" data-src="screenshots/checkout-screen.jpg" data-shortcut="F12 / F9" data-badge-si="03 / 05 • දවල් 1:00 — ගෙවීම් & ලාච්චුව" data-badge-en="03 / 05 • 1:00 PM — Cash & Drawer" data-kpi-si="🔓 Cash Drawer ස්වයංක්‍රීයව ඇරේ" data-kpi-en="🔓 Auto Cash Drawer Trigger">
@@ -309,7 +313,7 @@
           <article class="index-row reveal-row">
             <span class="mod-key">F1</span>
             <h3 data-i18n="m1_t">POS බිල්පත් &amp; Drag-Drop Quick Pins</h3>
-            <p data-i18n="m1_d">සිල්ලර/තොග මිල මාරු කිරීම, Hold Bills, Custom Item (F4), Scan Multiplier (`5*`), Missing Items සටහන සහ 2-Column Responsive Cart.</p>
+            <p data-i18n="m1_d">⚡ කෙටි බිල් (වෙන වෙනම Print කළ හැකි බිල්), Negative-Stock confirmation, සිල්ලර/තොග මිල මාරු කිරීම, Hold Bills, Custom Item (F4), Scan Multiplier (`5*`) සහ 2-Column Responsive Cart.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F2</span>
@@ -319,7 +323,7 @@
           <article class="index-row reveal-row">
             <span class="mod-key">F3</span>
             <h3 data-i18n="m3_t">Excel තොග &amp; Barcode Print</h3>
-            <p data-i18n="m3_d">Excel වගේ inline edit, CSV Import/Export, Barcode Label Print, New Stock vs Count Correction සහ Stock History.</p>
+            <p data-i18n="m3_d">Excel වගේ inline edit, Minimize Product Draft (`— තබන්න`), CSV Import/Export, Barcode Label Print, New Stock vs Count Correction සහ Stock History.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F4</span>
@@ -456,6 +460,12 @@
               <p data-i18n="a5">ඔව්! PC එකේ තියෙන භාණ්ඩ සහ බිල්පත් settings (template, සිංහල/English, ලෝගෝ, footer) ඒ විදියටම Phone App එකට auto sync වෙනවා. විදුලිය නැති වෙලාවට Bluetooth Printer එකෙන් print කරන්න හෝ WhatsApp PDF බිල යවන්න පුළුවන් — විදුලිය ආපු ගමන් සියල්ල auto PC එකට sync වේ.</p>
             </div>
           </details>
+          <details name="faq">
+            <summary data-i18n="q6">පොඩි / පරණ පරිගණකයක වුණත් lag නොවී වැඩ කරනවද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a6">ඔව්! QuickBill POS ඉතාම අඩු RAM සහ CPU භාවිතයකින් (Low-RAM SQLite WAL Engine) ක්‍රියාත්මක වන නිසා භාණ්ඩ 5,000+ තිබුණත් සාමාන්‍ය පරණ PC එකක පවා freeze නොවී වේගයෙන් වැඩ කරයි.</p>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -465,7 +475,7 @@
       <div class="container">
         <div class="cta-card">
           <div class="cta-copy">
-            <span class="mono-tag">30-DAY FREE TRIAL • v1.1.13</span>
+            <span class="mono-tag" data-release-badge="cta">30-DAY FREE TRIAL • v1.1.13</span>
             <h2 data-i18n="cta_title">අදම ඔබේ වෙළඳසැල Smart කරන්න!</h2>
             <p data-i18n="cta_desc">QuickBill POS v1.1.13 (Windows Installer හෝ Portable Version) දැන්ම Download කර දින 30ක් නොමිලේ අත්හදා බලන්න, නැතිනම් වැඩි විස්තර සඳහා WhatsApp හරහා සම්බන්ධ වන්න.</p>
           </div>
@@ -502,6 +512,6 @@
     <img id="lightbox-img" src="screenshots/pos-screen.jpg" alt="QuickBill POS විශාල තිර දසුන">
   </dialog>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=1.1.13"></script>
 </body>
 </html>

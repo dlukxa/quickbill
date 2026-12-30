@@ -350,7 +350,7 @@ const translations = {
     st_p1: 'See low-stock and expiring batches first thing in the morning. Edit prices and quantities inline like Excel while separating old and new batches.',
     st_t2: '⚡ 10:30 AM — Peak Rush Hour',
     st_h2: 'Bill Customers in 3 Seconds Without Queues',
-    st_p2: 'Scan barcodes or tap Drag-Drop Quick Pins for small items like toffees & ice cream. Includes Singlish search ("seeni"), Hold Bills & Retail/Wholesale switch.',
+    st_p2: 'Scan barcodes or tap Drag-Drop Quick Pins for instant billing. Use <strong>⚡ Quick Bills</strong> rush mode (`Shift`) to track multiple customers’ change side-by-side and save each as a separate printable bill. Includes Singlish search ("seeni"), Hold Bills & Retail/Wholesale switch.',
     st_t3: '💵 1:00 PM — Fast Cash & Drawer',
     st_h3: 'Zero Change Mistakes — Drawer Opens Automatically',
     st_p3: 'Tap Rs.5, 10, 20, 50, 100 or Rs.500 / Rs.1,000 / Exact to compute change, print 58mm/80mm Sinhala bills, and pop the RJ11 cash drawer.',
@@ -364,11 +364,11 @@ const translations = {
     mod_heading: 'Total Shop Control in One Unified App',
     mod_sub: 'Works in both Light & Dark Modes across Windows PC and Mobile.',
     m1_t: 'POS Billing & Drag-Drop Quick Pins',
-    m1_d: 'Retail/Wholesale pricing, Hold Bills, Custom Item (F4), Scan Multiplier (5*), Missing Items log & 2-Column Cart.',
+    m1_d: '⚡ Quick Bills (separate printable bill per group), Negative-Stock confirmation, Retail/Wholesale pricing, Hold Bills, Custom Item (F4), Scan Multiplier (5*) & 2-Column Cart.',
     m2_t: 'Smart Dashboard & Reports',
     m2_d: 'Today vs Yesterday Deep-Dive, P&L Statement, Z-Report, Peak Hours, Staff Sales, Category Intelligence & VAT Audit.',
     m3_t: 'Excel Stock & Barcode Print',
-    m3_d: 'Inline Excel editing, CSV Import/Export, Barcode Label Print, New Stock vs Correction & Stock History.',
+    m3_d: 'Inline Excel editing, Minimize Product Draft (pause & resume), CSV Import/Export, Barcode Label Print, New Stock vs Correction & Stock History.',
     m4_t: 'Invoices & Returns (Refunds)',
     m4_d: 'Search past bills, share via WhatsApp, and process Returns/Restocks cleanly.',
     m5_t: 'Customers & Credit Ledger',
@@ -404,6 +404,8 @@ const translations = {
     a4: 'No. Your products, stock, sales, and customer credit records are backed up to the cloud so you can restore everything on a new PC.',
     q5: 'Can I bill from my phone during power cuts?',
     a5: 'Yes! Your products and exact PC receipt settings sync automatically to the Mobile App. Print via Bluetooth thermal printer or share PDF receipts on WhatsApp during power cuts, and everything syncs back to your PC once power returns.',
+    q6: 'Does it run smoothly on older or low-spec PCs?',
+    a6: 'Yes! QuickBill POS uses a low-RAM SQLite WAL engine with lazy loading and indexed analytics, so even with 5,000+ products it runs smoothly without freezing on modest PCs.',
     cta_title: 'Upgrade Your Shop Today!',
     cta_desc: 'Download QuickBill POS v1.1.13 for Windows (Installer or Portable) with a 30-day free trial, or message us on WhatsApp for assistance.',
     cta_btn_exe: '⬇️ QuickBill Setup (Windows)',
@@ -462,6 +464,14 @@ renderDemoCart();
       const heroLabel = document.querySelector('[data-i18n="hero_cta_dl"]');
       if (heroLabel) {
         heroLabel.textContent = currentLang === 'en' ? translations.en.hero_cta_dl : siDefaults.hero_cta_dl;
+      }
+      const headerBadge = document.querySelector('[data-release-badge="header"]');
+      if (headerBadge) {
+        headerBadge.textContent = `POS SUITE • ${tag}`;
+      }
+      const ctaBadge = document.querySelector('[data-release-badge="cta"]');
+      if (ctaBadge) {
+        ctaBadge.textContent = `30-DAY FREE TRIAL • ${tag}`;
       }
     }
   } catch {
