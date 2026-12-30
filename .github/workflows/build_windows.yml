@@ -121,22 +121,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.12' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.12 (Windows Release)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.13' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'QuickBill POS v1.1.13 (Windows Release)' }}
           body: |
-            ## QuickBill POS Windows Desktop Release v1.1.12
+            ## QuickBill POS Windows Desktop Release v1.1.13
 
             ### ✨ What's New:
-            - **⚡ Quick Bills (කෙටි බිල්) Rush Mode**: Optional (Settings toggle) stacked multi-customer cards for fast small-item rush billing with inline Cash Given, closest Sri Lankan note chips, live Change Due, 1-tap Paid toggle, `Shift` quick-next card, USB barcode scanner support, and combined single-bill Cash save (`F12`).
-            - **Stock Increase Reason Prompt Everywhere**: Consistent *"New Stock vs. Stock Count Correction"* popup across Excel Inventory Table, Add/Edit Product, Bulk Adjustment, and POS Quick Edit.
-            - **Negative-Stock Confirmation Prompt**: Friendly per-bill confirmation showing exact projected negative stock (`0 ➔ -1`) instead of hard blocking.
-            - **Checkout Discount Breakdown & Minimize Product Draft**: Live Original Price → Discount (`%`) → Net Total breakdown in Checkout, plus 1-click **Minimize (`— තබන්න`)** & resume pill for Add/Edit Product forms.
-            - **Desktop Window Close Confirmation**: Asking before closing on `X` / `Alt+F4` / `Cmd+Q` with warnings for unsaved cart items, Quick Bills, or minimized product drafts.
-            - **Major Low-RAM / Low-CPU / Anti-Freeze Optimizations**: Capped decoded image RAM (`32 MB`), SQLite WAL tuning + 11 composite indexes, eliminated correlated subqueries & O(N²) forecasting, `.autoDispose` report/analytics providers, filtered/pushed-down Timeline queries, WAL-safe single-pass `VACUUM INTO` backups, PDF font timeout & logo caching, lazy secondary desktop tabs, and instant `limit: 1` last-bill reprint.
-            - **Bug Fixes**: Fixed Dashboard SQLite `updated_at` crash and duplicate `(Enter)` button label in Checkout.
+            - **⚡ Separate Bill Per Quick Bill Group**: Each non-empty customer group in Quick Bills (`කෙටි බිල්`) mode now saves as its own individual sequential Cash bill (`No Print`), with a clear `⚡ කෙටි බිල #N` badge in **Sales (`විකුණුම්`)** so any customer's receipt can be opened and printed individually later on demand.
+            - **Zero Duplicate/Partial Bills & Fast Batch Save**: Combined up-front stock validation across all groups before saving, single-pass provider invalidation (`skipInvalidate` + `invalidateAfterSales()`), and clean rollback of already-saved groups if an error occurs mid-save.
+            - **Includes all `v1.1.12` upgrades**: Quick Bills rush mode, stock/negative-stock prompts, checkout discount breakdown, minimize product draft, desktop window close confirmation, and major CPU/RAM/SQLite optimizations.
 
             ### 📦 Direct Downloads:
-            - **Installer (Recommended)**: `QuickBill-Setup-1.1.12.exe`
+            - **Installer (Recommended)**: `QuickBill-Setup-1.1.13.exe`
             - **Portable Archive**: `quickbill_windows_x64.zip`
           files: |
             build/windows_installer/QuickBill-Setup-*.exe

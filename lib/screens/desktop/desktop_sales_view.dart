@@ -468,13 +468,22 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                                                       color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
                                                       borderRadius: BorderRadius.circular(6),
                                                     ),
-                                                    child: const Text(
-                                                      '⚡ කෙටි බිල්',
-                                                      style: TextStyle(
-                                                        fontSize: 9.5,
-                                                        fontWeight: FontWeight.w800,
-                                                        color: Color(0xFFF59E0B),
-                                                      ),
+                                                    child: Builder(
+                                                      builder: (_) {
+                                                        final groupNum = RegExp(r'#(\d+)')
+                                                            .firstMatch(sale.notes!)
+                                                            ?.group(1);
+                                                        return Text(
+                                                          groupNum != null
+                                                              ? '⚡ කෙටි බිල #$groupNum'
+                                                              : '⚡ කෙටි බිල්',
+                                                          style: const TextStyle(
+                                                            fontSize: 9.5,
+                                                            fontWeight: FontWeight.w800,
+                                                            color: Color(0xFFF59E0B),
+                                                          ),
+                                                        );
+                                                      },
                                                     ),
                                                   ),
                                                   const SizedBox(width: 6),

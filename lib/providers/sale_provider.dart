@@ -77,6 +77,7 @@ class SaleActions {
     String? customerPhone,
     String? notes,
     bool allowNegativeStockOverride = false,
+    bool skipInvalidate = false,
   }) async {
     final billNumber = await generateBillNumber();
     final db = ref.read(databaseServiceProvider);
@@ -122,15 +123,25 @@ class SaleActions {
       cartItems,
       allowNegativeStock: allowOversell,
     );
-    
-    // Invalidate related providers
+
+    if (!skipInvalidate) {
+      invalidateAfterSales();
+    }
+
+    return sale.copyWith(id: saleId);
+  }
+
+  /// Invalidates sales, product, customer, and analytics providers once after
+  /// one or more sales have been committed (avoids N redundant catalog reloads
+  /// when saving multiple Quick Bills back-to-back).
+  void invalidateAfterSales() {
     ref.invalidate(salesProvider);
     ref.invalidate(todaySalesProvider);
     ref.invalidate(todayStatsProvider);
     ref.invalidate(productsProvider);
     ref.invalidate(lowStockProductsProvider);
     ref.invalidate(customersProvider);
-    
+
     // Invalidate report and analytics providers
     ref.invalidate(salesChartProvider);
     ref.invalidate(categorySalesProvider);
@@ -139,8 +150,6 @@ class SaleActions {
     ref.invalidate(topProductsProvider);
     ref.invalidate(topCustomersProvider);
     ref.invalidate(profitLossProvider);
-
-    return sale.copyWith(id: saleId);
   }
 
   Future<List<Sale>> getSalesByRange(DateTime start, DateTime end) async {

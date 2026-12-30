@@ -329,7 +329,7 @@ const translations = {
     hero_badge: '30-DAY FREE TRIAL • Built for Sri Lankan Shop Owners',
     hero_title: 'Your Shop Counter —<br><span class="gradient-text">At 3-Second Speed.</span>',
     hero_sub: 'Simple POS software that <strong>works 100% offline</strong> on Windows & Mobile. Includes Light & Dark Modes, 58mm/80mm Sinhala bills, Cash Drawer, Excel Inventory, GRN & Live Profit.',
-    hero_cta_dl: 'Download Windows v1.1.12',
+    hero_cta_dl: 'Download Windows v1.1.13',
     hero_cta_wa: 'WhatsApp (+94 74 013 6429)',
     hero_cta_story: 'Read the Story ↓',
     demo_bar: 'QuickBill POS • Live Mini-Demo (Click items)',
@@ -405,7 +405,7 @@ const translations = {
     q5: 'Can I bill from my phone during power cuts?',
     a5: 'Yes! Your products and exact PC receipt settings sync automatically to the Mobile App. Print via Bluetooth thermal printer or share PDF receipts on WhatsApp during power cuts, and everything syncs back to your PC once power returns.',
     cta_title: 'Upgrade Your Shop Today!',
-    cta_desc: 'Download QuickBill POS v1.1.12 for Windows (Installer or Portable) with a 30-day free trial, or message us on WhatsApp for assistance.',
+    cta_desc: 'Download QuickBill POS v1.1.13 for Windows (Installer or Portable) with a 30-day free trial, or message us on WhatsApp for assistance.',
     cta_btn_exe: '⬇️ QuickBill Setup (Windows)',
     cta_btn_wa: '💬 WhatsApp (+94 74 013 6429)',
   },
@@ -435,7 +435,7 @@ langToggleBtn?.addEventListener('click', () => {
 
 renderDemoCart();
 
-// Keep direct Windows Setup .exe link synced with latest GitHub Release (falls back to v1.1.12)
+// Keep direct Windows Setup .exe link synced with latest GitHub Release (falls back to v1.1.13)
 (async function syncLatestSetupDownload() {
   const links = document.querySelectorAll('[data-download-setup]');
   if (!links.length) return;

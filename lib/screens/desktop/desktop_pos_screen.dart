@@ -714,7 +714,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       final rushState = ref.read(rushGroupProvider);
       if (ref.read(settingsProvider).showQuickBillsMode && rushState.isModeActive) {
         if (_computeRushGroupsGrandTotal(ref.read(cartProvider)) > 0) {
-          _saveRushGroupAsSingleBill();
+          _saveRushGroupsAsSeparateBills();
           return true;
         }
         return false;
@@ -5407,7 +5407,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       onPressed: (_isRushGroupSaving ||
                               _computeRushGroupsGrandTotal(cart) <= 0)
                           ? null
-                          : () => _saveRushGroupAsSingleBill(),
+                          : () => _saveRushGroupsAsSeparateBills(),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primaryGreen,
                         foregroundColor: Colors.white,
@@ -5429,8 +5429,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                           : const Icon(Icons.check_circle_rounded, size: 17),
                       label: Text(
                         l10n.isSi
-                            ? 'කෙටි බිල් Save (No Print)'
-                            : 'Save Quick Bills (No Print)',
+                            ? 'බිල් වෙන වෙනම Save (No Print)'
+                            : 'Save Separate Bills (No Print)',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.notoSansSinhala(
@@ -5598,95 +5598,159 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     ref.read(cartProvider.notifier).state = nextItems;
   }
 
-  /// Saves all accumulated Rush Group customer entries as a single combined
-  /// Cash sale without printing a receipt.
-  Future<void> _saveRushGroupAsSingleBill({
+  /// Saves each non-empty Rush Group customer entry as its OWN separate Cash
+  /// sale (no auto-print), so any individual group's bill can be found in
+  /// Sales and reprinted later on demand.
+  Future<void> _saveRushGroupsAsSeparateBills({
     bool allowNegativeOverride = false,
   }) async {
     if (_isRushGroupSaving) return;
     ref.read(rushGroupProvider.notifier).syncActiveCart(ref.read(cartProvider));
-    final rushEntries = ref.read(rushGroupProvider).entries;
-    final combined = <CartItem>[];
-    int totalCustomers = 0;
+    final nonEmptyEntries = ref
+        .read(rushGroupProvider)
+        .entries
+        .where((e) => e.items.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.customerNumber.compareTo(b.customerNumber));
 
-    void mergeItems(List<CartItem> source) {
-      for (final item in source) {
-        final matchIdx = combined.indexWhere((existing) {
-          if (item.isQuickItem && existing.isQuickItem) {
-            return existing.customItemName == item.customItemName &&
-                existing.customItemPrice == item.customItemPrice;
+    if (nonEmptyEntries.isEmpty) return;
+
+    final settings = ref.read(settingsProvider);
+    final currentEmp = ref.read(currentEmployeeProvider).value;
+    final staffCanOversell = currentEmp != null &&
+        currentEmp.role != EmployeeRole.owner &&
+        currentEmp.rawPermissions.canSellOutOfStock;
+    bool effectiveAllowNegative = allowNegativeOverride ||
+        settings.allowNegativeStock ||
+        staffCanOversell;
+
+    // Up-front combined stock check across ALL groups before creating any sale,
+    // preventing partial saves or duplicate bills when stock is insufficient.
+    if (!effectiveAllowNegative) {
+      final liveProducts = ref.read(productsProvider).value ?? const <Product>[];
+      final liveProductMap = <int, Product>{
+        for (final p in liveProducts)
+          if (p.id != null) p.id!: p,
+      };
+      final neededByProduct = <int, double>{};
+      final sampleByProduct = <int, Product>{};
+      for (final entry in nonEmptyEntries) {
+        for (final item in entry.items) {
+          final p = item.product;
+          if (!item.isQuickItem && p != null && p.id != null && p.type == 'product') {
+            final fresh = liveProductMap[p.id!] ?? p;
+            neededByProduct[p.id!] = (neededByProduct[p.id!] ?? 0.0) + item.baseQuantity;
+            sampleByProduct[p.id!] = fresh;
           }
-          if (!item.isQuickItem && !existing.isQuickItem) {
-            return existing.product?.id == item.product?.id &&
-                existing.batchId == item.batchId &&
-                existing.selectedUnit == item.selectedUnit &&
-                existing.sellingMode == item.sellingMode &&
-                existing.customSellingPrice == item.customSellingPrice;
-          }
-          return false;
-        });
-        if (matchIdx != -1) {
-          final ex = combined[matchIdx];
-          combined[matchIdx] = ex.copyWith(
-            quantity: ex.quantity + item.quantity,
-            discount: ex.discount + item.discount,
+        }
+      }
+      final minusItems = <String>[];
+      Product? firstMinusProduct;
+      for (final mapEntry in neededByProduct.entries) {
+        final prod = sampleByProduct[mapEntry.key]!;
+        final avail = prod.trackBatches ? prod.calculatedStock : prod.stock;
+        final after = avail - mapEntry.value;
+        if (after < -0.0001) {
+          firstMinusProduct ??= prod;
+          minusItems.add(
+            '${prod.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${prod.unit}',
           );
+        }
+      }
+      if (minusItems.isNotEmpty) {
+        if (!mounted) return;
+        final canEnable =
+            currentEmp == null || currentEmp.role == EmployeeRole.owner;
+        final action = await OutOfStockPromptDialog.show(
+          context,
+          productName: firstMinusProduct?.name ?? 'Product',
+          currentStock: firstMinusProduct == null
+              ? 0
+              : (firstMinusProduct.trackBatches
+                  ? firstMinusProduct.calculatedStock
+                  : firstMinusProduct.stock),
+          unit: firstMinusProduct?.unit ?? 'pcs',
+          isSi: settings.languageCode == 'si',
+          canEnableSetting: canEnable,
+          isCheckoutContext: true,
+          affectedItemsSummary: minusItems,
+        );
+        if (action == OutOfStockPromptAction.enableAndProceed) {
+          await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+          effectiveAllowNegative = true;
+        } else if (action == OutOfStockPromptAction.allowOnce) {
+          effectiveAllowNegative = true;
         } else {
-          combined.add(item.copyWith());
+          return;
         }
       }
     }
 
-    for (final entry in rushEntries) {
-      if (entry.items.isNotEmpty) {
-        mergeItems(entry.items);
-        totalCustomers += 1;
-      }
-    }
-
-    if (combined.isEmpty) return;
-
+    if (!mounted) return;
     setState(() => _isRushGroupSaving = true);
+    final saleActions = ref.read(saleActionsProvider);
+    final createdSales = <Sale>[];
+    final savedCustomerNumbers = <int>{};
+    double grandTotal = 0.0;
+
     try {
-      final settings = ref.read(settingsProvider);
-      final taxInputs = combined
-          .map((c) => TaxInputItem(
-                productId: c.itemType == 'product' && !c.isQuickItem
-                    ? (c.product?.id ?? 0)
-                    : 0,
-                name: c.itemName,
-                quantity: c.pricingQuantity,
-                unitPrice: c.itemPrice,
-                itemDiscount: c.discount,
-                taxStatus: c.taxStatus,
-                customTaxRate: c.customTaxRate,
-              ))
-          .toList();
-      final taxBreakdown = TaxCalculator.calculate(
-        items: taxInputs,
-        defaultVatRate: settings.defaultVatRate,
-        isVatEnabled: settings.isVatEnabled,
-        pricingType: settings.vatPricingType,
-        billDiscount: 0.0,
-      );
-      final netTotal = (taxBreakdown.grandTotal * 100).round() / 100.0;
-      final saleActions = ref.read(saleActionsProvider);
-      final createdSale = await saleActions.createSale(
-        cartItems: combined,
-        total: netTotal,
-        discount: 0.0,
-        paymentMethod: 'cash',
-        notes: 'Quick Bills ($totalCustomers customers)',
-        taxableAmount: taxBreakdown.taxableAmount,
-        taxExemptAmount: taxBreakdown.exemptAmount,
-        taxZeroRatedAmount: taxBreakdown.zeroRatedAmount,
-        tax: taxBreakdown.totalVat,
-        isVatEnabled: settings.isVatEnabled,
-        vatRate: settings.defaultVatRate,
-        pricingType: settings.vatPricingType,
-        invoiceType: settings.vatInvoiceMode,
-        allowNegativeStockOverride: allowNegativeOverride,
-      );
+      for (final entry in nonEmptyEntries) {
+        final taxInputs = entry.items
+            .map((c) => TaxInputItem(
+                  productId: c.itemType == 'product' && !c.isQuickItem
+                      ? (c.product?.id ?? 0)
+                      : 0,
+                  name: c.itemName,
+                  quantity: c.pricingQuantity,
+                  unitPrice: c.itemPrice,
+                  itemDiscount: c.discount,
+                  taxStatus: c.taxStatus,
+                  customTaxRate: c.customTaxRate,
+                ))
+            .toList();
+        final taxBreakdown = TaxCalculator.calculate(
+          items: taxInputs,
+          defaultVatRate: settings.defaultVatRate,
+          isVatEnabled: settings.isVatEnabled,
+          pricingType: settings.vatPricingType,
+          billDiscount: 0.0,
+        );
+        final baseAmount = (taxBreakdown.grossSubtotal - taxBreakdown.totalDiscount)
+            .clamp(0.0, double.infinity);
+        final serviceCharge = settings.serviceChargeRate > 0
+            ? TaxCalculator.round2(baseAmount * (settings.serviceChargeRate / 100))
+            : 0.0;
+        final netTotal =
+            TaxCalculator.round2(taxBreakdown.grandTotal + serviceCharge);
+
+        final noteText = entry.hasCashGiven
+            ? 'Quick Bills #${entry.customerNumber} • Paid Rs. ${entry.cashGiven!.toStringAsFixed(0)}'
+            : 'Quick Bills #${entry.customerNumber}';
+
+        final createdSale = await saleActions.createSale(
+          cartItems: entry.items,
+          total: netTotal,
+          discount: 0.0,
+          tax: taxBreakdown.totalVat,
+          serviceCharge: serviceCharge,
+          taxableAmount: taxBreakdown.taxableAmount,
+          taxExemptAmount: taxBreakdown.exemptAmount,
+          taxZeroRatedAmount: taxBreakdown.zeroRatedAmount,
+          isVatEnabled: settings.isVatEnabled,
+          vatRate: settings.defaultVatRate,
+          pricingType: settings.vatPricingType,
+          invoiceType: settings.vatInvoiceMode,
+          paymentMethod: 'cash',
+          notes: noteText,
+          allowNegativeStockOverride: effectiveAllowNegative,
+          skipInvalidate: true,
+        );
+        createdSales.add(createdSale);
+        savedCustomerNumbers.add(entry.customerNumber);
+        grandTotal = TaxCalculator.round2(grandTotal + netTotal);
+      }
+
+      saleActions.invalidateAfterSales();
 
       if (settings.autoOpenCashDrawerOnSaleComplete ||
           settings.autoOpenCashDrawerOnCashStart) {
@@ -5700,38 +5764,67 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
       if (mounted) {
         final isSi = settings.languageCode == 'si';
-        _showBarcodeSnack(
-          isSi
-              ? '✓ කෙටි බිල් ($totalCustomers දෙනෙක්) • ${Formatters.currency(netTotal)} සටහන් විය! (#${createdSale.billNumber})'
-              : '✓ Quick Bills ($totalCustomers customers) • ${Formatters.currency(netTotal)} saved! (#${createdSale.billNumber})',
-        );
+        if (createdSales.length == 1) {
+          final groupNo = nonEmptyEntries.first.customerNumber;
+          _showBarcodeSnack(
+            isSi
+                ? '✓ කෙටි බිල #$groupNo සටහන් විය • ${Formatters.currency(grandTotal)} (#${createdSales.first.billNumber})'
+                : '✓ Quick Bill #$groupNo saved • ${Formatters.currency(grandTotal)} (#${createdSales.first.billNumber})',
+          );
+        } else {
+          _showBarcodeSnack(
+            isSi
+                ? '✓ කෙටි බිල් ${createdSales.length}ක් වෙන වෙනම Save වුණා • ${Formatters.currency(grandTotal)} (#${createdSales.first.billNumber} – #${createdSales.last.billNumber})'
+                : '✓ ${createdSales.length} separate Quick Bills saved • ${Formatters.currency(grandTotal)} (#${createdSales.first.billNumber} – #${createdSales.last.billNumber})',
+          );
+        }
       }
     } catch (e) {
+      if (createdSales.isNotEmpty) {
+        saleActions.invalidateAfterSales();
+        for (final savedNo in savedCustomerNumbers) {
+          final idx = ref
+              .read(rushGroupProvider)
+              .entries
+              .indexWhere((entry) => entry.customerNumber == savedNo);
+          if (idx != -1) {
+            final nextItems = ref
+                .read(rushGroupProvider.notifier)
+                .removeGroup(idx, ref.read(cartProvider));
+            ref.read(cartProvider.notifier).state = nextItems;
+          }
+        }
+      }
       if (mounted) {
         final msg = e.toString();
         final isOutOfStockError = msg.contains('Insufficient stock') ||
             msg.contains('Insufficient batch stock');
         if (isOutOfStockError) {
           final liveSettings = ref.read(settingsProvider);
-          final currentEmp = ref.read(currentEmployeeProvider).value;
-          final canEnable =
-              currentEmp == null || currentEmp.role == EmployeeRole.owner;
+          final emp = ref.read(currentEmployeeProvider).value;
+          final canEnable = emp == null || emp.role == EmployeeRole.owner;
+          final remainingEntries = ref
+              .read(rushGroupProvider)
+              .entries
+              .where((entry) => entry.items.isNotEmpty)
+              .toList();
           final minusItems = <String>[];
-          for (final item in combined) {
-            final p = item.product;
-            if (p != null && p.type == 'product') {
-              final avail = p.trackBatches ? p.calculatedStock : p.stock;
-              final after = avail - item.baseQuantity;
-              if (after < -0.0001) {
-                minusItems.add(
-                    '${p.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${p.unit}');
+          Product? firstProd;
+          for (final entry in remainingEntries) {
+            for (final item in entry.items) {
+              final p = item.product;
+              if (p != null && p.type == 'product') {
+                final avail = p.trackBatches ? p.calculatedStock : p.stock;
+                final after = avail - item.baseQuantity;
+                if (after < -0.0001) {
+                  firstProd ??= p;
+                  minusItems.add(
+                    '${p.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${p.unit}',
+                  );
+                }
               }
             }
           }
-          final firstProd = combined
-              .map((c) => c.product)
-              .whereType<Product>()
-              .firstOrNull;
           final action = await OutOfStockPromptDialog.show(
             context,
             productName: firstProd?.name ?? 'Product',
@@ -5749,11 +5842,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
             await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
             setState(() => _isRushGroupSaving = false);
-            await _saveRushGroupAsSingleBill(allowNegativeOverride: true);
+            await _saveRushGroupsAsSeparateBills(allowNegativeOverride: true);
             return;
           } else if (action == OutOfStockPromptAction.allowOnce && mounted) {
             setState(() => _isRushGroupSaving = false);
-            await _saveRushGroupAsSingleBill(allowNegativeOverride: true);
+            await _saveRushGroupsAsSeparateBills(allowNegativeOverride: true);
             return;
           }
         } else {
