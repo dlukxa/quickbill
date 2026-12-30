@@ -11,6 +11,7 @@ import '../../config/theme.dart';
 import '../../models/employee.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../providers/minimized_product_draft_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../services/auto_backup_service.dart';
 import '../../services/cash_drawer_service.dart';
@@ -33,6 +34,7 @@ import 'desktop_pos_screen.dart';
 import 'desktop_sales_view.dart';
 import 'desktop_settings_view.dart';
 import 'desktop_staff_access_view.dart';
+import '../stock/add_product_screen.dart';
 import 'desktop_suppliers_view.dart';
 import 'desktop_switch_account_screen.dart';
 import 'desktop_timeline_view.dart';
@@ -333,6 +335,35 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
+  Widget _buildSecondaryTab(int index) {
+    switch (index) {
+      case 1:
+        return DesktopDashboardView(onNavigateTo: _navigateTo);
+      case 2:
+        return const DesktopInventoryView();
+      case 3:
+        return const DesktopSalesView();
+      case 4:
+        return const DesktopCustomersView();
+      case 5:
+        return const DesktopSuppliersView();
+      case 6:
+        return const DesktopExpensesView();
+      case 7:
+        return const DesktopSettingsView();
+      case 8:
+        return const DesktopBatchManagementView();
+      case 9:
+        return const DesktopTimelineView();
+      case 10:
+        return DesktopAskView(onNavigateTo: _navigateTo);
+      case 11:
+        return const DesktopStaffAccessView();
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -499,21 +530,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       isSi: posL10n.isSi,
                     ),
                   Expanded(
-                    child: IndexedStack(
-                      index: selectedIndex,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        const DesktopPosScreen(),
-                        DesktopDashboardView(onNavigateTo: _navigateTo),
-                        const DesktopInventoryView(),
-                        const DesktopSalesView(),
-                        const DesktopCustomersView(),
-                        const DesktopSuppliersView(),
-                        const DesktopExpensesView(),
-                        const DesktopSettingsView(),
-                        const DesktopBatchManagementView(),
-                        const DesktopTimelineView(),
-                        DesktopAskView(onNavigateTo: _navigateTo),
-                        const DesktopStaffAccessView(),
+                        // Keep ONLY the POS tab mounted permanently for instant checkout;
+                        // pause its tickers/animations while another tab is active.
+                        Offstage(
+                          offstage: selectedIndex != 0,
+                          child: TickerMode(
+                            enabled: selectedIndex == 0,
+                            child: const DesktopPosScreen(),
+                          ),
+                        ),
+                        // Mount secondary tabs on demand & dispose them when switching away
+                        // so 11 heavy screens (charts, tables, controllers) never sit idle in RAM.
+                        if (selectedIndex != 0)
+                          Positioned.fill(
+                            child: _buildSecondaryTab(selectedIndex),
+                          ),
                       ],
                     ),
                   ),
@@ -522,8 +556,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ],
         ),
-        // Full-screen non-blocking seasonal ambient effects (ONLY active while idle!)
-        if (seasonalTheme.isActive)
+        // Full-screen non-blocking seasonal ambient effects (ONLY active while idle & animations ON!)
+        if (seasonalTheme.isActive && settings.enableAnimations)
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedOpacity(
@@ -538,6 +572,138 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               ),
             ),
           ),
+        // Minimized Add/Edit Product floating pill (1-click resume from any desktop tab)
+        Consumer(
+          builder: (context, ref, _) {
+            final draft = ref.watch(minimizedProductDraftProvider);
+            if (draft == null) return const SizedBox.shrink();
+            final isSi = posL10n.isSi;
+            return Positioned(
+              left: effectiveWidth + 16,
+              bottom: kDebugMode ? 56 : 16,
+              child: Material(
+                elevation: 8,
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.75),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          final savedDraft = draft;
+                          ref.read(minimizedProductDraftProvider.notifier).state = null;
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => AddProductScreen(
+                                product: savedDraft.editingProduct,
+                                restoreDraft: savedDraft,
+                              ),
+                            ),
+                          );
+                        },
+                        borderRadius: const BorderRadius.horizontal(
+                            left: Radius.circular(13)),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF59E0B)
+                                      .withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Icon(
+                                  Icons.inventory_2_rounded,
+                                  size: 16,
+                                  color: Color(0xFFF59E0B),
+                                ),
+                              ),
+                              const SizedBox(width: 9),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      isSi
+                                          ? 'තැබූ භාණ්ඩය (විවෘත කරන්න)'
+                                          : 'Minimized Product (Resume)',
+                                      style: GoogleFonts.notoSansSinhala(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFFF59E0B),
+                                      ),
+                                    ),
+                                    Text(
+                                      draft.displayLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.notoSansSinhala(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDark
+                                            ? Colors.white
+                                            : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                      ),
+                      Tooltip(
+                        message: isSi ? 'ඉවත් කරන්න' : 'Discard draft',
+                        child: InkWell(
+                          onTap: () => ref
+                              .read(minimizedProductDraftProvider.notifier)
+                              .state = null,
+                          borderRadius: const BorderRadius.horizontal(
+                              right: Radius.circular(13)),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 12),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: Colors.redAccent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
         // Developer-only live season preview switcher (positioned clear of POS Checkout button; hidden in release builds)
         if (kDebugMode)
           Positioned(

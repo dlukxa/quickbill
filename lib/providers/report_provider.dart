@@ -75,7 +75,7 @@ class ReportDateRange {
 }
 
 /// Provider for daily sales chart data
-final salesChartProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final salesChartProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -83,7 +83,7 @@ final salesChartProvider = FutureProvider<List<Map<String, dynamic>>>((ref) asyn
 });
 
 /// Provider for Profit & Loss summary
-final profitLossProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final profitLossProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -91,21 +91,21 @@ final profitLossProvider = FutureProvider<Map<String, dynamic>>((ref) async {
 });
 
 /// Provider for Inventory Valuation
-final inventoryAuditProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final inventoryAuditProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getInventoryAudit(branchId);
 });
 
 /// Provider for Inventory Category Breakdown
-final inventoryCategoryBreakdownProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final inventoryCategoryBreakdownProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getInventoryCategoryBreakdown(branchId);
 });
 
 /// Provider for Comprehensive Category Analytics Dashboard (Stock + Health + Sales + Profitability)
-final categoryAnalyticsDashboardProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final categoryAnalyticsDashboardProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -117,7 +117,7 @@ final categoryAnalyticsDashboardProvider = FutureProvider<List<Map<String, dynam
 });
 
 /// Family Provider for Product Drilldown in a Selected Category
-final categoryProductsDrilldownProvider = FutureProvider.family<List<Map<String, dynamic>>, String>((ref, category) async {
+final categoryProductsDrilldownProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, category) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -130,21 +130,21 @@ final categoryProductsDrilldownProvider = FutureProvider.family<List<Map<String,
 });
 
 /// Provider for Dead / Slow Moving Stock Analysis
-final deadStockAnalysisProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final deadStockAnalysisProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getDeadStockAnalysis(branchId);
 });
 
 /// Provider for Expiring Batches Risk Analysis
-final expiringStockRiskProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final expiringStockRiskProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getExpiringStockRisk(branchId);
 });
 
 /// Provider for top selling products
-final topProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final topProductsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -152,7 +152,7 @@ final topProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) asy
 });
 
 /// Provider for Today's top selling products (for Today Overview on Dashboard)
-final todayTopProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final todayTopProductsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   final now = DateTime.now();
@@ -162,7 +162,7 @@ final todayTopProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref
 });
 
 /// Provider for top customers
-final topCustomersProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final topCustomersProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -170,7 +170,7 @@ final topCustomersProvider = FutureProvider<List<Map<String, dynamic>>>((ref) as
 });
 
 /// Provider for sales by category
-final categorySalesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final categorySalesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -178,7 +178,7 @@ final categorySalesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) a
 });
 
 /// Provider for Damage and Waste Report
-final damageAndWasteProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final damageAndWasteProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -186,7 +186,7 @@ final damageAndWasteProvider = FutureProvider<List<Map<String, dynamic>>>((ref) 
 });
 
 /// Provider for Supplier Returns Report
-final supplierReturnsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final supplierReturnsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -194,14 +194,14 @@ final supplierReturnsProvider = FutureProvider<List<Map<String, dynamic>>>((ref)
 });
 
 /// Provider for expiring batches
-final expiringBatchesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final expiringBatchesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getExpiringBatches(30, branchId); // 30 day threshold
 });
 
 /// Consolidated Inventory Alerts (Low Stock + Expiry)
-final inventoryAlertsProvider = FutureProvider<List<InventoryAlert>>((ref) async {
+final inventoryAlertsProvider = FutureProvider.autoDispose<List<InventoryAlert>>((ref) async {
   final lowStockAsync = ref.watch(lowStockProductsProvider);
   final expiringAsync = ref.watch(expiringBatchesProvider);
   final dismissedAlerts = ref.watch(dismissedAlertsProvider);
@@ -249,7 +249,7 @@ final inventoryAlertsProvider = FutureProvider<List<InventoryAlert>>((ref) async
 });
 
 /// Detailed Analytics Provider (GP/NP/Margins)
-final summaryProfitabilityProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final summaryProfitabilityProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -257,7 +257,7 @@ final summaryProfitabilityProvider = FutureProvider<Map<String, dynamic>>((ref) 
 });
 
 /// Category Profitability Breakdown
-final categoryProfitabilityProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final categoryProfitabilityProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -265,7 +265,7 @@ final categoryProfitabilityProvider = FutureProvider<List<Map<String, dynamic>>>
 });
 
 /// Top Profitable Products (By Contribution Margin)
-final topProfitableProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final topProfitableProductsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -273,7 +273,7 @@ final topProfitableProductsProvider = FutureProvider<List<Map<String, dynamic>>>
 });
 
 /// Operating Expenses Summary
-final operatingExpensesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final operatingExpensesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -281,7 +281,7 @@ final operatingExpensesProvider = FutureProvider<List<Map<String, dynamic>>>((re
 });
 
 /// Profitability Trends (Revenue vs COGS vs Expenses)
-final profitabilityTrendsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final profitabilityTrendsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -289,7 +289,7 @@ final profitabilityTrendsProvider = FutureProvider<List<Map<String, dynamic>>>((
 });
 
 /// Provider for refund records
-final refundsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final refundsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -307,7 +307,7 @@ final refundsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
 });
 
 /// Provider for employee performance
-final employeePerformanceProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final employeePerformanceProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -315,7 +315,7 @@ final employeePerformanceProvider = FutureProvider<List<Map<String, dynamic>>>((
 });
 
 /// Peak Hours heatmap data (day-of-week × hour)
-final peakHoursProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final peakHoursProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -323,14 +323,14 @@ final peakHoursProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async
 });
 
 /// Shopkeeper Dashboard Pulse (drawer cash, today expenses, receivables, payables, stock alerts, 7-day sales)
-final shopDashboardPulseProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final shopDashboardPulseProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
   return await DatabaseService.instance.getShopDashboardPulse(branchId);
 });
 
 /// Payment breakdown + credit collections for the active reporting date range
-final paymentBreakdownProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final paymentBreakdownProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final range = ref.watch(reportDateRangeProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -344,7 +344,7 @@ final selectedDashboardDateProvider = StateProvider<DateTime>((ref) {
 });
 
 /// Comprehensive single-day analytics (Today vs Yesterday, Same-Time, Movers, Discounts)
-final dailyDeepDiveProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final dailyDeepDiveProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final selectedDate = ref.watch(selectedDashboardDateProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);
@@ -352,7 +352,7 @@ final dailyDeepDiveProvider = FutureProvider<Map<String, dynamic>>((ref) async {
 });
 
 /// Day-by-day breakdown table for the last [days] days ending on selectedDashboardDateProvider
-final dayByDayBreakdownProvider = FutureProvider.family<List<Map<String, dynamic>>, int>((ref, days) async {
+final dayByDayBreakdownProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, int>((ref, days) async {
   final selectedDate = ref.watch(selectedDashboardDateProvider);
   final isConsolidated = ref.watch(isConsolidatedProvider);
   final branchId = isConsolidated ? 0 : (ref.watch(branchProvider).selectedBranch?.id ?? 1);

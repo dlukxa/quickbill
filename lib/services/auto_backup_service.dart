@@ -15,7 +15,7 @@ class AutoBackupService {
   static final AutoBackupService instance = AutoBackupService._();
 
   static const String _prefLastAutoBackupDate = 'last_auto_daily_backup_date';
-  static const int maxRetainedDays = 14;
+  static const int maxRetainedDays = 7;
 
   /// Runs silently in the background on desktop startup.
   /// Returns the created backup file path if a new backup was written today,
@@ -45,7 +45,14 @@ class AutoBackupService {
       }
 
       final targetPath = p.join(backupDir.path, 'quickbill_backup_$todayKey.db');
-      await dbFile.copy(targetPath);
+      final targetFile = File(targetPath);
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      // Use WAL-safe VACUUM INTO so uncheckpointed -wal pages are included
+      // and the backup file is compacted for minimal disk usage.
+      final escapedPath = targetPath.replaceAll("'", "''");
+      await db.execute("VACUUM INTO '$escapedPath'");
       await prefs.setString(_prefLastAutoBackupDate, todayKey);
 
       await _pruneOldBackups(backupDir, keepCount: maxRetainedDays);

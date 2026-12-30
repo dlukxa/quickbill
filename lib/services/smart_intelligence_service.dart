@@ -564,7 +564,10 @@ class SmartIntelligenceService {
 
   Future<SecurityWatchdogSummary> getWatchdogSummary(int branchId) async {
     final now = DateTime.now();
-    final todayPrefix = DateFormat('yyyy-MM-dd').format(now);
+    final todayStartIso =
+        DateTime(now.year, now.month, now.day).toIso8601String();
+    final tomorrowStartIso =
+        DateTime(now.year, now.month, now.day + 1).toIso8601String();
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_watchdogKey(branchId, now));
 
@@ -598,9 +601,10 @@ class SmartIntelligenceService {
         FROM sales
         WHERE branch_id = ?
           AND deleted = 0
-          AND created_at LIKE ?
+          AND created_at >= ?
+          AND created_at < ?
           AND (discount >= 500 OR (total + discount > 0 AND (discount / (total + discount)) >= 0.15))
-      ''', [branchId, '$todayPrefix%']);
+      ''', [branchId, todayStartIso, tomorrowStartIso]);
       if (discRows.isNotEmpty) {
         highDiscBills = (discRows.first['cnt'] as num?)?.toInt() ?? 0;
         highDiscTotal = (discRows.first['total_disc'] as num?)?.toDouble() ?? 0.0;
@@ -616,8 +620,9 @@ class SmartIntelligenceService {
         FROM sales_returns
         WHERE branch_id = ?
           AND deleted = 0
-          AND created_at LIKE ?
-      ''', [branchId, '$todayPrefix%']);
+          AND created_at >= ?
+          AND created_at < ?
+      ''', [branchId, todayStartIso, tomorrowStartIso]);
       if (retRows.isNotEmpty) {
         returnsCount = (retRows.first['cnt'] as num?)?.toInt() ?? 0;
         returnsTotal = (retRows.first['total_ref'] as num?)?.toDouble() ?? 0.0;
@@ -663,25 +668,30 @@ class SmartIntelligenceService {
   Future<List<ExpiryClearanceAdvice>> getExpiryClearanceAdvices(
     int branchId, {
     int windowDays = 14,
+    Map<int, double>? precomputedVelocityMap,
   }) async {
     final db = await DatabaseService.instance.database;
     final now = DateTime.now();
     final cutoffIso = now.add(Duration(days: windowDays)).toIso8601String();
-    final since30Iso = now.subtract(const Duration(days: 30)).toIso8601String();
 
-    // 30-day velocity map
-    final velRows = await db.rawQuery('''
-      SELECT si.product_id, COALESCE(SUM(si.quantity), 0) AS qty
-      FROM sale_items si
-      INNER JOIN sales s ON s.id = si.sale_id
-      WHERE s.branch_id = ? AND s.deleted = 0 AND s.created_at >= ?
-      GROUP BY si.product_id
-    ''', [branchId, since30Iso]);
-    final Map<int, double> velMap = {};
-    for (final r in velRows) {
-      final pid = r['product_id'] as int?;
-      if (pid != null) {
-        velMap[pid] = ((r['qty'] as num?)?.toDouble() ?? 0.0) / 30.0;
+    final Map<int, double> velMap;
+    if (precomputedVelocityMap != null) {
+      velMap = precomputedVelocityMap;
+    } else {
+      final since30Iso = now.subtract(const Duration(days: 30)).toIso8601String();
+      final velRows = await db.rawQuery('''
+        SELECT si.product_id, COALESCE(SUM(si.quantity), 0) AS qty
+        FROM sale_items si
+        INNER JOIN sales s ON s.id = si.sale_id
+        WHERE s.branch_id = ? AND s.deleted = 0 AND s.created_at >= ?
+        GROUP BY si.product_id
+      ''', [branchId, since30Iso]);
+      velMap = {};
+      for (final r in velRows) {
+        final pid = r['product_id'] as int?;
+        if (pid != null) {
+          velMap[pid] = ((r['qty'] as num?)?.toDouble() ?? 0.0) / 30.0;
+        }
       }
     }
 
@@ -782,10 +792,21 @@ class SmartIntelligenceService {
         c.name,
         c.phone,
         c.total_debt AS balance,
-        (SELECT MAX(cp.payment_date) FROM customer_payments cp WHERE cp.customer_id = c.id) AS last_payment_at,
-        (SELECT MIN(s.created_at) FROM sales s WHERE s.customer_id = c.id AND s.payment_method = 'credit' AND s.deleted = 0) AS oldest_credit_at,
-        (SELECT MAX(s.created_at) FROM sales s WHERE s.customer_id = c.id AND s.payment_method = 'credit' AND s.deleted = 0) AS latest_credit_at
+        cp.last_payment_at,
+        cs.oldest_credit_at,
+        cs.latest_credit_at
       FROM customers c
+      LEFT JOIN (
+        SELECT customer_id, MAX(payment_date) AS last_payment_at
+        FROM customer_payments
+        GROUP BY customer_id
+      ) cp ON cp.customer_id = c.id
+      LEFT JOIN (
+        SELECT customer_id, MIN(created_at) AS oldest_credit_at, MAX(created_at) AS latest_credit_at
+        FROM sales
+        WHERE payment_method = 'credit' AND deleted = 0
+        GROUP BY customer_id
+      ) cs ON cs.customer_id = c.id
       WHERE c.branch_id = ?
         AND c.deleted = 0
         AND c.total_debt > 0
@@ -861,26 +882,35 @@ class SmartIntelligenceService {
   Future<SmartDashboardBundle> loadDashboardBundle(int branchId) async {
     final db = await DatabaseService.instance.database;
     final now = DateTime.now();
-    final todayPrefix = DateFormat('yyyy-MM-dd').format(now);
-    final yesterdayPrefix =
-        DateFormat('yyyy-MM-dd').format(now.subtract(const Duration(days: 1)));
+    final todayStartIso =
+        DateTime(now.year, now.month, now.day).toIso8601String();
+    final yesterdayStartIso =
+        DateTime(now.year, now.month, now.day - 1).toIso8601String();
+    final tomorrowStartIso =
+        DateTime(now.year, now.month, now.day + 1).toIso8601String();
     final last7Iso = now.subtract(const Duration(days: 7)).toIso8601String();
 
-    // Run independent smart modules in parallel for fast load
+    // Run independent smart modules in parallel for fast load.
+    // Reuse 30-day velocity computed inside runout predictions for expiry advice.
     final runoutFuture = getStockRunoutPredictions(branchId);
-    final expiryFuture = getExpiryClearanceAdvices(branchId);
     final watchdogFuture = getWatchdogSummary(branchId);
     final creditMapFuture = getCustomerCreditRisks(branchId);
 
-    // Today vs yesterday revenue
+    // Today vs yesterday revenue (index-friendly range bounds)
     final revRows = await db.rawQuery('''
       SELECT
-        COALESCE(SUM(CASE WHEN created_at LIKE ? THEN total ELSE 0 END), 0) AS today_rev,
-        COALESCE(SUM(CASE WHEN created_at LIKE ? THEN total ELSE 0 END), 0) AS yest_rev
+        COALESCE(SUM(CASE WHEN created_at >= ? THEN total ELSE 0 END), 0) AS today_rev,
+        COALESCE(SUM(CASE WHEN created_at < ? THEN total ELSE 0 END), 0) AS yest_rev
       FROM sales
       WHERE branch_id = ? AND deleted = 0
-        AND (created_at LIKE ? OR created_at LIKE ?)
-    ''', ['$todayPrefix%', '$yesterdayPrefix%', branchId, '$todayPrefix%', '$yesterdayPrefix%']);
+        AND created_at >= ? AND created_at < ?
+    ''', [
+      todayStartIso,
+      todayStartIso,
+      branchId,
+      yesterdayStartIso,
+      tomorrowStartIso,
+    ]);
 
     final todayRev = (revRows.first['today_rev'] as num?)?.toDouble() ?? 0.0;
     final yestRev = (revRows.first['yest_rev'] as num?)?.toDouble() ?? 0.0;
@@ -930,7 +960,14 @@ class SmartIntelligenceService {
     } catch (_) {}
 
     final runout = await runoutFuture;
-    final expiry = await expiryFuture;
+    final sharedVelocityMap = {
+      for (final r in runout) r.productId: r.dailyVelocity,
+    };
+    final expiry = await getExpiryClearanceAdvices(
+      branchId,
+      precomputedVelocityMap:
+          sharedVelocityMap.isNotEmpty ? sharedVelocityMap : null,
+    );
     final watchdog = await watchdogFuture;
     final creditMap = await creditMapFuture;
 

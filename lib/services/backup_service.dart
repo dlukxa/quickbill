@@ -14,7 +14,7 @@ import '../main.dart' as import_main;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'sync_service.dart';
 
-final latestCloudBackupProvider = FutureProvider<Map<String, dynamic>?>((ref) async {
+final latestCloudBackupProvider = FutureProvider.autoDispose<Map<String, dynamic>?>((ref) async {
   try {
     final backups = await BackupService.instance.getCloudBackups();
     if (backups.isNotEmpty) {
@@ -26,7 +26,7 @@ final latestCloudBackupProvider = FutureProvider<Map<String, dynamic>?>((ref) as
   return null;
 });
 
-final cloudBackupsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final cloudBackupsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   try {
     return await BackupService.instance.getCloudBackups();
   } catch (e) {
@@ -35,7 +35,7 @@ final cloudBackupsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) as
   }
 });
 
-final localBackupsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final localBackupsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   try {
     return await BackupService.instance.getLocalBackupHistory();
   } catch (e) {
@@ -48,6 +48,8 @@ class BackupService {
   static final BackupService instance = BackupService._internal();
 
   BackupService._internal();
+
+  String _sqlEscapePath(String path) => path.replaceAll("'", "''");
 
   Future<bool> _hasInternetAccess() async {
     try {
@@ -78,15 +80,19 @@ class BackupService {
       final backupPath = join(backupsDir.path, backupFileName);
 
       final db = await DatabaseService.instance.database;
-      await db.execute("VACUUM INTO '$backupPath'");
+      await db.execute("VACUUM INTO '${_sqlEscapePath(backupPath)}'");
 
-      // Clean up old snapshots if count exceeds 15
-      final files = backupsDir.listSync().whereType<File>().toList();
-      if (files.length > 15) {
-        files.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
-        for (var i = 0; i < files.length - 15; i++) {
+      // Clean up old snapshots if count exceeds 8 (async I/O to avoid UI stalls)
+      final entities = await backupsDir.list().toList();
+      final files = entities.whereType<File>().toList();
+      if (files.length > 8) {
+        final entries = await Future.wait(
+          files.map((f) async => (file: f, modified: (await f.stat()).modified)),
+        );
+        entries.sort((a, b) => a.modified.compareTo(b.modified));
+        for (var i = 0; i < entries.length - 8; i++) {
           try {
-            await files[i].delete();
+            await entries[i].file.delete();
           } catch (_) {}
         }
       }
@@ -125,19 +131,21 @@ class BackupService {
   Future<List<Map<String, dynamic>>> getLocalBackupHistory() async {
     try {
       final backupsDir = await _getBackupsDirectory();
-      final files = backupsDir.listSync().whereType<File>().where((f) => f.path.endsWith('.db')).toList();
+      final entities = await backupsDir.list().toList();
+      final files = entities.whereType<File>().where((f) => f.path.endsWith('.db')).toList();
 
-      final List<Map<String, dynamic>> results = [];
-      for (final f in files) {
-        final stat = f.statSync();
-        results.add({
-          'name': basename(f.path),
-          'path': f.path,
-          'size': stat.size,
-          'created': stat.modified,
-          'file': f,
-        });
-      }
+      final results = await Future.wait(
+        files.map((f) async {
+          final stat = await f.stat();
+          return <String, dynamic>{
+            'name': basename(f.path),
+            'path': f.path,
+            'size': stat.size,
+            'created': stat.modified,
+            'file': f,
+          };
+        }),
+      );
 
       results.sort((a, b) => (b['created'] as DateTime).compareTo(a['created'] as DateTime));
       return results;
@@ -170,12 +178,19 @@ class BackupService {
       
       final tempDir = Directory.systemTemp;
       final tempPath = join(tempDir.path, backupFileName);
-      
-      final db = await DatabaseService.instance.database;
-      await db.execute("VACUUM INTO '$tempPath'");
-      
-      // Also preserve in local persistent backups
-      await createLocalSnapshot(prefix: 'manual');
+      final tempFile = File(tempPath);
+
+      // Run VACUUM INTO once (saves CPU/IO vs double vacuum) and reuse the snapshot
+      final snapshot = await createLocalSnapshot(prefix: 'manual');
+      if (snapshot != null && await snapshot.exists()) {
+        await snapshot.copy(tempPath);
+      } else {
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+        final db = await DatabaseService.instance.database;
+        await db.execute("VACUUM INTO '${_sqlEscapePath(tempPath)}'");
+      }
 
       final xFile = XFile(tempPath);
       
@@ -312,21 +327,24 @@ class BackupService {
           .child('backups');
       final listResult = await storageRef.listAll();
       
-      final List<Map<String, dynamic>> backups = [];
-      for (var item in listResult.items) {
-        try {
-          final metadata = await item.getMetadata();
-          backups.add({
-            'name': item.name,
-            'path': item.fullPath,
-            'size': metadata.size ?? 0,
-            'created': metadata.timeCreated ?? DateTime.now(),
-            'ref': item,
-          });
-        } catch (e) {
-          debugPrint('Error getting metadata for backup ${item.name}: $e');
-        }
-      }
+      final fetched = await Future.wait(
+        listResult.items.map((item) async {
+          try {
+            final metadata = await item.getMetadata();
+            return <String, dynamic>{
+              'name': item.name,
+              'path': item.fullPath,
+              'size': metadata.size ?? 0,
+              'created': metadata.timeCreated ?? DateTime.now(),
+              'ref': item,
+            };
+          } catch (e) {
+            debugPrint('Error getting metadata for backup ${item.name}: $e');
+            return null;
+          }
+        }),
+      );
+      final backups = fetched.whereType<Map<String, dynamic>>().toList();
       backups.sort((a, b) => (b['created'] as DateTime).compareTo(a['created'] as DateTime));
       return backups;
     } catch (e) {

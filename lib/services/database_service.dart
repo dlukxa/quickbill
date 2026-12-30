@@ -324,8 +324,19 @@ class DatabaseService {
       onConfigure: (db) async {
         try {
           await db.rawQuery('PRAGMA journal_mode=WAL;');
+          // WAL-safe low-RAM & anti-freeze tuning for low-end shop PCs:
+          // - synchronous=NORMAL: 5-10x faster disk commits without fsync UI stalls
+          // - busy_timeout=5000: avoids transient lock errors during background sync
+          // - cache_size=-4000: caps SQLite RAM cache at ~4 MB
+          // - temp_store=FILE: uses disk storage for ORDER BY / GROUP BY temp tables instead of RAM
+          // - wal_autocheckpoint=500: keeps WAL compact on disk
+          await db.execute('PRAGMA synchronous = NORMAL;');
+          await db.execute('PRAGMA busy_timeout = 5000;');
+          await db.execute('PRAGMA cache_size = -4000;');
+          await db.execute('PRAGMA temp_store = FILE;');
+          await db.execute('PRAGMA wal_autocheckpoint = 500;');
         } catch (e) {
-          debugPrint('DatabaseService: Failed to enable WAL mode: $e');
+          debugPrint('DatabaseService: Failed to configure SQLite PRAGMAs: $e');
         }
         // Enable Foreign Key enforcement — SQLite does NOT enforce them by default.
         // Skip during an active schema upgrade (0 < user_version < _databaseVersion)
@@ -363,6 +374,34 @@ class DatabaseService {
 
         // Self-healing check: ensure all expected table columns exist
         await _ensureSchemaIntegrity(db);
+
+        // Ensure composite indexes for fast disk-backed queries on large catalogs/histories
+        try {
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_products_branch_deleted ON products(branch_id, deleted)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_sales_branch_deleted_created ON sales(branch_id, deleted, created_at DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_sale_items_product_id ON sale_items(product_id)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_stock_history_created ON stock_history(created_at DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_expenses_branch_date ON expenses(branch_id, date DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_product_batches_prod_del_stock ON product_batches(product_id, deleted, stock)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_sales_returns_branch_date ON sales_returns(branch_id, return_date DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_customer_payments_cust_date ON customer_payments(customer_id, payment_date DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_purchases_branch_deleted_date ON purchases(branch_id, deleted, date DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_batch_stock_history_branch_created ON batch_stock_history(branch_id, created_at DESC)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_price_history_branch_deleted_created ON price_history(branch_id, deleted, created_at DESC)');
+        } catch (e) {
+          debugPrint('⚠️ Composite index creation notice: $e');
+        }
 
         // Fix SQLite Foreign Key constraint for services (which use product_id = 999999999)
         try {
@@ -2531,9 +2570,14 @@ class DatabaseService {
   Future<List<Product>> getAllProducts(int branchId) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.rawQuery('''
-      SELECT p.*, 
-             COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) AS total_stock
+      SELECT p.*, COALESCE(b.total_stock, 0.0) AS total_stock
       FROM products p
+      LEFT JOIN (
+        SELECT product_id, SUM(stock) AS total_stock
+        FROM product_batches
+        WHERE deleted = 0
+        GROUP BY product_id
+      ) b ON b.product_id = p.id
       WHERE p.branch_id = ? AND p.deleted = 0
       ORDER BY p.name ASC
     ''', [branchId]);
@@ -3562,19 +3606,26 @@ class DatabaseService {
     });
   }
 
-  Future<List<Sale>> getAllSales(int branchId) async {
+  Future<List<Sale>> getAllSales(
+    int branchId, {
+    int? limit,
+    bool includeItems = true,
+  }) async {
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'sales',
       where: '(branch_id = ? OR ? = 0) AND deleted = ?',
       whereArgs: [branchId, branchId, 0],
       orderBy: 'created_at DESC',
+      limit: limit,
     );
-    return await _attachItemsToSales(maps);
+    return await _attachItemsToSales(maps, includeItems: includeItems);
   }
 
   Future<List<Sale>> _attachItemsToSales(
-      List<Map<String, dynamic>> maps) async {
+    List<Map<String, dynamic>> maps, {
+    bool includeItems = true,
+  }) async {
     if (maps.isEmpty) return [];
 
     final db = await database;
@@ -3583,36 +3634,56 @@ class DatabaseService {
 
     if (saleIds.isEmpty) return sales;
 
-    // Fetch employee names (cashiers) for these sales
+    // Fetch employee names (cashiers) for these sales in safe chunks (<999 bind vars)
     final employeeIds =
         sales.map((s) => s.employeeId).whereType<int>().toSet().toList();
     final Map<int, String> employeeNames = {};
     if (employeeIds.isNotEmpty) {
-      final empPlaceholders = List.filled(employeeIds.length, '?').join(',');
-      final empMaps = await db.query(
-        'employees',
-        columns: ['id', 'name'],
-        where: 'id IN ($empPlaceholders)',
-        whereArgs: employeeIds,
-      );
-      for (var emp in empMaps) {
-        employeeNames[emp['id'] as int] = emp['name'] as String;
+      const chunkSize = 500;
+      for (var i = 0; i < employeeIds.length; i += chunkSize) {
+        final chunk = employeeIds.sublist(
+          i,
+          i + chunkSize > employeeIds.length ? employeeIds.length : i + chunkSize,
+        );
+        final empPlaceholders = List.filled(chunk.length, '?').join(',');
+        final empMaps = await db.query(
+          'employees',
+          columns: ['id', 'name'],
+          where: 'id IN ($empPlaceholders)',
+          whereArgs: chunk,
+        );
+        for (var emp in empMaps) {
+          employeeNames[emp['id'] as int] = emp['name'] as String;
+        }
       }
     }
 
-    // Use IN clause for efficiency (fetch all items for all sales in one go)
-    final placeholders = List.filled(saleIds.length, '?').join(',');
-    final itemMaps = await db.query(
-      'sale_items',
-      where: 'sale_id IN ($placeholders)',
-      whereArgs: saleIds,
-    );
+    if (!includeItems) {
+      return sales
+          .map((s) => s.copyWith(
+                cashierName: employeeNames[s.employeeId],
+              ))
+          .toList();
+    }
 
-    // Group items by sale_id
+    // Fetch items in safe chunks of 500 so IN (...) never exceeds SQLite's 999 bind-variable limit
     final Map<int, List<SaleItem>> itemsBySaleId = {};
-    for (var map in itemMaps) {
-      final item = SaleItem.fromMap(map);
-      itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
+    const chunkSize = 500;
+    for (var i = 0; i < saleIds.length; i += chunkSize) {
+      final chunk = saleIds.sublist(
+        i,
+        i + chunkSize > saleIds.length ? saleIds.length : i + chunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final itemMaps = await db.query(
+        'sale_items',
+        where: 'sale_id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      for (var map in itemMaps) {
+        final item = SaleItem.fromMap(map);
+        itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
+      }
     }
 
     // Attach items and cashier to sales
@@ -3828,11 +3899,17 @@ class DatabaseService {
     ''', [branchId, branchId, startOfDay]);
 
     // 3c. Today's voided/deleted sales count
-    final voidedResult = await db.rawQuery('''
-      SELECT COUNT(*) as voided_count
-      FROM sales
-      WHERE (branch_id = ? OR ? = 0) AND deleted = 1 AND (created_at >= ? OR updated_at >= ?)
-    ''', [branchId, branchId, startOfDay, startOfDay]);
+    int voidedCount = 0;
+    try {
+      final voidedResult = await db.rawQuery('''
+        SELECT COUNT(*) as voided_count
+        FROM sales
+        WHERE (branch_id = ? OR ? = 0) AND deleted = 1 AND created_at >= ?
+      ''', [branchId, branchId, startOfDay]);
+      voidedCount = (voidedResult.first['voided_count'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      voidedCount = 0;
+    }
 
     // 3d. Today's expenses total
     double todayExpenses = 0.0;
@@ -3876,8 +3953,6 @@ class DatabaseService {
         (refundsResult.first['total_refunds'] as num?)?.toDouble() ?? 0.0;
     final int refundCount =
         (refundsResult.first['refund_count'] as num?)?.toInt() ?? 0;
-    final int voidedCount =
-        (voidedResult.first['voided_count'] as num?)?.toInt() ?? 0;
     double cashSales = 0.0;
     double cardSales = 0.0;
     double creditSales = 0.0;
@@ -4538,6 +4613,34 @@ class DatabaseService {
           'CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC', // FEFO - NULLs last
     );
     return List.generate(maps.length, (i) => ProductBatch.fromMap(maps[i]));
+  }
+
+  /// Bulk fetch batches for multiple products in chunked SQLite queries (eliminates N+1 lag).
+  Future<Map<int, List<ProductBatch>>> getBatchesForProducts(
+      List<int> productIds) async {
+    final result = <int, List<ProductBatch>>{};
+    if (productIds.isEmpty) return result;
+    final db = await database;
+    const chunkSize = 500;
+    for (var i = 0; i < productIds.length; i += chunkSize) {
+      final chunk = productIds.sublist(
+        i,
+        i + chunkSize > productIds.length ? productIds.length : i + chunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final maps = await db.query(
+        'product_batches',
+        where: 'product_id IN ($placeholders) AND deleted = ?',
+        whereArgs: [...chunk, 0],
+        orderBy:
+            'CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC',
+      );
+      for (final m in maps) {
+        final batch = ProductBatch.fromMap(m);
+        result.putIfAbsent(batch.productId, () => []).add(batch);
+      }
+    }
+    return result;
   }
 
   /// Get batches with available stock for a product (sorted by expiry)
@@ -5692,19 +5795,31 @@ class DatabaseService {
     final result = await db.rawQuery('''
       SELECT 
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 THEN COALESCE(bs.batch_priced_retail, 0.0) + COALESCE(bs.batch_unpriced_retail_qty, 0.0) * p.price
                  ELSE p.stock * p.price
             END) as retail_value,
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 THEN COALESCE(bs.batch_priced_cost, 0.0) + COALESCE(bs.batch_unpriced_cost_qty, 0.0) * COALESCE(p.cost_price, 0.0)
                  ELSE p.stock * COALESCE(p.cost_price, 0.0)
             END) as cost_value,
         COUNT(*) as product_count,
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
+                 THEN COALESCE(bs.batch_stock, 0.0)
                  ELSE p.stock 
             END) as total_units
       FROM products p
+      LEFT JOIN (
+        SELECT
+          b.product_id,
+          SUM(b.stock) as batch_stock,
+          SUM(CASE WHEN b.selling_price IS NOT NULL THEN b.stock * b.selling_price ELSE 0.0 END) as batch_priced_retail,
+          SUM(CASE WHEN b.selling_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_retail_qty,
+          SUM(CASE WHEN b.purchase_price IS NOT NULL THEN b.stock * b.purchase_price ELSE 0.0 END) as batch_priced_cost,
+          SUM(CASE WHEN b.purchase_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_cost_qty
+        FROM product_batches b
+        WHERE b.deleted = 0
+        GROUP BY b.product_id
+      ) bs ON bs.product_id = p.id
       WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
     ''', [branchId, branchId]);
 
@@ -5728,18 +5843,30 @@ class DatabaseService {
         COALESCE(NULLIF(p.category, ''), 'General') as category,
         COUNT(p.id) as product_count,
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
+                 THEN COALESCE(bs.batch_stock, 0.0)
                  ELSE p.stock 
             END) as total_units,
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 THEN COALESCE(bs.batch_priced_retail, 0.0) + COALESCE(bs.batch_unpriced_retail_qty, 0.0) * p.price
                  ELSE p.stock * p.price
             END) as retail_value,
         SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+                 THEN COALESCE(bs.batch_priced_cost, 0.0) + COALESCE(bs.batch_unpriced_cost_qty, 0.0) * COALESCE(p.cost_price, 0.0)
                  ELSE p.stock * COALESCE(p.cost_price, 0.0)
             END) as cost_value
       FROM products p
+      LEFT JOIN (
+        SELECT
+          b.product_id,
+          SUM(b.stock) as batch_stock,
+          SUM(CASE WHEN b.selling_price IS NOT NULL THEN b.stock * b.selling_price ELSE 0.0 END) as batch_priced_retail,
+          SUM(CASE WHEN b.selling_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_retail_qty,
+          SUM(CASE WHEN b.purchase_price IS NOT NULL THEN b.stock * b.purchase_price ELSE 0.0 END) as batch_priced_cost,
+          SUM(CASE WHEN b.purchase_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_cost_qty
+        FROM product_batches b
+        WHERE b.deleted = 0
+        GROUP BY b.product_id
+      ) bs ON bs.product_id = p.id
       WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
       GROUP BY category
       ORDER BY retail_value DESC
@@ -5779,40 +5906,48 @@ class DatabaseService {
         (endDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59, 999))
             .toIso8601String();
 
-    // 1. Inventory & Health metrics per category
+    // 1. Inventory & Health metrics per category (single-pass grouped LEFT JOIN)
     final invRows = await db.rawQuery('''
-      SELECT 
-        COALESCE(NULLIF(p.category, ''), 'General') as category,
-        COUNT(p.id) as product_count,
-        SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                 ELSE p.stock 
-            END) as total_units,
-        SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.selling_price, p.price)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
-                 ELSE p.stock * p.price
-            END) as retail_value,
-        SUM(CASE WHEN p.track_batches = 1 
-                 THEN COALESCE((SELECT SUM(b.stock * COALESCE(b.purchase_price, p.cost_price, 0.0)) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
-                 ELSE p.stock * COALESCE(p.cost_price, 0.0)
-            END) as cost_value,
-        SUM(CASE WHEN (CASE WHEN p.track_batches = 1 
-                            THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                            ELSE p.stock 
-                       END) <= 0 THEN 1 ELSE 0 END) as out_of_stock_count,
-        SUM(CASE WHEN (CASE WHEN p.track_batches = 1 
-                            THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                            ELSE p.stock 
-                       END) > 0 AND (CASE WHEN p.track_batches = 1 
-                                          THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                                          ELSE p.stock 
-                                     END) <= p.min_stock THEN 1 ELSE 0 END) as low_stock_count,
-        SUM(CASE WHEN (CASE WHEN p.track_batches = 1 
-                            THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                            ELSE p.stock 
-                       END) > p.min_stock THEN 1 ELSE 0 END) as healthy_stock_count
-      FROM products p
-      WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
+      SELECT
+        category,
+        COUNT(*) as product_count,
+        SUM(eff_stock) as total_units,
+        SUM(retail_val) as retail_value,
+        SUM(cost_val) as cost_value,
+        SUM(CASE WHEN eff_stock <= 0 THEN 1 ELSE 0 END) as out_of_stock_count,
+        SUM(CASE WHEN eff_stock > 0 AND eff_stock <= min_stock THEN 1 ELSE 0 END) as low_stock_count,
+        SUM(CASE WHEN eff_stock > min_stock THEN 1 ELSE 0 END) as healthy_stock_count
+      FROM (
+        SELECT
+          COALESCE(NULLIF(p.category, ''), 'General') as category,
+          p.min_stock,
+          CASE WHEN p.track_batches = 1
+               THEN COALESCE(bs.batch_stock, 0.0)
+               ELSE p.stock
+          END as eff_stock,
+          CASE WHEN p.track_batches = 1
+               THEN COALESCE(bs.batch_priced_retail, 0.0) + COALESCE(bs.batch_unpriced_retail_qty, 0.0) * p.price
+               ELSE p.stock * p.price
+          END as retail_val,
+          CASE WHEN p.track_batches = 1
+               THEN COALESCE(bs.batch_priced_cost, 0.0) + COALESCE(bs.batch_unpriced_cost_qty, 0.0) * COALESCE(p.cost_price, 0.0)
+               ELSE p.stock * COALESCE(p.cost_price, 0.0)
+          END as cost_val
+        FROM products p
+        LEFT JOIN (
+          SELECT
+            b.product_id,
+            SUM(b.stock) as batch_stock,
+            SUM(CASE WHEN b.selling_price IS NOT NULL THEN b.stock * b.selling_price ELSE 0.0 END) as batch_priced_retail,
+            SUM(CASE WHEN b.selling_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_retail_qty,
+            SUM(CASE WHEN b.purchase_price IS NOT NULL THEN b.stock * b.purchase_price ELSE 0.0 END) as batch_priced_cost,
+            SUM(CASE WHEN b.purchase_price IS NULL THEN b.stock ELSE 0.0 END) as batch_unpriced_cost_qty
+          FROM product_batches b
+          WHERE b.deleted = 0
+          GROUP BY b.product_id
+        ) bs ON bs.product_id = p.id
+        WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
+      )
       GROUP BY category
       ORDER BY retail_value DESC
     ''', [branchId, branchId]);
@@ -5910,30 +6045,33 @@ class DatabaseService {
         COALESCE(p.cost_price, 0.0) as cost_price,
         p.min_stock,
         (CASE WHEN p.track_batches = 1 
-              THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
+              THEN COALESCE(bs.batch_stock, 0.0) 
               ELSE p.stock 
          END) as current_stock,
-        (SELECT COALESCE(SUM(si.quantity), 0.0) 
-         FROM sale_items si 
-         JOIN sales s ON si.sale_id = s.id 
-         WHERE si.product_id = p.id AND (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?) as period_sales_qty,
-        (SELECT COALESCE(SUM(si.total), 0.0) 
-         FROM sale_items si 
-         JOIN sales s ON si.sale_id = s.id 
-         WHERE si.product_id = p.id AND (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?) as period_sales_revenue
+        COALESCE(ss.period_sales_qty, 0.0) as period_sales_qty,
+        COALESCE(ss.period_sales_revenue, 0.0) as period_sales_revenue
       FROM products p
+      LEFT JOIN (
+        SELECT product_id, SUM(stock) AS batch_stock
+        FROM product_batches
+        WHERE deleted = 0
+        GROUP BY product_id
+      ) bs ON bs.product_id = p.id
+      LEFT JOIN (
+        SELECT
+          si.product_id,
+          SUM(si.quantity) AS period_sales_qty,
+          SUM(si.total) AS period_sales_revenue
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        WHERE (s.branch_id = ? OR ? = 0) AND s.deleted = 0 AND s.created_at BETWEEN ? AND ?
+        GROUP BY si.product_id
+      ) ss ON ss.product_id = p.id
       WHERE (p.branch_id = ? OR ? = 0) 
         AND p.deleted = 0 
         AND (p.category = ? OR (? = 'General' AND (p.category IS NULL OR p.category = '')))
-      ORDER BY (CASE WHEN p.track_batches = 1 
-                     THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-                     ELSE p.stock 
-                END * p.price) DESC
+      ORDER BY (current_stock * p.price) DESC
     ''', [
-      branchId,
-      branchId,
-      start,
-      end,
       branchId,
       branchId,
       start,
@@ -5986,29 +6124,52 @@ class DatabaseService {
         .toIso8601String();
 
     final result = await db.rawQuery('''
-      SELECT 
-        p.id,
-        p.name,
-        p.name_sinhala,
-        COALESCE(NULLIF(p.category, ''), 'General') as category,
-        p.unit,
-        p.price,
-        COALESCE(p.cost_price, 0.0) as cost_price,
-        (CASE WHEN p.track_batches = 1 
-              THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0) 
-              ELSE p.stock 
-         END) as current_stock,
-        MAX(s.created_at) as last_sold_at,
-        p.created_at as product_created_at
-      FROM products p
-      LEFT JOIN sale_items si ON si.product_id = p.id
-      LEFT JOIN sales s ON si.sale_id = s.id AND s.deleted = 0
-      WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
-      GROUP BY p.id
-      HAVING current_stock > 0 AND (last_sold_at IS NULL OR last_sold_at < ?)
-      ORDER BY (current_stock * CASE WHEN p.cost_price IS NOT NULL AND p.cost_price > 0 THEN p.cost_price ELSE p.price END) DESC
+      SELECT
+        id,
+        name,
+        name_sinhala,
+        category,
+        unit,
+        price,
+        cost_price,
+        current_stock,
+        last_sold_at,
+        product_created_at
+      FROM (
+        SELECT 
+          p.id,
+          p.name,
+          p.name_sinhala,
+          COALESCE(NULLIF(p.category, ''), 'General') as category,
+          p.unit,
+          p.price,
+          COALESCE(p.cost_price, 0.0) as cost_price,
+          (CASE WHEN p.track_batches = 1 
+                THEN COALESCE(bs.batch_stock, 0.0) 
+                ELSE p.stock 
+           END) as current_stock,
+          ls.last_sold_at,
+          p.created_at as product_created_at
+        FROM products p
+        LEFT JOIN (
+          SELECT product_id, SUM(stock) AS batch_stock
+          FROM product_batches
+          WHERE deleted = 0
+          GROUP BY product_id
+        ) bs ON bs.product_id = p.id
+        LEFT JOIN (
+          SELECT si.product_id, MAX(s.created_at) AS last_sold_at
+          FROM sale_items si
+          JOIN sales s ON si.sale_id = s.id
+          WHERE s.deleted = 0 AND (s.branch_id = ? OR ? = 0)
+          GROUP BY si.product_id
+        ) ls ON ls.product_id = p.id
+        WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0
+      )
+      WHERE current_stock > 0 AND (last_sold_at IS NULL OR last_sold_at < ?)
+      ORDER BY (current_stock * CASE WHEN cost_price > 0 THEN cost_price ELSE price END) DESC
       LIMIT 100
-    ''', [branchId, branchId, cutoffDate]);
+    ''', [branchId, branchId, branchId, branchId, cutoffDate]);
 
     return result.map((row) {
       final map = Map<String, dynamic>.from(row);
@@ -7909,54 +8070,35 @@ class DatabaseService {
   }) async {
     final db = await database;
     final orderDir = ascending ? 'ASC' : 'DESC';
-
-    final whereClauses = <String>[];
-    final args = <dynamic>[
-      branchId, branchId, // sales
-      branchId, branchId, // purchases
-      branchId, branchId, // stock_history
-      branchId, branchId, // batch_stock_history
-      branchId, branchId, // price_history
-      branchId, branchId, // sales_returns
-      branchId, branchId, // expenses
-      branchId, branchId, // customer_payments
-    ];
-
-    switch (filter) {
-      case 'sale':
-      case 'purchase':
-      case 'expense':
-      case 'customer_payment':
-        whereClauses.add('event_type = ?');
-        args.add(filter);
-        break;
-      case 'stock_all':
-        whereClauses.add("event_type IN ('stock', 'supplier_return', 'wastage')");
-        break;
-      case 'returns':
-        whereClauses.add("event_type IN ('supplier_return', 'wastage', 'customer_return')");
-        break;
-      default:
-        break;
-    }
-
     final trimmedQuery = searchQuery.trim().toLowerCase();
-    if (trimmedQuery.isNotEmpty) {
-      whereClauses.add('(LOWER(title) LIKE ? OR LOWER(subtitle) LIKE ? OR LOWER(ref_code) LIKE ?)');
-      final pattern = '%$trimmedQuery%';
-      args.add(pattern);
-      args.add(pattern);
-      args.add(pattern);
+    final hasSearch = trimmedQuery.isNotEmpty;
+    final branchLimit = limit + offset;
+
+    final includeAll = filter == 'all' ||
+        (filter != 'sale' &&
+            filter != 'purchase' &&
+            filter != 'expense' &&
+            filter != 'customer_payment' &&
+            filter != 'stock_all' &&
+            filter != 'returns');
+
+    final unionBranches = <String>[];
+    final args = <dynamic>[];
+
+    void addBranch(String selectSql, String timeCol, List<dynamic> branchArgs) {
+      if (hasSearch) {
+        unionBranches.add(selectSql);
+        args.addAll(branchArgs);
+      } else {
+        unionBranches.add(
+            'SELECT * FROM ($selectSql ORDER BY $timeCol $orderDir LIMIT ?)');
+        args.addAll(branchArgs);
+        args.add(branchLimit);
+      }
     }
 
-    final whereSql =
-        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
-
-    args.add(limit);
-    args.add(offset);
-
-    return await db.rawQuery('''
-      SELECT * FROM (
+    if (includeAll || filter == 'sale') {
+      addBranch('''
         SELECT
           'sale' AS event_type,
           s.created_at AS event_time,
@@ -7971,9 +8113,11 @@ class DatabaseService {
           s.bill_number AS ref_code
         FROM sales s
         WHERE s.deleted = 0 AND (s.branch_id = ? OR ? = 0)
+      ''', 's.created_at', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'purchase') {
+      addBranch('''
         SELECT
           'purchase' AS event_type,
           pu.date AS event_time,
@@ -7984,9 +8128,14 @@ class DatabaseService {
         FROM purchases pu
         LEFT JOIN suppliers sup ON pu.supplier_id = sup.id
         WHERE pu.deleted = 0 AND (pu.branch_id = ? OR ? = 0)
+      ''', 'pu.date', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'stock_all' || filter == 'returns') {
+      final typeFilter = filter == 'returns'
+          ? "AND (sh.type = 'supplier_return' OR sh.type = 'wastage_returned to supplier' OR sh.type LIKE 'wastage_%')"
+          : '';
+      addBranch('''
         SELECT
           CASE
             WHEN sh.type = 'supplier_return' OR sh.type = 'wastage_returned to supplier'
@@ -8001,10 +8150,12 @@ class DatabaseService {
           '' AS ref_code
         FROM stock_history sh
         JOIN products p ON sh.product_id = p.id
-        WHERE (sh.branch_id = ? OR ? = 0)
+        WHERE (sh.branch_id = ? OR ? = 0) $typeFilter
+      ''', 'sh.created_at', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'stock_all') {
+      addBranch('''
         SELECT
           'stock' AS event_type,
           bsh.created_at AS event_time,
@@ -8017,9 +8168,9 @@ class DatabaseService {
         JOIN products p ON bsh.product_id = p.id
         LEFT JOIN product_batches pb ON bsh.batch_id = pb.id
         WHERE (bsh.branch_id = ? OR ? = 0)
+      ''', 'bsh.created_at', [branchId, branchId]);
 
-        UNION ALL
-
+      addBranch('''
         SELECT
           'stock' AS event_type,
           ph.created_at AS event_time,
@@ -8030,9 +8181,11 @@ class DatabaseService {
         FROM price_history ph
         JOIN products p ON ph.product_id = p.id
         WHERE ph.deleted = 0 AND (ph.branch_id = ? OR ? = 0)
+      ''', 'ph.created_at', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'returns') {
+      addBranch('''
         SELECT
           'customer_return' AS event_type,
           sr.return_date AS event_time,
@@ -8042,9 +8195,11 @@ class DatabaseService {
           '' AS ref_code
         FROM sales_returns sr
         WHERE (sr.branch_id = ? OR ? = 0)
+      ''', 'sr.return_date', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'expense') {
+      addBranch('''
         SELECT
           'expense' AS event_type,
           e.created_at AS event_time,
@@ -8054,9 +8209,11 @@ class DatabaseService {
           '' AS ref_code
         FROM expenses e
         WHERE e.deleted = 0 AND (e.branch_id = ? OR ? = 0)
+      ''', 'e.created_at', [branchId, branchId]);
+    }
 
-        UNION ALL
-
+    if (includeAll || filter == 'customer_payment') {
+      addBranch('''
         SELECT
           'customer_payment' AS event_type,
           cp.payment_date AS event_time,
@@ -8067,6 +8224,30 @@ class DatabaseService {
         FROM customer_payments cp
         JOIN customers c ON cp.customer_id = c.id
         WHERE (c.branch_id = ? OR ? = 0)
+      ''', 'cp.payment_date', [branchId, branchId]);
+    }
+
+    final whereClauses = <String>[];
+    if (hasSearch) {
+      whereClauses.add(
+          '(LOWER(title) LIKE ? OR LOWER(subtitle) LIKE ? OR LOWER(ref_code) LIKE ?)');
+      final pattern = '%$trimmedQuery%';
+      args.add(pattern);
+      args.add(pattern);
+      args.add(pattern);
+    }
+
+    final whereSql =
+        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+
+    args.add(limit);
+    args.add(offset);
+
+    final unionSql = unionBranches.join('\n\n        UNION ALL\n\n');
+
+    return await db.rawQuery('''
+      SELECT * FROM (
+        $unionSql
       ) timeline_events
       $whereSql
       ORDER BY event_time $orderDir, title $orderDir
@@ -8228,10 +8409,16 @@ class DatabaseService {
         SELECT
           p.min_stock,
           CASE WHEN COALESCE(p.track_batches, 0) = 1
-            THEN COALESCE((SELECT SUM(b.stock) FROM product_batches b WHERE b.product_id = p.id AND b.deleted = 0), 0.0)
+            THEN COALESCE(bs.batch_stock, 0.0)
             ELSE COALESCE(p.stock, 0.0)
           END as eff_stock
         FROM products p
+        LEFT JOIN (
+          SELECT product_id, SUM(stock) AS batch_stock
+          FROM product_batches
+          WHERE deleted = 0
+          GROUP BY product_id
+        ) bs ON bs.product_id = p.id
         WHERE (p.branch_id = ? OR ? = 0) AND p.deleted = 0 AND p.type = 'product'
       )
     ''', [branchId, branchId]);

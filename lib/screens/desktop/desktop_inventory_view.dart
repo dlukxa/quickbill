@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -43,12 +44,29 @@ class DesktopInventoryView extends ConsumerStatefulWidget {
 
 class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
   String _searchQuery = '';
+  Timer? _searchDebounce;
   bool _isExcelEditMode = false;
   List<Product>? _cachedProducts;
   final _searchController = TextEditingController();
   final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
   String _statusFilter = 'all'; // 'all', 'low', 'out'
   String? _selectedCategory;
+
+  // Memoized stats & filtered-list caches to avoid re-scanning 4,500+ products every rebuild
+  List<Product>? _statsSource;
+  List<Product> _activeProductsCache = const [];
+  List<Product> _lowStockCache = const [];
+  List<Product> _outOfStockCache = const [];
+  double _totalValuationCache = 0.0;
+  List<String> _sortedCategoriesCache = const [];
+
+  List<Product>? _filterSource;
+  String _filterStatusKey = '';
+  String? _filterCategoryKey;
+  String _filterQueryKey = '';
+  String _filterSortColKey = '';
+  bool _filterSortAscKey = true;
+  List<Product> _displayedCache = const [];
 
   // Selection state for bulk operations
   final Set<int> _selectedProductIds = {};
@@ -63,6 +81,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -73,9 +92,7 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
       MaterialPageRoute(
         builder: (_) => AddProductScreen(product: product),
       ),
-    ).then((_) {
-      ref.invalidate(productsProvider);
-    });
+    );
   }
 
   void _openBulkAdjust(List<Product> allProducts) async {
@@ -229,53 +246,81 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
           : Builder(
               builder: (context) {
                 final allProducts = resolvedProducts;
-          final activeProducts =
-              allProducts.where((p) => p.deleted != true).toList();
+          if (!identical(_statsSource, allProducts)) {
+            _statsSource = allProducts;
+            final active = <Product>[];
+            final low = <Product>[];
+            final out = <Product>[];
+            final cats = <String>{};
+            double valuation = 0.0;
 
-          // Statistics (using calculatedStock for batch-tracked & legacy products)
-          final totalCount = activeProducts.length;
-          final lowStockList = activeProducts
-              .where((p) => p.type == 'product' && p.calculatedStock > 0 && p.calculatedStock < p.minStock)
-              .toList();
-          final outOfStockList =
-              activeProducts.where((p) => p.type == 'product' && p.calculatedStock <= 0).toList();
-          final totalValuation = activeProducts.fold(
-            0.0,
-            (sum, p) => p.type == 'product'
-                ? sum + (p.calculatedStock * (p.costPrice ?? 0.0))
-                : sum,
-          );
-
-          // Unique Categories
-          final categories = <String>{};
-          for (final p in activeProducts) {
-            if (p.category != null && p.category!.trim().isNotEmpty) {
-              categories.add(p.category!.trim());
+            for (final p in allProducts) {
+              if (p.deleted == true) continue;
+              active.add(p);
+              if (p.category != null && p.category!.trim().isNotEmpty) {
+                cats.add(p.category!.trim());
+              }
+              if (p.type == 'product') {
+                final st = p.calculatedStock;
+                if (st <= 0) {
+                  out.add(p);
+                } else if (st < p.minStock) {
+                  low.add(p);
+                }
+                valuation += st * (p.costPrice ?? 0.0);
+              }
             }
-          }
-          final sortedCategories = categories.toList()..sort();
-
-          // Filtering
-          List<Product> displayed = activeProducts;
-          if (_statusFilter == 'low') {
-            displayed = lowStockList;
-          } else if (_statusFilter == 'out') {
-            displayed = outOfStockList;
+            _activeProductsCache = active;
+            _lowStockCache = low;
+            _outOfStockCache = out;
+            _totalValuationCache = valuation;
+            _sortedCategoriesCache = cats.toList()..sort();
           }
 
-          if (_selectedCategory != null) {
-            displayed = displayed
-                .where((p) => p.category == _selectedCategory)
-                .toList();
+          final activeProducts = _activeProductsCache;
+          final totalCount = activeProducts.length;
+          final lowStockList = _lowStockCache;
+          final outOfStockList = _outOfStockCache;
+          final totalValuation = _totalValuationCache;
+          final sortedCategories = _sortedCategoriesCache;
+
+          final trimmedQuery = _searchQuery.trim();
+          final filterDirty = !identical(_filterSource, allProducts) ||
+              _filterStatusKey != _statusFilter ||
+              _filterCategoryKey != _selectedCategory ||
+              _filterQueryKey != trimmedQuery ||
+              _filterSortColKey != _sortColumn ||
+              _filterSortAscKey != _sortAscending;
+
+          if (filterDirty) {
+            List<Product> filtered = activeProducts;
+            if (_statusFilter == 'low') {
+              filtered = lowStockList;
+            } else if (_statusFilter == 'out') {
+              filtered = outOfStockList;
+            }
+
+            if (_selectedCategory != null) {
+              filtered = filtered
+                  .where((p) => p.category == _selectedCategory)
+                  .toList();
+            }
+
+            if (trimmedQuery.isNotEmpty) {
+              filtered =
+                  SinhalaSearchService.filterAndRank(filtered, trimmedQuery);
+            }
+
+            _displayedCache = _sortProducts(filtered);
+            _filterSource = allProducts;
+            _filterStatusKey = _statusFilter;
+            _filterCategoryKey = _selectedCategory;
+            _filterQueryKey = trimmedQuery;
+            _filterSortColKey = _sortColumn;
+            _filterSortAscKey = _sortAscending;
           }
 
-          if (_searchQuery.trim().isNotEmpty) {
-            displayed =
-                SinhalaSearchService.filterAndRank(displayed, _searchQuery.trim());
-          }
-
-          // Sorting
-          displayed = _sortProducts(displayed);
+          final displayed = _displayedCache;
 
           // Pagination
           final totalFiltered = displayed.length;
@@ -1023,10 +1068,26 @@ class _DesktopInventoryViewState extends ConsumerState<DesktopInventoryView> {
                         child: TextField(
                           controller: _searchController,
                           inputFormatters: [_searchSinhalaFormatter],
-                          onChanged: (val) => setState(() {
-                            _searchQuery = val;
-                            _currentPage = 1;
-                          }),
+                          onChanged: (val) {
+                            _searchDebounce?.cancel();
+                            if (val.trim().isEmpty) {
+                              if (_searchQuery.isNotEmpty || _currentPage != 1) {
+                                setState(() {
+                                  _searchQuery = '';
+                                  _currentPage = 1;
+                                });
+                              }
+                            } else {
+                              _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+                                if (mounted && _searchQuery != val) {
+                                  setState(() {
+                                    _searchQuery = val;
+                                    _currentPage = 1;
+                                  });
+                                }
+                              });
+                            }
+                          },
                           decoration: InputDecoration(
                             hintText: posL10n.isSi
                                 ? 'නම හෝ Barcode මගින් සොයන්න (Singlish වලින්ද පුළුවන්)...'

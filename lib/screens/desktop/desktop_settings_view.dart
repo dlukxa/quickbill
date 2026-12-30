@@ -1327,6 +1327,21 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
             SwitchListTile(
               title: Text(
                 settings.languageCode == 'si'
+                    ? 'POS Cart හි "⚡ කෙටි බිල් (Quick Bills)" Mode එක පෙන්වන්න'
+                    : 'Enable "⚡ Quick Bills" Multi-Group Mode in POS Cart',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'ටොෆි, අයිස්ක්‍රීම් වගේ කෙටි බිල් කිහිපයක් පහළින් පහළට දාලා මාරු සල්ලි බේරා එක බිලකට Save කරන්න'
+                    : 'Stack multiple fast mini-bills with live change tracking, then save all as 1 combined bill (No Print)',
+              ),
+              value: settings.showQuickBillsMode,
+              onChanged: (val) => notifier.updateShowQuickBillsMode(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
                     ? 'POS Cart උඩින් කුඩා මුදල් Buttons (Quick Price Chips) පෙන්වන්න'
                     : 'Show 1-Tap Quick Price Chips in POS Cart',
                 style: const TextStyle(fontWeight: FontWeight.w600),

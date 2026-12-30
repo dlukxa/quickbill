@@ -25,6 +25,8 @@ class PdfService {
 
   pw.ThemeData? _theme;
   bool _fontLoadAttempted = false;
+  String? _cachedLogoKey;
+  pw.ImageProvider? _cachedLogoImage;
 
   /// Call this early in app lifecycle to pre-load PDF fonts.
   /// Safe to call multiple times — only loads once.
@@ -37,6 +39,12 @@ class PdfService {
     String? shopLogoUrl, {
     bool fallbackToDefault = true,
   }) async {
+    final cacheKey = '${shopLogoUrl?.trim() ?? ''}|$fallbackToDefault';
+    if (_cachedLogoKey == cacheKey && _cachedLogoImage != null) {
+      return _cachedLogoImage;
+    }
+
+    pw.ImageProvider? resolved;
     if (shopLogoUrl != null && shopLogoUrl.trim().isNotEmpty) {
       final trimmed = shopLogoUrl.trim();
       // 1. Check local file
@@ -45,7 +53,7 @@ class PdfService {
           final file = File(trimmed);
           if (await file.exists()) {
             final bytes = await file.readAsBytes();
-            if (bytes.isNotEmpty) return pw.MemoryImage(bytes);
+            if (bytes.isNotEmpty) resolved = pw.MemoryImage(bytes);
           }
         } catch (e) {
           debugPrint('PdfService: Error reading local logo: $e');
@@ -56,37 +64,43 @@ class PdfService {
           final cachedFile = await LocalMediaStorageService.instance.getOrDownloadImage(trimmed);
           if (cachedFile != null && await cachedFile.exists()) {
             final bytes = await cachedFile.readAsBytes();
-            if (bytes.isNotEmpty) return pw.MemoryImage(bytes);
+            if (bytes.isNotEmpty) resolved = pw.MemoryImage(bytes);
           }
         } catch (e) {
           debugPrint('PdfService: Error loading cached logo: $e');
         }
-        try {
-          return await networkImage(trimmed);
-        } catch (e) {
-          debugPrint('PdfService: Error loading network logo: $e');
+        if (resolved == null) {
+          try {
+            resolved = await networkImage(trimmed);
+          } catch (e) {
+            debugPrint('PdfService: Error loading network logo: $e');
+          }
         }
       }
     }
 
     // 3. Fallback to default asset logo
-    if (fallbackToDefault) {
+    if (resolved == null && fallbackToDefault) {
       try {
         final data = await rootBundle.load('assets/images/logo.png');
         final bytes = data.buffer.asUint8List();
-        if (bytes.isNotEmpty) return pw.MemoryImage(bytes);
+        if (bytes.isNotEmpty) resolved = pw.MemoryImage(bytes);
       } catch (_) {
         try {
           final file = File('assets/images/logo.png');
           if (file.existsSync()) {
             final bytes = file.readAsBytesSync();
-            if (bytes.isNotEmpty) return pw.MemoryImage(bytes);
+            if (bytes.isNotEmpty) resolved = pw.MemoryImage(bytes);
           }
         } catch (_) {}
       }
     }
 
-    return null;
+    if (resolved != null) {
+      _cachedLogoKey = cacheKey;
+      _cachedLogoImage = resolved;
+    }
+    return resolved;
   }
 
   Future<pw.ThemeData> _getTheme() async {
@@ -174,7 +188,7 @@ class PdfService {
 
   Future<pw.Font?> _tryGoogleFont(Future<pw.Font> Function() loader) async {
     try {
-      return await loader();
+      return await loader().timeout(const Duration(seconds: 2));
     } catch (_) {
       return null;
     }

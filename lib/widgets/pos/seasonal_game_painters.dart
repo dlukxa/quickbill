@@ -454,5 +454,14 @@ class SeasonalGameArtPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant SeasonalGameArtPainter oldDelegate) => true;
+  bool shouldRepaint(covariant SeasonalGameArtPainter oldDelegate) =>
+      isRunning ||
+      oldDelegate.isRunning != isRunning ||
+      oldDelegate.isGameOver != isGameOver ||
+      oldDelegate.seasonId != seasonId ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.playerY != playerY ||
+      oldDelegate.obstacleX != obstacleX ||
+      oldDelegate.coinX != coinX ||
+      oldDelegate.scrollPhase != scrollPhase;
 }

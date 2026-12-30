@@ -9,6 +9,7 @@ import '../../config/theme.dart';
 import '../../models/sale.dart';
 import '../../models/sale_item.dart';
 import '../../models/sales_csv_import_model.dart';
+import '../../providers/branch_provider.dart';
 import '../../providers/preference_provider.dart';
 import '../../providers/sale_provider.dart';
 import '../stock/csv_import_wizard_sheet.dart';
@@ -179,7 +180,11 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final sales = ref.read(salesProvider).valueOrNull ?? const <Sale>[];
+                        final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
+                        final sales = await DatabaseService.instance.getAllSales(
+                          branchId,
+                          includeItems: false,
+                        );
                         if (sales.isEmpty) return;
                         final stamp = DateFormat('yyyy-MM-dd').format(DateTime.now());
                         final savePath = await FilePicker.platform.saveFile(
@@ -451,20 +456,45 @@ class _DesktopSalesViewState extends ConsumerState<DesktopSalesView> {
                                             ),
 
                                             // Payment Method Badge
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: _getPaymentBadgeColor(sale.paymentMethod).withValues(alpha: 0.12),
-                                                borderRadius: BorderRadius.circular(6),
-                                              ),
-                                              child: Text(
-                                                sale.paymentMethod.toUpperCase(),
-                                                style: TextStyle(
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: _getPaymentBadgeColor(sale.paymentMethod),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (sale.notes != null &&
+                                                    (sale.notes!.startsWith('Quick Bills') ||
+                                                        sale.notes!.startsWith('Rush Group'))) ...[
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
+                                                      borderRadius: BorderRadius.circular(6),
+                                                    ),
+                                                    child: const Text(
+                                                      '⚡ කෙටි බිල්',
+                                                      style: TextStyle(
+                                                        fontSize: 9.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: Color(0xFFF59E0B),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                ],
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: _getPaymentBadgeColor(sale.paymentMethod).withValues(alpha: 0.12),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                  ),
+                                                  child: Text(
+                                                    sale.paymentMethod.toUpperCase(),
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: _getPaymentBadgeColor(sale.paymentMethod),
+                                                    ),
+                                                  ),
                                                 ),
-                                              ),
+                                              ],
                                             ),
                                             const SizedBox(width: 14),
 

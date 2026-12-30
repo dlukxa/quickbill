@@ -326,10 +326,10 @@ const translations = {
     nav_screens: 'Screenshots',
     nav_faq: 'FAQ',
     nav_download: 'Download',
-    hero_badge: 'ISSUE 01 • Built for Sri Lankan Shop Owners',
+    hero_badge: '30-DAY FREE TRIAL • Built for Sri Lankan Shop Owners',
     hero_title: 'Your Shop Counter —<br><span class="gradient-text">At 3-Second Speed.</span>',
     hero_sub: 'Simple POS software that <strong>works 100% offline</strong> on Windows & Mobile. Includes Light & Dark Modes, 58mm/80mm Sinhala bills, Cash Drawer, Excel Inventory, GRN & Live Profit.',
-    hero_cta_dl: 'Download Windows v1.1.8',
+    hero_cta_dl: 'Download Windows v1.1.12',
     hero_cta_wa: 'WhatsApp (+94 74 013 6429)',
     hero_cta_story: 'Read the Story ↓',
     demo_bar: 'QuickBill POS • Live Mini-Demo (Click items)',
@@ -402,8 +402,10 @@ const translations = {
     a3: 'Yes. It supports USB, Bluetooth, and Network 58mm/80mm thermal printers and RJ11 cash drawers.',
     q4: 'What happens if my PC breaks? Will I lose my data?',
     a4: 'No. Your products, stock, sales, and customer credit records are backed up to the cloud so you can restore everything on a new PC.',
+    q5: 'Can I bill from my phone during power cuts?',
+    a5: 'Yes! Your products and exact PC receipt settings sync automatically to the Mobile App. Print via Bluetooth thermal printer or share PDF receipts on WhatsApp during power cuts, and everything syncs back to your PC once power returns.',
     cta_title: 'Upgrade Your Shop Today!',
-    cta_desc: 'Download QuickBill POS v1.1.8 for Windows (Installer or Portable) now, or message us on WhatsApp for assistance.',
+    cta_desc: 'Download QuickBill POS v1.1.12 for Windows (Installer or Portable) with a 30-day free trial, or message us on WhatsApp for assistance.',
     cta_btn_exe: '⬇️ QuickBill Setup (Windows)',
     cta_btn_wa: '💬 WhatsApp (+94 74 013 6429)',
   },
@@ -432,3 +434,37 @@ langToggleBtn?.addEventListener('click', () => {
 });
 
 renderDemoCart();
+
+// Keep direct Windows Setup .exe link synced with latest GitHub Release (falls back to v1.1.12)
+(async function syncLatestSetupDownload() {
+  const links = document.querySelectorAll('[data-download-setup]');
+  if (!links.length) return;
+  try {
+    const res = await fetch('https://api.github.com/repos/dlukxa/quickbill/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) return;
+    const release = await res.json();
+    const exeAsset = Array.isArray(release.assets)
+      ? release.assets.find((a) => /^QuickBill-Setup-.*\.exe$/i.test(a.name || ''))
+      : null;
+    if (!exeAsset?.browser_download_url) return;
+
+    for (const link of links) {
+      link.href = exeAsset.browser_download_url;
+      link.setAttribute('download', exeAsset.name);
+    }
+
+    const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+    if (tag) {
+      siDefaults.hero_cta_dl = `Windows Setup ${tag} Download`;
+      translations.en.hero_cta_dl = `Download Windows ${tag}`;
+      const heroLabel = document.querySelector('[data-i18n="hero_cta_dl"]');
+      if (heroLabel) {
+        heroLabel.textContent = currentLang === 'en' ? translations.en.hero_cta_dl : siDefaults.hero_cta_dl;
+      }
+    }
+  } catch {
+    // Silent fallback to hardcoded direct setup EXE URL in index.html
+  }
+})();

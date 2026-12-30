@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/product.dart';
 import 'product_provider.dart';
 import 'branch_provider.dart';
 
@@ -19,28 +20,31 @@ class StockForecast {
 }
 
 /// Provider for all products' sales velocities in a single batch query
-final allProductsVelocityProvider = FutureProvider<Map<int, double>>((ref) async {
+final allProductsVelocityProvider = FutureProvider.autoDispose<Map<int, double>>((ref) async {
   final db = ref.watch(databaseServiceProvider);
   final branchId = ref.watch(branchProvider).selectedBranch?.id ?? 0;
   return await db.getAllProductsSalesVelocity(branchId);
 });
 
-/// Provider for a specific product's stock forecast (synchronous in-memory lookup)
-final productForecastProvider = Provider.family<StockForecast?, int>((ref, productId) {
-  final productsAsync = ref.watch(productsProvider);
+/// O(1) lookup map from product ID to Product (built once per catalog update)
+final _productsByIdMapProvider = Provider.autoDispose<Map<int, Product>>((ref) {
+  final products = ref.watch(productsProvider).value ?? const <Product>[];
+  return {
+    for (final p in products)
+      if (p.id != null) p.id!: p,
+  };
+});
+
+/// Provider for a specific product's stock forecast (O(1) in-memory lookup)
+final productForecastProvider = Provider.autoDispose.family<StockForecast?, int>((ref, productId) {
+  final productsMap = ref.watch(_productsByIdMapProvider);
   final velocitiesAsync = ref.watch(allProductsVelocityProvider);
 
-  final products = productsAsync.value;
+  final product = productsMap[productId];
   final velocities = velocitiesAsync.value;
-  
-  if (products == null || velocities == null) return null;
-
-  final productIndex = products.indexWhere((p) => p.id == productId);
-  if (productIndex == -1) return null;
-  final product = products[productIndex];
+  if (product == null || velocities == null) return null;
 
   final double velocity = velocities[productId] ?? 0.0;
-  
   if (velocity <= 0) {
     return StockForecast(
       productId: productId,
@@ -50,11 +54,8 @@ final productForecastProvider = Provider.family<StockForecast?, int>((ref, produ
     );
   }
 
-  // Use calculatedStock which accounts for batch totals if batch-tracked
   final double currentStock = product.calculatedStock;
   final double daysRemaining = currentStock / velocity;
-  
-  // Aim for a 14-day safety buffer
   final double recommendedReorder = (velocity * 14) - currentStock;
 
   return StockForecast(
@@ -65,23 +66,33 @@ final productForecastProvider = Provider.family<StockForecast?, int>((ref, produ
   );
 });
 
-/// Provider for all critical forecasts (stockout in < 3 days)
-final criticalForecastsProvider = FutureProvider<List<StockForecast>>((ref) async {
-  // Await the futures of dependencies to ensure values are resolved
-  await ref.watch(productsProvider.future);
-  await ref.watch(allProductsVelocityProvider.future);
+/// Provider for all critical forecasts (stockout in < 3 days) computed in a single O(N) pass
+final criticalForecastsProvider = FutureProvider.autoDispose<List<StockForecast>>((ref) async {
+  final products = await ref.watch(productsProvider.future);
+  final velocities = await ref.watch(allProductsVelocityProvider.future);
 
-  final products = ref.read(productsProvider).value ?? [];
   final List<StockForecast> criticals = [];
-
   for (final product in products) {
-    final forecast = ref.watch(productForecastProvider(product.id!));
-    if (forecast != null && forecast.isCritical) {
-      criticals.add(forecast);
+    final pid = product.id;
+    if (pid == null) continue;
+    final velocity = velocities[pid] ?? 0.0;
+    if (velocity <= 0) continue;
+
+    final currentStock = product.calculatedStock;
+    final daysRemaining = currentStock / velocity;
+    if (daysRemaining < 3) {
+      final recommendedReorder = (velocity * 14) - currentStock;
+      criticals.add(
+        StockForecast(
+          productId: pid,
+          dailyVelocity: velocity,
+          daysRemaining: daysRemaining,
+          recommendedReorder: recommendedReorder > 0 ? recommendedReorder : 0,
+        ),
+      );
     }
   }
 
-  // Sort by urgency
   criticals.sort((a, b) => a.daysRemaining.compareTo(b.daysRemaining));
   return criticals;
 });

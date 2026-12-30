@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../config/theme.dart';
 import '../../models/product.dart';
+import '../../providers/preference_provider.dart';
 import '../../providers/product_provider.dart';
 import '../../utils/formatters.dart';
+import 'stock_increase_reason_dialog.dart';
 
 enum BulkStockMode {
   add,
@@ -93,13 +95,38 @@ class _BulkStockAdjustmentDialogState
       return;
     }
 
+    String increaseHistoryType = 'adjustment';
+    if (_mode != BulkStockMode.setMinStock && _mode != BulkStockMode.deduct) {
+      final hasIncrease = widget.selectedProducts.any(
+        (p) => p.id != null && (_calculateNewStock(p) - p.stock) > 0.0001,
+      );
+      if (hasIncrease && mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        final choice = await StockIncreaseReasonDialog.show(
+          context,
+          titleItem: isSi
+              ? 'තෝරාගත් භාණ්ඩ ${widget.selectedProducts.length}'
+              : '${widget.selectedProducts.length} selected products',
+          oldStock: 0,
+          newStock: qty,
+          isSi: isSi,
+          isBulk: true,
+          bulkCount: widget.selectedProducts.length,
+        );
+        if (choice == null) return;
+        increaseHistoryType = choice;
+      }
+    }
+
     setState(() {
       _isSaving = true;
       _errorMessage = null;
     });
 
     final notes = _notesController.text.trim().isEmpty
-        ? 'Bulk stock adjustment'
+        ? (increaseHistoryType == 'purchase'
+            ? 'Bulk Restock: New Stock Added'
+            : 'Bulk stock adjustment')
         : _notesController.text.trim();
 
     try {
@@ -118,6 +145,7 @@ class _BulkStockAdjustmentDialogState
             await productActions.adjustStock(
               productId: p.id!,
               quantityChange: diff,
+              type: diff > 0 ? increaseHistoryType : 'adjustment',
               notes: notes,
             );
           }

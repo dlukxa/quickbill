@@ -75,7 +75,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     });
   }
 
-  Future<void> _completeSale() async {
+  Future<void> _completeSale({bool allowNegativeOverride = false}) async {
     final bool isCredit = _paymentMethod == 'credit';
     if (!isCredit && _paidAmount < widget.total) {
       _shakeController.shake();
@@ -98,6 +98,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
         customerId: widget.customer?.id,
         customerName: widget.customer?.name,
         customerPhone: widget.customer?.phone,
+        allowNegativeStockOverride: allowNegativeOverride,
       );
       ref.read(multiBillProvider.notifier).onSaleCompleted();
       if (mounted) {
@@ -126,26 +127,49 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
           final liveSettings = ref.read(settingsProvider);
           final currentEmp = ref.read(currentEmployeeProvider).value;
           final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
-          final firstProd = widget.cartItems
-              .map((c) => c.product)
-              .whereType<Product>()
-              .firstOrNull;
+          final minusItems = <String>[];
+          for (final item in widget.cartItems) {
+            final p = item.product;
+            if (p != null && p.type == 'product') {
+              final avail = p.trackBatches ? p.calculatedStock : p.stock;
+              final after = avail - item.baseQuantity;
+              if (after < -0.0001) {
+                minusItems.add('${p.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${p.unit}');
+              }
+            }
+          }
+          final firstMinusItem = widget.cartItems.where((c) {
+            final p = c.product;
+            if (p == null || p.type != 'product') return false;
+            final avail = p.trackBatches ? p.calculatedStock : p.stock;
+            return (avail - c.baseQuantity) < -0.0001;
+          }).firstOrNull;
+          final firstProd = firstMinusItem?.product ??
+              widget.cartItems.map((c) => c.product).whereType<Product>().firstOrNull;
           final action = await OutOfStockPromptDialog.show(
             context,
             productName: firstProd?.name ?? 'Product',
-            currentStock: firstProd?.calculatedStock ?? 0,
+            currentStock: firstProd == null
+                ? 0
+                : (firstProd.trackBatches ? firstProd.calculatedStock : firstProd.stock),
+            requestedQty: firstMinusItem?.baseQuantity ?? 1,
             unit: firstProd?.unit ?? 'pcs',
             isSi: liveSettings.languageCode == 'si',
             canEnableSetting: canEnable,
             isCheckoutContext: true,
+            affectedItemsSummary: minusItems.length > 1 ? minusItems : null,
           );
           if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
             await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
             if (mounted) {
               setState(() => _isProcessing = false);
-              await _completeSale();
+              await _completeSale(allowNegativeOverride: true);
               return;
             }
+          } else if (action == OutOfStockPromptAction.allowOnce && mounted) {
+            setState(() => _isProcessing = false);
+            await _completeSale(allowNegativeOverride: true);
+            return;
           }
         } else {
           ScaffoldMessenger.of(context).showSnackBar(

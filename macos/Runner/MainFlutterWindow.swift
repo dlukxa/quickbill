@@ -1,7 +1,7 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -10,9 +10,17 @@ class MainFlutterWindow: NSWindow {
     flutterViewController.backgroundColor = launchBg
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    self.delegate = self
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    DispatchQueue.main.async {
+      NSApplication.shared.terminate(sender)
+    }
+    return false
   }
 }

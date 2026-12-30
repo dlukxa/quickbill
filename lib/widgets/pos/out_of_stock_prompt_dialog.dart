@@ -5,45 +5,50 @@ import '../../config/theme.dart';
 enum OutOfStockPromptAction {
   cancel,
   restock,
+  allowOnce,
   enableAndProceed,
 }
 
 /// Friendly, explanatory dialog shown when a user tries to add or bill an
-/// out-of-stock physical product while strict stock protection is enabled.
+/// out-of-stock or insufficient-stock product while strict stock check is ON.
 ///
-/// Clearly explains:
-/// - Why the item cannot be added/billed right now (stock is 0 / insufficient)
-/// - Exactly what happens if the shop enables selling out-of-stock items
-///   (negative stock tracking, auto-correction on GRN/restock, accurate sales history)
+/// Clearly asks the user whether going negative (-) in inventory is OK for
+/// this bill (`allowOnce`), or lets the owner enable it permanently (`enableAndProceed`).
 class OutOfStockPromptDialog extends StatelessWidget {
   final String productName;
   final double currentStock;
+  final double? requestedQty;
   final String unit;
   final bool isSi;
   final bool canEnableSetting;
   final bool isCheckoutContext;
   final bool showRestockOption;
+  final List<String>? affectedItemsSummary;
 
   const OutOfStockPromptDialog({
     super.key,
     required this.productName,
     required this.currentStock,
+    this.requestedQty,
     required this.unit,
     required this.isSi,
     this.canEnableSetting = true,
     this.isCheckoutContext = false,
     this.showRestockOption = false,
+    this.affectedItemsSummary,
   });
 
   static Future<OutOfStockPromptAction> show(
     BuildContext context, {
     required String productName,
     required double currentStock,
+    double? requestedQty,
     String unit = 'pcs',
     required bool isSi,
     bool canEnableSetting = true,
     bool isCheckoutContext = false,
     bool showRestockOption = false,
+    List<String>? affectedItemsSummary,
   }) async {
     final result = await showDialog<OutOfStockPromptAction>(
       context: context,
@@ -51,11 +56,13 @@ class OutOfStockPromptDialog extends StatelessWidget {
       builder: (_) => OutOfStockPromptDialog(
         productName: productName,
         currentStock: currentStock,
+        requestedQty: requestedQty,
         unit: unit,
         isSi: isSi,
         canEnableSetting: canEnableSetting,
         isCheckoutContext: isCheckoutContext,
         showRestockOption: showRestockOption,
+        affectedItemsSummary: affectedItemsSummary,
       ),
     );
     return result ?? OutOfStockPromptAction.cancel;
@@ -68,8 +75,10 @@ class OutOfStockPromptDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final stockLabel = '${_fmtStock(currentStock)} $unit';
-    final actionVerbSi = isCheckoutContext ? 'බිල සම්පූර්ණ කරන්න' : 'Cart එකට දාන්න';
-    final actionVerbEn = isCheckoutContext ? 'complete this bill' : 'add to cart';
+    final projected = currentStock - (requestedQty ?? 1.0);
+    final projectedLabel = '${_fmtStock(projected)} $unit';
+    final actionVerbSi = isCheckoutContext ? 'බිල් කළොත්' : 'බිලට දැම්මොත්';
+    final actionVerbEn = isCheckoutContext ? 'complete this bill' : 'add this item';
 
     return AlertDialog(
       backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
@@ -94,7 +103,7 @@ class OutOfStockPromptDialog extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isSi ? 'Stock නැති භාණ්ඩයක්!' : 'Out of Stock Item',
+                  isSi ? 'Inventory එක Minus (-) වේ!' : 'Inventory Will Go Negative (-)',
                   style: GoogleFonts.notoSansSinhala(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -103,7 +112,7 @@ class OutOfStockPromptDialog extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$productName • ${isSi ? "දැනට Stock" : "Available"}: $stockLabel',
+                  '$productName • $stockLabel ➔ $projectedLabel',
                   style: GoogleFonts.notoSansSinhala(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -123,19 +132,47 @@ class OutOfStockPromptDialog extends StatelessWidget {
           children: [
             Text(
               isSi
-                  ? 'දැනට Strict Stock Check ON නිසා "$productName" $actionVerbSi බැහැ. '
-                      'හැබැයි සීනි, හාල් වගේ භාණ්ඩ Stock 0 වුණත් විකුණන්න ඔබ කැමති නම් "Allow Negative Stock" ON කරන්න පුළුවන්.'
-                  : 'Strict stock protection is currently ON, so "$productName" cannot $actionVerbEn with $stockLabel available. '
-                      'If you sell loose items like sugar or rice, you can allow selling when out of stock.',
+                  ? '"$productName" $actionVerbSi Inventory එක minus ($projectedLabel) වෙනවා. මේ භාණ්ඩය බිල් කරාට අවුලක් නැද්ද?'
+                  : 'If you $actionVerbEn, "$productName" will go into negative inventory ($projectedLabel). Is it okay to proceed?',
               style: GoogleFonts.notoSansSinhala(
-                fontSize: 12.8,
+                fontSize: 13.2,
+                fontWeight: FontWeight.w600,
                 height: 1.48,
-                color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+                color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
               ),
             ),
-            const SizedBox(height: 14),
+            if (affectedItemsSummary != null && affectedItemsSummary!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: affectedItemsSummary!
+                      .take(5)
+                      .map((line) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              '• $line',
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.orange.shade300,
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
                 borderRadius: BorderRadius.circular(14),
@@ -146,33 +183,13 @@ class OutOfStockPromptDialog extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    isSi
-                        ? 'මෙය ON කළොත් මේ Product එකට වෙන දේ:'
-                        : 'What happens if you enable this:',
-                    style: GoogleFonts.notoSansSinhala(
-                      fontSize: 12.2,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _bullet(
-                    isDark,
-                    Icons.check_circle_outline_rounded,
-                    AppTheme.primaryGreen,
-                    isSi
-                        ? 'බිල නවතින්නේ නැතුව එවෙලෙම complete වෙනවා.'
-                        : 'Sales complete immediately without stopping the queue.',
-                  ),
-                  const SizedBox(height: 6),
                   _bullet(
                     isDark,
                     Icons.trending_down_rounded,
                     Colors.amber,
                     isSi
-                        ? 'Stock එක negative (උදා: -1 $unit) විදියට සටහන් වෙනවා.'
-                        : 'Stock is recorded as negative (e.g., -1 $unit) until restocked.',
+                        ? 'Stock එක minus ($projectedLabel) ලෙස සටහන් වී බිල සම්පූර්ණ වේ.'
+                        : 'Stock is recorded as negative ($projectedLabel) and the bill completes.',
                   ),
                   const SizedBox(height: 6),
                   _bullet(
@@ -180,34 +197,12 @@ class OutOfStockPromptDialog extends StatelessWidget {
                     Icons.sync_rounded,
                     Colors.lightBlueAccent,
                     isSi
-                        ? 'ඊළඟට GRN / Stock දාද්දී හරි ගණන auto හැදෙනවා (උදා: -1 + 50 = 49 $unit).'
-                        : 'Next restock / GRN automatically reconciles it (e.g., -1 + 50 = 49 $unit).',
-                  ),
-                  const SizedBox(height: 6),
-                  _bullet(
-                    isDark,
-                    Icons.analytics_outlined,
-                    Colors.purpleAccent,
-                    isSi
-                        ? 'Sales, ලාභය සහ වාර්තා සියල්ල නිවැරදිව තියෙනවා.'
-                        : 'Sales totals, profit, and reports stay completely accurate.',
+                        ? 'ඊළඟට Stock / GRN දැමූ විට හරි ගණන auto නිවැරදි වේ.'
+                        : 'Next restock / GRN automatically reconciles the exact stock.',
                   ),
                 ],
               ),
             ),
-            if (!canEnableSetting) ...[
-              const SizedBox(height: 12),
-              Text(
-                isSi
-                    ? '• මේ Setting එක ON කරන්න පුළුවන් Shop Owner ට පමණයි (Settings → Tax / VAT & Inventory).'
-                    : '• Only the Shop Owner can enable this in Settings → Tax / VAT & Inventory.',
-                style: GoogleFonts.notoSansSinhala(
-                  fontSize: 11.8,
-                  color: Colors.orange.shade400,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -228,32 +223,46 @@ class OutOfStockPromptDialog extends StatelessWidget {
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.amber,
               side: BorderSide(color: Colors.amber.withValues(alpha: 0.6)),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             icon: const Icon(Icons.add_box_outlined, size: 16),
             label: Text(
               isSi ? '+ Stock දාන්න' : '+ Add Stock',
-              style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.4),
+              style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.2),
             ),
           ),
         if (canEnableSetting)
-          ElevatedButton.icon(
+          OutlinedButton.icon(
             onPressed: () => Navigator.of(context).pop(OutOfStockPromptAction.enableAndProceed),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryGreen,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.primaryGreen,
+              side: BorderSide(color: AppTheme.primaryGreen.withValues(alpha: 0.6)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            icon: const Icon(Icons.check_rounded, size: 18),
+            icon: const Icon(Icons.all_inclusive_rounded, size: 16),
             label: Text(
-              isSi
-                  ? (isCheckoutContext ? 'ON කරලා බිල දාන්න' : 'ON කරලා Cart එකට දාන්න')
-                  : (isCheckoutContext ? 'Enable & Complete Sale' : 'Enable & Add to Cart'),
-              style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.8),
+              isSi ? 'හැමවිටම ඉඩ දෙන්න' : 'Always Allow',
+              style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.2),
             ),
           ),
+        ElevatedButton.icon(
+          onPressed: () => Navigator.of(context).pop(OutOfStockPromptAction.allowOnce),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primaryGreen,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: Text(
+            isSi
+                ? (isCheckoutContext ? 'ඔව්, බිල දාන්න' : 'ඔව්, අවුලක් නෑ (දාන්න)')
+                : (isCheckoutContext ? 'Yes, Complete Bill' : 'Yes, Add Item'),
+            style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.8),
+          ),
+        ),
       ],
     );
   }

@@ -544,12 +544,16 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
         context,
         productName: prod.name,
         currentStock: prod.trackBatches ? prod.calculatedStock : prod.stock,
+        requestedQty: 1,
         unit: prod.unit,
         isSi: liveSettings.languageCode == 'si',
         canEnableSetting: canEnable,
       );
       if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
         await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        ref.read(cartProvider.notifier).addProduct(prod);
+        _showBarcodeSnack('✓ ${prod.sinhalaOrName} added');
+      } else if (action == OutOfStockPromptAction.allowOnce && mounted) {
         ref.read(cartProvider.notifier).addProduct(prod);
         _showBarcodeSnack('✓ ${prod.sinhalaOrName} added');
       }
@@ -1374,14 +1378,18 @@ class _BillingScreenState extends ConsumerState<BillingScreen> {
           context,
           productName: product.name,
           currentStock: remaining,
+          requestedQty: 1,
           unit: product.unit,
           isSi: liveSettings.languageCode == 'si',
           canEnableSetting: canEnable,
         );
         if (!mounted) return;
-        if (action != OutOfStockPromptAction.enableAndProceed) return;
-        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
-        if (!mounted) return;
+        if (action == OutOfStockPromptAction.enableAndProceed) {
+          await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+          if (!mounted) return;
+        } else if (action != OutOfStockPromptAction.allowOnce) {
+          return;
+        }
       }
     }
 

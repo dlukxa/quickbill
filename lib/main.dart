@@ -21,7 +21,10 @@ import 'dart:ffi';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  StartupLogger.logSystemInfo(version: '1.0.6.11');
+  // Keep decoded image RAM lean for low-memory PCs & phones (images stay cached on disk).
+  PaintingBinding.instance.imageCache.maximumSize = 100;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 * 1024 * 1024; // 32 MB
+  StartupLogger.logSystemInfo(version: '1.1.12');
   StartupLogger.log('QuickBill POS engine entry: main() initialized');
 
   // Protect against fatal crashes from uncaught errors

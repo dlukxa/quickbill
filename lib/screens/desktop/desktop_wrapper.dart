@@ -1,10 +1,15 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/employee.dart';
+import '../../providers/cart_provider.dart';
 import '../../providers/customer_provider.dart';
 import '../../providers/employee_provider.dart';
+import '../../providers/minimized_product_draft_provider.dart';
 import '../../providers/pinned_products_provider.dart';
+import '../../providers/preference_provider.dart';
+import '../../providers/rush_group_provider.dart';
 import '../../services/database_service.dart';
 import '../../services/desktop_auth_service.dart';
 import '../../services/desktop_license_service.dart';
@@ -37,15 +42,213 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
   bool _showBrandSplash = true;
   TerminalAuthState _authState = TerminalAuthState.unlinked;
   DesktopLicenseState? _licenseState;
+  late final AppLifecycleListener _lifecycleListener;
+  bool _isExitDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: _handleExitRequest,
+    );
     _loadSavedShopUid();
     // Play the crisp animated logo reveal cleanly (~1.15s) in parallel with startup
     Future.delayed(const Duration(milliseconds: 1150), () {
       if (mounted) setState(() => _showBrandSplash = false);
     });
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    super.dispose();
+  }
+
+  Future<AppExitResponse> _handleExitRequest() async {
+    if (!mounted) return AppExitResponse.exit;
+    if (_isExitDialogOpen) return AppExitResponse.cancel;
+
+    _isExitDialogOpen = true;
+    try {
+      final settings = ref.read(settingsProvider);
+      final isSi = settings.languageCode == 'si';
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final cartItems = ref.read(cartProvider);
+      final rushState = ref.read(rushGroupProvider);
+      final rushNonEmptyGroups = rushState.isModeActive
+          ? rushState.entries.where((e) => e.items.isNotEmpty).length
+          : 0;
+      final minimizedDraft = ref.read(minimizedProductDraftProvider);
+
+      final warnings = <String>[];
+      if (rushNonEmptyGroups > 0) {
+        warnings.add(
+          isSi
+              ? '• සුරැකී නැති කෙටි බිල් $rushNonEmptyGroups ක් තිබේ'
+              : '• $rushNonEmptyGroups unsaved Quick Bill(s) in progress',
+        );
+      } else if (cartItems.isNotEmpty) {
+        warnings.add(
+          isSi
+              ? '• දැනට බිල් කූඩයේ භාණ්ඩ ${cartItems.length} ක් තිබේ'
+              : '• ${cartItems.length} item(s) still in the active cart',
+        );
+      }
+      if (minimizedDraft != null) {
+        warnings.add(
+          isSi
+              ? '• Minimize කළ භාණ්ඩ කෙටුම්පතක් තිබේ (${minimizedDraft.displayLabel})'
+              : '• Unsaved minimized product draft (${minimizedDraft.displayLabel})',
+        );
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        useRootNavigator: true,
+        barrierDismissible: true,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+          contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
+          actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDC2626).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.power_settings_new_rounded,
+                  color: Color(0xFFEF4444),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  isSi ? 'App එක වසා දැමීමට අවශ්‍යද?' : 'Close QuickBill POS?',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSi
+                      ? 'ඔබට ඇත්තටම QuickBill POS මෘදුකාංගය වසා දැමීමට අවශ්‍යද?'
+                      : 'Are you sure you want to close QuickBill POS?',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: isDark
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF475569),
+                    height: 1.45,
+                  ),
+                ),
+                if (warnings.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.amber.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: warnings
+                          .map(
+                            (line) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text(
+                                line,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark
+                                      ? Colors.amber.shade200
+                                      : Colors.amber.shade900,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                side: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF475569)
+                      : const Color(0xFFCBD5E1),
+                ),
+              ),
+              child: Text(
+                isSi ? 'නැහැ, රැඳී සිටින්න' : 'Cancel',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: Text(
+                isSi ? 'ඔව්, වසා දමන්න' : 'Yes, Close App',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      return confirmed == true ? AppExitResponse.exit : AppExitResponse.cancel;
+    } finally {
+      _isExitDialogOpen = false;
+    }
   }
 
   Future<DesktopLicenseState?> _activateLicenseWithGoogle() async {

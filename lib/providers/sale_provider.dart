@@ -10,11 +10,11 @@ import 'branch_provider.dart';
 import 'report_provider.dart';
 import 'preference_provider.dart';
 
-// All sales provider
-final salesProvider = FutureProvider<List<Sale>>((ref) async {
+// All sales provider (capped & header-only for low RAM; full items load on-demand from SQLite)
+final salesProvider = FutureProvider.autoDispose<List<Sale>>((ref) async {
   final db = ref.watch(databaseServiceProvider);
   final branchId = ref.watch(branchProvider).selectedBranch?.id ?? 1;
-  return await db.getAllSales(branchId);
+  return await db.getAllSales(branchId, limit: 300, includeItems: false);
 });
 
 // Today's sales provider
@@ -24,11 +24,11 @@ final todaySalesProvider = FutureProvider<List<Sale>>((ref) async {
   return await db.getSalesToday(branchId);
 });
 
-// Recent sales provider (for Returns screen)
-final recentSalesProvider = FutureProvider<List<Sale>>((ref) async {
+// Recent sales provider (for Returns screen — header-only, items fetched on demand)
+final recentSalesProvider = FutureProvider.autoDispose<List<Sale>>((ref) async {
   final db = ref.watch(databaseServiceProvider);
   final branchId = ref.watch(branchProvider).selectedBranch?.id ?? 1;
-  return await db.getAllSales(branchId);
+  return await db.getAllSales(branchId, limit: 150, includeItems: false);
 });
 
 // Today's stats provider
@@ -76,6 +76,7 @@ class SaleActions {
     String? customerName,
     String? customerPhone,
     String? notes,
+    bool allowNegativeStockOverride = false,
   }) async {
     final billNumber = await generateBillNumber();
     final db = ref.read(databaseServiceProvider);
@@ -114,7 +115,8 @@ class SaleActions {
     final staffCanOversell = employee != null &&
         employee.role != EmployeeRole.owner &&
         employee.rawPermissions.canSellOutOfStock;
-    final allowOversell = settings.allowNegativeStock || staffCanOversell;
+    final allowOversell =
+        settings.allowNegativeStock || staffCanOversell || allowNegativeStockOverride;
     final saleId = await db.insertSale(
       sale,
       cartItems,

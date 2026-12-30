@@ -32,7 +32,9 @@ import '../../models/product_batch.dart';
 import '../../models/discount.dart';
 import '../../providers/batch_provider.dart';
 import '../../providers/discount_provider.dart';
+import '../../providers/minimized_product_draft_provider.dart';
 import '../../services/database_service.dart';
+import '../../widgets/inventory/stock_increase_reason_dialog.dart';
 import '../../widgets/sinhala_transliteration_input.dart';
 import '../../widgets/sinhala_input_field.dart';
 import '../../widgets/inventory/barcode_batch_lookup_dialog.dart';
@@ -44,7 +46,14 @@ class AddProductScreen extends ConsumerStatefulWidget {
   final Product? product;
   final String? initialBarcode;
   final String? initialName;
-  const AddProductScreen({super.key, this.product, this.initialBarcode, this.initialName});
+  final MinimizedProductDraft? restoreDraft;
+  const AddProductScreen({
+    super.key,
+    this.product,
+    this.initialBarcode,
+    this.initialName,
+    this.restoreDraft,
+  });
 
   @override
   ConsumerState<AddProductScreen> createState() => _AddProductScreenState();
@@ -97,6 +106,62 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
   @override
   void initState() {
     super.initState();
+    final savedDraft = ref.read(minimizedProductDraftProvider);
+    final matchingSavedDraft = savedDraft != null &&
+            ((widget.product == null && savedDraft.editingProduct == null) ||
+                (widget.product != null &&
+                    savedDraft.editingProduct?.id != null &&
+                    savedDraft.editingProduct!.id == widget.product!.id))
+        ? savedDraft
+        : null;
+    final draft = widget.restoreDraft ?? matchingSavedDraft;
+    if (draft != null) {
+      if (matchingSavedDraft != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(minimizedProductDraftProvider.notifier).state = null;
+          }
+        });
+      }
+      _nameController.text = draft.name;
+      _nameSinhalaController.text = draft.nameSinhala;
+      _nameEnglishController.text = draft.nameEnglish;
+      _searchAliasesController.text = draft.searchAliases;
+      _barcodeController.text = draft.barcode.isNotEmpty
+          ? draft.barcode
+          : (widget.initialBarcode ?? '');
+      _priceController.text = draft.price;
+      _wholesalePriceController.text = draft.wholesalePrice;
+      _costPriceController.text = draft.costPrice;
+      _stockController.text = draft.stock;
+      _minStockController.text = draft.minStock;
+      _allowLoose = draft.allowLoose;
+      _allowPack = draft.allowPack;
+      _packSizeController.text = draft.packSize;
+      _packSizeUnit = draft.packSizeUnit;
+      _packUnit = draft.packUnit;
+      _packPriceController.text = draft.packPrice;
+      _packCostPriceController.text = draft.packCostPrice;
+      _selectedCategory = draft.selectedCategory;
+      _selectedUnit = draft.selectedUnit;
+      _productType = draft.productType;
+      _trackBatches = draft.trackBatches;
+      _mfgDate = draft.mfgDate;
+      _expDate = draft.expDate;
+      _discountController.text = draft.discount;
+      _discountType = draft.discountType;
+      _selectedSupplierId = draft.selectedSupplierId;
+      _imagePath = draft.imagePath;
+      _taxStatus = draft.taxStatus;
+      _customTaxRateController.text = draft.customTaxRate;
+      if (_nameSinhalaController.text.isNotEmpty ||
+          _nameEnglishController.text.isNotEmpty ||
+          _searchAliasesController.text.isNotEmpty) {
+        _showAdvancedBilingual = true;
+      }
+      _nameController.addListener(_onNameChanged);
+      return;
+    }
     if (widget.initialName != null && widget.initialName!.isNotEmpty) {
       _nameController.text = widget.initialName!;
     }
@@ -271,23 +336,30 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     try {
       String? finalImageUrl = _imagePath;
       
-      // If a new local image was picked, upload it to Storage
+      // If a new local image was picked, upload it to Storage with a short timeout
+      // so slow/offline internet never freezes Save (falls back safely to local path).
       if (_imagePath != null && !_imagePath!.startsWith('http')) {
-        final storage = ref.read(storageServiceProvider);
-        final shopUid = ref.read(activeShopUidProvider);
-        if (shopUid != null) {
-          final fileName = 'product_${DateTime.now().millisecondsSinceEpoch}.jpg';
-          final url = await storage.uploadImage(
-            path: 'shops/$shopUid/products/$fileName',
-            imageFile: File(_imagePath!),
-          );
-          if (url != null) {
-            finalImageUrl = url;
-            await LocalMediaStorageService.instance.saveLocalUploadedImage(
-              localFile: File(_imagePath!),
-              remoteUrl: url,
-            );
+        try {
+          final storage = ref.read(storageServiceProvider);
+          final shopUid = ref.read(activeShopUidProvider);
+          if (shopUid != null) {
+            final fileName = 'product_${DateTime.now().millisecondsSinceEpoch}.jpg';
+            final url = await storage
+                .uploadImage(
+                  path: 'shops/$shopUid/products/$fileName',
+                  imageFile: File(_imagePath!),
+                )
+                .timeout(const Duration(seconds: 4), onTimeout: () => null);
+            if (url != null) {
+              finalImageUrl = url;
+              await LocalMediaStorageService.instance.saveLocalUploadedImage(
+                localFile: File(_imagePath!),
+                remoteUrl: url,
+              );
+            }
           }
+        } catch (e) {
+          debugPrint('Image upload skipped (keeping local copy): $e');
         }
       }
 
@@ -373,7 +445,27 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
 
       int? savedProductId;
       if (widget.product != null) {
-        // Update existing product
+        final oldStock = widget.product!.stock;
+        final stockDiff = parsedStock - oldStock;
+        String stockChangeType = 'adjustment';
+
+        if (stockDiff > 0.0001 && mounted) {
+          final isSi = ref.read(settingsProvider).languageCode == 'si';
+          final choice = await StockIncreaseReasonDialog.show(
+            context,
+            titleItem: _nameController.text.trim(),
+            oldStock: oldStock,
+            newStock: parsedStock,
+            isSi: isSi,
+          );
+          if (choice == null) {
+            if (mounted) setState(() => _isSubmitting = false);
+            return;
+          }
+          stockChangeType = choice;
+        }
+
+        // Update existing product (keep old stock on product row if we're logging via adjustStock)
         final updatedProduct = widget.product!.copyWith(
           name: _nameController.text.trim(),
           nameSinhala: _nameSinhalaController.text.trim().isEmpty ? null : _nameSinhalaController.text.trim(),
@@ -384,7 +476,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           price: parsedPrice,
           wholesalePrice: parsedWholesale,
           costPrice: parsedCost,
-          stock: parsedStock,
+          stock: stockDiff.abs() > 0.0001 ? oldStock : parsedStock,
           minStock: parsedMinStock,
           category: _selectedCategory,
           unit: _selectedUnit,
@@ -406,7 +498,24 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           taxStatus: _taxStatus,
           customTaxRate: parsedCustomTax,
         );
-        await ref.read(productActionsProvider).updateProduct(updatedProduct);
+        final needsStockAdjust = stockDiff.abs() > 0.0001 && updatedProduct.id != null;
+        await ref.read(productActionsProvider).updateProduct(
+              updatedProduct,
+              skipInvalidate: needsStockAdjust,
+            );
+        if (needsStockAdjust) {
+          final diffStr = stockDiff == stockDiff.roundToDouble()
+              ? stockDiff.toInt().toString()
+              : stockDiff.toStringAsFixed(2);
+          await ref.read(productActionsProvider).adjustStock(
+            productId: updatedProduct.id!,
+            quantityChange: stockDiff,
+            type: stockChangeType,
+            notes: stockChangeType == 'purchase'
+                ? 'Edit Product: New Stock Added (+$diffStr)'
+                : 'Edit Product: Stock Correction ($oldStock -> $parsedStock)',
+          );
+        }
         savedProductId = updatedProduct.id;
       } else {
         // Add new product
@@ -470,6 +579,8 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
         }
       }
  
+      ref.read(minimizedProductDraftProvider.notifier).state = null;
+
       if (mounted) {
         Navigator.pop(context, true);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -489,6 +600,42 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     }
   }
  
+  void _minimizeDraft() {
+    ref.read(minimizedProductDraftProvider.notifier).state = MinimizedProductDraft(
+      editingProduct: widget.product,
+      name: _nameController.text,
+      nameSinhala: _nameSinhalaController.text,
+      nameEnglish: _nameEnglishController.text,
+      searchAliases: _searchAliasesController.text,
+      barcode: _barcodeController.text,
+      price: _priceController.text,
+      wholesalePrice: _wholesalePriceController.text,
+      costPrice: _costPriceController.text,
+      stock: _stockController.text,
+      minStock: _minStockController.text,
+      allowLoose: _allowLoose,
+      allowPack: _allowPack,
+      packSize: _packSizeController.text,
+      packSizeUnit: _packSizeUnit,
+      packUnit: _packUnit,
+      packPrice: _packPriceController.text,
+      packCostPrice: _packCostPriceController.text,
+      selectedCategory: _selectedCategory,
+      selectedUnit: _selectedUnit,
+      productType: _productType,
+      trackBatches: _trackBatches,
+      mfgDate: _mfgDate,
+      expDate: _expDate,
+      discount: _discountController.text,
+      discountType: _discountType,
+      selectedSupplierId: _selectedSupplierId,
+      imagePath: _imagePath,
+      taxStatus: _taxStatus,
+      customTaxRate: _customTaxRateController.text,
+    );
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
@@ -504,6 +651,23 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w800),
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8, top: 8, bottom: 8),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.amber,
+                side: BorderSide(color: Colors.amber.withValues(alpha: 0.65)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: _isSubmitting ? null : _minimizeDraft,
+              icon: const Icon(Icons.minimize_rounded, size: 17),
+              label: Text(
+                posL10n.isSi ? 'තබන්න (Minimize)' : 'Minimize',
+                style: GoogleFonts.notoSansSinhala(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 16, top: 8, bottom: 8),
             child: ElevatedButton.icon(

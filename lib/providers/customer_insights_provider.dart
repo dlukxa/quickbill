@@ -31,7 +31,7 @@ class CustomerInsight {
   });
 }
 
-final customerInsightsProvider = FutureProvider<List<CustomerInsight>>((ref) async {
+final customerInsightsProvider = FutureProvider.autoDispose<List<CustomerInsight>>((ref) async {
   final branchId = ref.watch(branchProvider).selectedBranch?.id ?? 1;
   final customers = await ref.watch(customersProvider.future);
   
@@ -130,7 +130,7 @@ extension SegmentColor on CustomerSegment {
 
 final customerSegmentFilterProvider = StateProvider<CustomerSegment?>((ref) => null);
 
-final filteredCustomerInsightsProvider = Provider<List<CustomerInsight>>((ref) {
+final filteredCustomerInsightsProvider = Provider.autoDispose<List<CustomerInsight>>((ref) {
   final insights = ref.watch(customerInsightsProvider).value ?? [];
   final segmentFilter = ref.watch(customerSegmentFilterProvider);
   final searchQuery = ref.watch(customerSearchProvider).toLowerCase();

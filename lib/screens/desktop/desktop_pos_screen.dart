@@ -33,6 +33,7 @@ import '../../models/business_modules.dart';
 import '../../providers/branch_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/held_bills_provider.dart';
+import '../../providers/rush_group_provider.dart';
 import '../../providers/pinned_products_provider.dart';
 import '../../services/customer_display_server.dart';
 import '../../services/database_service.dart';
@@ -42,6 +43,8 @@ import '../../widgets/pos/quick_return_exchange_dialog.dart';
 import '../../widgets/pos/cash_in_out_dialog.dart';
 import '../../widgets/pos/missing_items_dialog.dart';
 import '../../widgets/pos/out_of_stock_prompt_dialog.dart';
+import '../../widgets/pos/rush_group_panel.dart';
+import '../../widgets/inventory/stock_increase_reason_dialog.dart';
 import '../../widgets/hover_highlight.dart';
 import '../../widgets/pos/keyboard_shortcuts_dialog.dart';
 import '../../services/missing_items_service.dart';
@@ -112,6 +115,9 @@ class DesktopPosScreen extends ConsumerStatefulWidget {
 
 class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   String _searchQuery = '';
+  Timer? _searchDebounce;
+  bool _isRushGroupSaving = false;
+  bool _shiftTappedAlone = false;
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
   final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
@@ -133,6 +139,12 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   bool _showCartScrollDown = false;
   bool _hideUpsellStrip = false;
   List<Product>? _cachedPosProducts;
+  // Memoized POS catalog caches so rebuilds / search churn never re-filter 4,500+ products unnecessarily
+  List<Product>? _posFilterSource;
+  String _posFilterQueryKey = '';
+  List<Product> _posNonDeletedCache = const [];
+  List<Product> _posInStockCache = const [];
+  List<Product> _posFilteredCache = const [];
   static const int _catalogPageSize = 40;
   int _visibleCatalogLimit = 40;
   int _lastFilteredTotal = 0;
@@ -307,6 +319,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _scanCompletionTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _searchController.dispose();
@@ -638,19 +651,45 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   bool _handleKeyEvent(KeyEvent event) {
-    if (event is! KeyDownEvent) return false;
-
     // Only process POS shortcuts & barcode buffer when POS tab (index 0) is active
     if (!mounted || ref.read(desktopNavIndexProvider) != 0) {
+      _shiftTappedAlone = false;
       return false;
     }
 
     // Do not process global POS shortcuts if a modal/dialog or other route is currently pushed on top
     if (ModalRoute.of(context)?.isCurrent != true) {
+      _shiftTappedAlone = false;
       return false;
     }
 
     final key = event.logicalKey;
+    final isShiftKey = key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight ||
+        key == LogicalKeyboardKey.shift;
+
+    // Standalone Shift tap in Quick Bills mode -> instantly create next customer at the top!
+    // (Holding Shift + another key for uppercase typing cancels _shiftTappedAlone safely.)
+    if (event is KeyUpEvent) {
+      if (isShiftKey && _shiftTappedAlone) {
+        _shiftTappedAlone = false;
+        if (ref.read(settingsProvider).showQuickBillsMode &&
+            ref.read(rushGroupProvider).isModeActive) {
+          _addNewRushGroup();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (event is! KeyDownEvent) return false;
+
+    if (isShiftKey) {
+      _shiftTappedAlone = true;
+      return false;
+    } else {
+      _shiftTappedAlone = false;
+    }
 
     // F2 = Focus Search Bar
     if (key == LogicalKeyboardKey.f2) {
@@ -668,10 +707,18 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       _searchFocusNode.unfocus();
     }
 
-    // F12 or Ctrl+Enter / Cmd+Enter = Quick Checkout
+    // F12 or Ctrl+Enter / Cmd+Enter = Quick Checkout (or Save All Groups in Quick Bills Mode)
     if (key == LogicalKeyboardKey.f12 ||
         ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) &&
             (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed))) {
+      final rushState = ref.read(rushGroupProvider);
+      if (ref.read(settingsProvider).showQuickBillsMode && rushState.isModeActive) {
+        if (_computeRushGroupsGrandTotal(ref.read(cartProvider)) > 0) {
+          _saveRushGroupAsSingleBill();
+          return true;
+        }
+        return false;
+      }
       final cart = ref.read(cartProvider);
       if (cart.isNotEmpty) {
         final subtotal = cart.fold(0.0, (s, item) => s + item.total);
@@ -697,8 +744,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       return true;
     }
 
-    // F6 = Hold / Park Current Bill (when cart is non-empty)
+    // F6 = Hold / Park Current Bill (or New Group in Quick Bills Mode)
     if (key == LogicalKeyboardKey.f6) {
+      if (ref.read(settingsProvider).showQuickBillsMode &&
+          ref.read(rushGroupProvider).isModeActive) {
+        _addNewRushGroup();
+        return true;
+      }
       if (ref.read(cartProvider).isNotEmpty) {
         _holdCurrentBill();
         return true;
@@ -730,6 +782,20 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 HardwareKeyboard.instance.isMetaPressed))) {
       _ejectCashDrawer(isManual: true);
       return true;
+    }
+
+    // If another TextField (e.g., Cash Given box in Quick Bills) is focused,
+    // do not hijack its digits or Enter key as a barcode scan.
+    final primaryFocusCtx = FocusManager.instance.primaryFocus?.context;
+    final isOtherEditableFocused = !_searchFocusNode.hasFocus &&
+        primaryFocusCtx != null &&
+        (primaryFocusCtx.widget is EditableText ||
+            primaryFocusCtx.findAncestorWidgetOfExactType<EditableText>() !=
+                null);
+    if (isOtherEditableFocused) {
+      _barcodeBuffer.clear();
+      _lastKeystroke = null;
+      return false;
     }
 
     // Enter or Tab = End of wired/USB barcode scan (scanners send Enter, NumpadEnter, or Tab)
@@ -998,6 +1064,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         context,
         productName: prod.name,
         currentStock: prod.calculatedStock,
+        requestedQty: effectiveQty,
         unit: prod.unit,
         isSi: liveSettings.languageCode == 'si',
         canEnableSetting: canEnable,
@@ -1006,6 +1073,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       if (!mounted) return;
       if (action == OutOfStockPromptAction.enableAndProceed) {
         await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+        ref.read(cartProvider.notifier).addProduct(
+              prod,
+              quantity: effectiveQty,
+              customPrice: _activeWholesaleOverride(prod),
+            );
+        PosSoundService.instance.playSuccess();
+      } else if (action == OutOfStockPromptAction.allowOnce) {
         ref.read(cartProvider.notifier).addProduct(
               prod,
               quantity: effectiveQty,
@@ -1516,7 +1590,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     final l10n = PosL10n.of(ref.read(settingsProvider).languageCode);
     try {
       final branchId = ref.read(branchProvider).selectedBranch?.id ?? 1;
-      final sales = await DatabaseService.instance.getAllSales(branchId);
+      final sales = await DatabaseService.instance.getAllSales(
+        branchId,
+        limit: 1,
+        includeItems: true,
+      );
       if (sales.isEmpty) {
         _showBarcodeSnack(
           l10n.isSi ? 'නැවත print කිරීමට බිල්පතක් නැත' : 'No recent bill found to reprint',
@@ -1525,9 +1603,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         return;
       }
       final latestSale = sales.first;
-      final items = latestSale.id != null
-          ? await DatabaseService.instance.getSaleItems(latestSale.id!)
-          : <SaleItem>[];
+      final items = latestSale.items.isNotEmpty
+          ? latestSale.items
+          : (latestSale.id != null
+              ? await DatabaseService.instance.getSaleItems(latestSale.id!)
+              : <SaleItem>[]);
       final settings = ref.read(settingsProvider);
 
       await PrintingService.instance.printReceiptUnified(
@@ -2100,7 +2180,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     ),
                     SizedBox(
                       width: effectiveCartWidth,
-                      child: _buildCartPanel(isDark),
+                      child: Consumer(
+                        builder: (context, cartRef, _) =>
+                            _buildCartPanel(isDark, cartRef),
+                      ),
                     ),
                     if (_showCashierPanel && isOwner)
                       SizedBox(width: 320, child: _buildCashierPanel(isDark)),
@@ -2666,8 +2749,28 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                           autofocus: true,
                           textInputAction: TextInputAction.go,
                           onSubmitted: (v) => _handleBarcodeScan(v),
-                          onChanged: (v) => setState(() => _searchQuery = v.trim()),
-                          onConverted: () => setState(() => _searchQuery = _searchController.text.trim()),
+                          onChanged: (v) {
+                            final trimmed = v.trim();
+                            _searchDebounce?.cancel();
+                            if (trimmed.isEmpty) {
+                              if (_searchQuery.isNotEmpty) {
+                                setState(() => _searchQuery = '');
+                              }
+                            } else {
+                              _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+                                if (mounted && _searchQuery != trimmed) {
+                                  setState(() => _searchQuery = trimmed);
+                                }
+                              });
+                            }
+                          },
+                          onConverted: () {
+                            _searchDebounce?.cancel();
+                            final trimmed = _searchController.text.trim();
+                            if (_searchQuery != trimmed) {
+                              setState(() => _searchQuery = trimmed);
+                            }
+                          },
                           style: GoogleFonts.notoSansSinhala(color: textColor, fontSize: 13.5),
                           decoration: InputDecoration(
                             hintText: l10n.searchHint,
@@ -3058,27 +3161,47 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   }
                   return const Center(child: CircularProgressIndicator());
                 }
-                final nonDeleted = products.where((p) => p.deleted != true).toList();
+                if (!identical(_posFilterSource, products)) {
+                  final nd = <Product>[];
+                  final inStock = <Product>[];
+                  for (final p in products) {
+                    if (p.deleted == true) continue;
+                    nd.add(p);
+                    if (p.type != 'product' || p.calculatedStock > 0) {
+                      inStock.add(p);
+                    }
+                  }
+                  _posNonDeletedCache = nd;
+                  _posInStockCache = inStock;
+                  _posFilterSource = products;
+                  _posFilterQueryKey = '\x00__dirty__';
+                }
+                final nonDeleted = _posNonDeletedCache;
+                final posInStock = _posInStockCache;
+
                 // Hide 0-stock products from default POS catalog, but when searching
                 // show them as disabled/dimmed cards so staff know they exist in Inventory
                 // and can 1-click restock & bill them.
-                final posInStock = nonDeleted
-                    .where((p) => p.type != 'product' || p.calculatedStock > 0)
-                    .toList();
-                final List<Product> filtered;
-                if (_searchQuery.isEmpty) {
-                  filtered = posInStock;
-                } else {
-                  final rawMatches =
-                      SinhalaSearchService.filterAndRank(nonDeleted, _searchQuery);
-                  final inStockMatches = rawMatches
-                      .where((p) => p.type != 'product' || p.calculatedStock > 0)
-                      .toList();
-                  final outStockMatches = rawMatches
-                      .where((p) => p.type == 'product' && p.calculatedStock <= 0)
-                      .toList();
-                  filtered = [...inStockMatches, ...outStockMatches];
+                if (_posFilterQueryKey != _searchQuery) {
+                  if (_searchQuery.isEmpty) {
+                    _posFilteredCache = posInStock;
+                  } else {
+                    final rawMatches =
+                        SinhalaSearchService.filterAndRank(nonDeleted, _searchQuery);
+                    final inStockMatches = <Product>[];
+                    final outStockMatches = <Product>[];
+                    for (final p in rawMatches) {
+                      if (p.type != 'product' || p.calculatedStock > 0) {
+                        inStockMatches.add(p);
+                      } else {
+                        outStockMatches.add(p);
+                      }
+                    }
+                    _posFilteredCache = [...inStockMatches, ...outStockMatches];
+                  }
+                  _posFilterQueryKey = _searchQuery;
                 }
+                final filtered = _posFilteredCache;
 
                 if (filtered.isEmpty) {
                   if (nonDeleted.isEmpty) {
@@ -3993,6 +4116,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           context,
           productName: product.name,
           currentStock: remaining,
+          requestedQty: 1,
           unit: product.unit,
           isSi: liveSettings.languageCode == 'si',
           canEnableSetting: canEnable,
@@ -4003,11 +4127,12 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           await _showQuickRestockAndBillDialog(product);
           return;
         }
-        if (action != OutOfStockPromptAction.enableAndProceed) {
+        if (action == OutOfStockPromptAction.enableAndProceed) {
+          await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+          if (!mounted) return;
+        } else if (action != OutOfStockPromptAction.allowOnce) {
           return;
         }
-        await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
-        if (!mounted) return;
       }
     }
 
@@ -4139,11 +4264,16 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
 
   // ─── Cart Panel ────────────────────────────────────────────────────────────
 
-  Widget _buildCartPanel(bool isDark) {
-    final cart = ref.watch(cartProvider);
-    final settings = ref.watch(settingsProvider);
+  Widget _buildCartPanel(bool isDark, WidgetRef cartRef) {
+    final cart = cartRef.watch(cartProvider);
+    final settings = cartRef.watch(settingsProvider);
+    final rushState = cartRef.watch(rushGroupProvider);
+    final quickBillsEnabled = settings.showQuickBillsMode;
+    final isRushGroupMode = quickBillsEnabled && rushState.isModeActive;
+    final rushEntries = rushState.entries;
+    final activeRushIdx = rushState.activeIndex;
     final l10n = PosL10n.of(settings.languageCode);
-    final taxBreakdown = ref.watch(cartTaxBreakdownProvider);
+    final taxBreakdown = cartRef.watch(cartTaxBreakdownProvider);
     final grossSubtotal = taxBreakdown.grossSubtotal;
     final totalItemDiscount = taxBreakdown.itemDiscountTotal;
     final totalVat = taxBreakdown.totalVat;
@@ -4152,6 +4282,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     final isInclusive = taxBreakdown.pricingType == 'inclusive';
 
     if (CustomerDisplayServer.instance.isRunning) {
+      final activeRush = isRushGroupMode ? rushState.activeEntry : null;
+      final liveCashGiven = activeRush?.cashGiven;
+      final liveChange = (liveCashGiven != null && liveCashGiven >= total)
+          ? (liveCashGiven - total)
+          : null;
       CustomerDisplayServer.instance.updateSnapshot(
         shopName: settings.shopName,
         currency: 'Rs.',
@@ -4161,6 +4296,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         billDiscount: taxBreakdown.billDiscount,
         savings: taxBreakdown.totalDiscount,
         total: total,
+        cashPaid: liveCashGiven,
+        change: liveChange,
       );
     }
 
@@ -4168,131 +4305,336 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
     final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
         color: cartBg,
-        border: Border(left: BorderSide(color: borderColor)),
+        border: Border(
+          left: BorderSide(
+            color: isRushGroupMode
+                ? const Color(0xFFF59E0B).withValues(alpha: 0.8)
+                : borderColor,
+            width: isRushGroupMode ? 2 : 1,
+          ),
+        ),
       ),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: borderColor)),
+              color: isRushGroupMode
+                  ? const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.12 : 0.09)
+                  : Colors.transparent,
+              border: Border(
+                bottom: BorderSide(
+                  color: isRushGroupMode
+                      ? const Color(0xFFF59E0B).withValues(alpha: 0.45)
+                      : borderColor,
+                ),
+              ),
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  key: _cartHeaderKey,
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.shopping_cart_rounded, color: Color(0xFF10B981), size: 16),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    l10n.currentBill,
-                    style: GoogleFonts.notoSansSinhala(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: textColor,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (cart.isNotEmpty) ...[
-                  const SizedBox(width: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '${cart.length}',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                // Row 1: Title + Animated කෙටි බිල් [ON/OFF] Switch (never truncated!)
+                Row(
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      key: _cartHeaderKey,
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: (isRushGroupMode
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF10B981))
+                            .withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: Icon(
+                          isRushGroupMode
+                              ? Icons.bolt_rounded
+                              : Icons.shopping_cart_rounded,
+                          key: ValueKey(isRushGroupMode),
+                          color: isRushGroupMode
+                              ? const Color(0xFFF59E0B)
+                              : const Color(0xFF10B981),
+                          size: 16,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Tooltip(
-                    message: l10n.isSi
-                        ? 'මෙම බිල minimize කර අලුත් බිලක් ආරම්භ කරන්න'
-                        : 'Minimize this bill & start a new bill',
-                    child: InkWell(
-                      onTap: _holdCurrentBill,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          child: Text(
+                            isRushGroupMode
+                                ? (l10n.isSi ? 'කෙටි බිල්' : 'Quick Bills')
+                                : l10n.currentBill,
+                            key: ValueKey('cart_title_$isRushGroupMode'),
+                            style: GoogleFonts.notoSansSinhala(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: isRushGroupMode
+                                  ? (isDark
+                                      ? const Color(0xFFFCD34D)
+                                      : const Color(0xFFB45309))
+                                  : textColor,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.minimize_rounded,
-                              size: 14,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                      ),
+                    ),
+                    // Sleek Animated ON/OFF Toggle for කෙටි බිල් (only shown if enabled in Settings)
+                    if (quickBillsEnabled)
+                    Tooltip(
+                      message: l10n.isSi
+                          ? 'කෙටි බිල් ON / OFF කරන්න (F6: අලුත් කෙටි බිල • F12: Save)'
+                          : 'Toggle Quick Bills ON / OFF (F6: New Quick Bill • F12: Save)',
+                      child: InkWell(
+                        onTap: _toggleRushGroupMode,
+                        borderRadius: BorderRadius.circular(20),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.fromLTRB(8, 3.5, 4, 3.5),
+                          decoration: BoxDecoration(
+                            color: isRushGroupMode
+                                ? const Color(0xFFF59E0B)
+                                    .withValues(alpha: isDark ? 0.22 : 0.18)
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.07)
+                                    : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: isRushGroupMode
+                                  ? const Color(0xFFF59E0B)
+                                  : (isDark
+                                      ? Colors.white12
+                                      : const Color(0xFFCBD5E1)),
+                              width: isRushGroupMode ? 1.3 : 1,
                             ),
-                            const SizedBox(width: 3),
-                            Text(
-                              l10n.isSi ? 'තබන්න' : 'Hold',
-                              style: GoogleFonts.notoSansSinhala(
-                                color: isDark ? Colors.white : const Color(0xFF1E293B),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bolt_rounded,
+                                size: 13,
+                                color: isRushGroupMode
+                                    ? const Color(0xFFF59E0B)
+                                    : (isDark
+                                        ? Colors.white54
+                                        : const Color(0xFF64748B)),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 3),
+                              Text(
+                                l10n.isSi ? 'කෙටි බිල්' : 'Quick',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontSize: 10.8,
+                                  fontWeight: FontWeight.w800,
+                                  color: isRushGroupMode
+                                      ? (isDark
+                                          ? const Color(0xFFFCD34D)
+                                          : const Color(0xFFB45309))
+                                      : (isDark
+                                          ? Colors.white70
+                                          : const Color(0xFF475569)),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                width: 36,
+                                height: 19,
+                                padding: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  color: isRushGroupMode
+                                      ? const Color(0xFFF59E0B)
+                                      : (isDark
+                                          ? const Color(0xFF334155)
+                                          : const Color(0xFFCBD5E1)),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Align(
+                                      alignment: isRushGroupMode
+                                          ? Alignment.centerLeft
+                                          : Alignment.centerRight,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 3),
+                                        child: Text(
+                                          isRushGroupMode ? 'ON' : 'OFF',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 7.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: isRushGroupMode
+                                                ? Colors.black87
+                                                : (isDark
+                                                    ? Colors.white60
+                                                    : Colors.black54),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    AnimatedAlign(
+                                      duration: const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      alignment: isRushGroupMode
+                                          ? Alignment.centerRight
+                                          : Alignment.centerLeft,
+                                      child: Container(
+                                        width: 15,
+                                        height: 15,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          shape: BoxShape.circle,
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.22),
+                                              blurRadius: 3,
+                                              offset: const Offset(0, 1),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 5),
-                  Tooltip(
-                    message: l10n.clearBillBtn,
-                    child: InkWell(
-                      onTap: () => _showClearCartConfirmationDialog(context, ref),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                  ],
+                ),
+                // Row 2: Compact Cart Tools strip (Count badge + Hold + Clear with full labels)
+                if (!isRushGroupMode && cart.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2.5),
                         decoration: BoxDecoration(
-                          color: Colors.redAccent.withValues(alpha: 0.12),
+                          color: const Color(0xFF10B981).withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
+                          border: Border.all(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.delete_sweep_rounded, size: 14, color: Colors.redAccent),
-                            const SizedBox(width: 3),
-                            Text(
-                              l10n.isSi ? 'ඉවත්' : l10n.clear,
-                              style: GoogleFonts.notoSansSinhala(
-                                color: Colors.redAccent,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          l10n.isSi
+                              ? 'භාණ්ඩ ${cart.length}'
+                              : '${cart.length} items',
+                          style: GoogleFonts.notoSansSinhala(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF10B981),
+                          ),
                         ),
                       ),
-                    ),
+                      const Spacer(),
+                      Tooltip(
+                        message: l10n.isSi
+                            ? 'මෙම බිල minimize කර අලුත් බිලක් ආරම්භ කරන්න (F6)'
+                            : 'Minimize this bill & start a new bill (F6)',
+                        child: InkWell(
+                          onTap: _holdCurrentBill,
+                          borderRadius: BorderRadius.circular(7),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.07)
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: isDark
+                                    ? Colors.white12
+                                    : const Color(0xFFCBD5E1),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.minimize_rounded,
+                                  size: 13,
+                                  color: isDark
+                                      ? const Color(0xFF94A3B8)
+                                      : const Color(0xFF475569),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  l10n.isSi ? 'තබන්න' : 'Hold',
+                                  style: GoogleFonts.notoSansSinhala(
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF1E293B),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: l10n.clearBillBtn,
+                        child: InkWell(
+                          onTap: () =>
+                              _showClearCartConfirmationDialog(context, ref),
+                          borderRadius: BorderRadius.circular(7),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: Colors.redAccent.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.delete_sweep_rounded,
+                                    size: 13, color: Colors.redAccent),
+                                const SizedBox(width: 3),
+                                Text(
+                                  l10n.isSi ? 'ඉවත්' : l10n.clear,
+                                  style: GoogleFonts.notoSansSinhala(
+                                    color: Colors.redAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ],
@@ -4446,7 +4788,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               );
             },
           ),
-          // Customer selection strip
+          // Customer selection strip (hidden in Rush Group mode for maximum space)
+          if (!isRushGroupMode)
           Consumer(
             builder: (context, ref, _) {
               final selectedCustomer = ref.watch(selectedCustomerProvider);
@@ -4555,8 +4898,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
             },
           ),
           // ⚡ 1-Tap Quick Price Chips (customizable in Settings) for fast small items
-          if (ref.watch(settingsProvider).showQuickItemChips &&
-              ref.watch(settingsProvider).quickItemAmounts.isNotEmpty)
+          if (settings.showQuickItemChips &&
+              settings.quickItemAmounts.isNotEmpty)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -4577,13 +4920,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                   ),
                   const SizedBox(width: 4),
                   for (int idx = 0;
-                      idx < ref.watch(settingsProvider).quickItemAmounts.length;
+                      idx < settings.quickItemAmounts.length;
                       idx++) ...[
                     if (idx > 0) const SizedBox(width: 5),
                     Expanded(
                       child: Builder(
                         builder: (_) {
-                          final amt = ref.watch(settingsProvider).quickItemAmounts[idx];
+                          final amt = settings.quickItemAmounts[idx];
                           return HoverHighlight(
                             hoverScale: 1.03,
                             builder: (chipCtx, isHovered) => InkWell(
@@ -4642,7 +4985,48 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               ),
             ),
           Expanded(
-            child: cart.isEmpty
+            child: isRushGroupMode
+                ? RushGroupVerticalList(
+                    entries: rushEntries,
+                    activeIndex: activeRushIdx,
+                    liveActiveCart: cart,
+                    isDark: isDark,
+                    isSi: l10n.isSi,
+                    onSelectGroup: _selectRushGroup,
+                    onUpdateCashGiven: (idx, cashVal) {
+                      ref.read(rushGroupProvider.notifier).updateCashGiven(idx, cashVal);
+                    },
+                    onToggleSettled: (idx) {
+                      final updated =
+                          ref.read(rushGroupProvider.notifier).toggleSettled(idx);
+                      if (updated != null &&
+                          updated.changeSettled &&
+                          updated.changeDue > 0.009 &&
+                          settings.autoOpenCashDrawerOnCashStart) {
+                        CashDrawerService.instance.openCashDrawer(settings);
+                      }
+                    },
+                    onRemoveGroup: _removeRushGroup,
+                    onAdjustActiveItemQty: (itemIdx, delta) {
+                      final items = List<CartItem>.from(ref.read(cartProvider));
+                      if (itemIdx < 0 || itemIdx >= items.length) return;
+                      final nextQty = items[itemIdx].quantity + delta;
+                      if (nextQty <= 0) {
+                        items.removeAt(itemIdx);
+                      } else {
+                        items[itemIdx] = items[itemIdx].copyWith(quantity: nextQty);
+                      }
+                      ref.read(cartProvider.notifier).state = items;
+                    },
+                    onRemoveActiveItem: (itemIdx) {
+                      final items = List<CartItem>.from(ref.read(cartProvider));
+                      if (itemIdx < 0 || itemIdx >= items.length) return;
+                      items.removeAt(itemIdx);
+                      ref.read(cartProvider.notifier).state = items;
+                    },
+                    onAddNewGroup: _addNewRushGroup,
+                  )
+                : cart.isEmpty
                 ? Center(
                     child: EmptyCartMiniGame(
                       isDark: isDark,
@@ -4876,13 +5260,14 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               },
             ),
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.all(isRushGroupMode ? 12 : 16),
             decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: borderColor))),
             child: Column(
               children: [
-                if (cart.isNotEmpty &&
-                    ref.watch(settingsProvider).showQuickCashNoBillButton) ...[
+                if (!isRushGroupMode &&
+                    cart.isNotEmpty &&
+                    settings.showQuickCashNoBillButton) ...[
                   Builder(
                     builder: (_) {
                       double totalPcs = 0.0;
@@ -4945,6 +5330,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     },
                   ),
                 ],
+                if (!isRushGroupMode) ...[
                 _TotalRow(
                     label: l10n.subtotal,
                     value: Formatters.currency(grossSubtotal),
@@ -5001,14 +5387,62 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                 ],
                 const SizedBox(height: 8),
                 Divider(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                ],
                 _TotalRow(
-                    label: l10n.total,
-                    value: Formatters.currency(total),
+                    label: isRushGroupMode
+                        ? (l10n.isSi
+                            ? 'මුළු කෙටි බිල් (${rushEntries.length})'
+                            : 'Quick Bills (${rushEntries.length})')
+                        : l10n.total,
+                    value: Formatters.currency(
+                        isRushGroupMode ? _computeRushGroupsGrandTotal(cart) : total),
                     isTotal: true,
                     isDark: isDark),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                if (isRushGroupMode) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: ElevatedButton.icon(
+                      onPressed: (_isRushGroupSaving ||
+                              _computeRushGroupsGrandTotal(cart) <= 0)
+                          ? null
+                          : () => _saveRushGroupAsSingleBill(),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryGreen,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor:
+                            isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: _isRushGroupSaving
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_rounded, size: 17),
+                      label: Text(
+                        l10n.isSi
+                            ? 'කෙටි බිල් Save (No Print)'
+                            : 'Save Quick Bills (No Print)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.notoSansSinhala(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
                 if (cart.isNotEmpty &&
-                    ref.watch(settingsProvider).showQuickCashNoBillButton) ...[
+                    settings.showQuickCashNoBillButton) ...[
                   SizedBox(
                     width: double.infinity,
                     height: 40,
@@ -5105,12 +5539,230 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     ),
                   ),
                 ),
+                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  double _computeRushGroupsGrandTotal(List<CartItem> liveActiveCart) {
+    final rushState = ref.read(rushGroupProvider);
+    double sum = 0.0;
+    for (int i = 0; i < rushState.entries.length; i++) {
+      if (i == rushState.activeIndex) {
+        sum += liveActiveCart.fold<double>(0.0, (s, c) => s + c.total);
+      } else {
+        sum += rushState.entries[i].total;
+      }
+    }
+    return sum;
+  }
+
+  void _toggleRushGroupMode() {
+    final liveCart = ref.read(cartProvider);
+    final itemsToLoad =
+        ref.read(rushGroupProvider.notifier).toggleMode(liveCart);
+    if (itemsToLoad != null) {
+      ref.read(cartProvider.notifier).state = itemsToLoad;
+    }
+  }
+
+  void _selectRushGroup(int newIndex) {
+    final itemsToLoad = ref
+        .read(rushGroupProvider.notifier)
+        .selectGroup(newIndex, ref.read(cartProvider));
+    if (itemsToLoad != null) {
+      ref.read(cartProvider.notifier).state = itemsToLoad;
+      _searchFocusNode.requestFocus();
+    }
+  }
+
+  void _addNewRushGroup() {
+    final switchedOrCreated = ref
+        .read(rushGroupProvider.notifier)
+        .addNewGroup(ref.read(cartProvider));
+    if (switchedOrCreated) {
+      ref.read(cartProvider.notifier).clear();
+      PosSoundService.instance.playSuccess();
+    }
+    _searchFocusNode.requestFocus();
+  }
+
+  void _removeRushGroup(int index) {
+    final nextItems = ref
+        .read(rushGroupProvider.notifier)
+        .removeGroup(index, ref.read(cartProvider));
+    ref.read(cartProvider.notifier).state = nextItems;
+  }
+
+  /// Saves all accumulated Rush Group customer entries as a single combined
+  /// Cash sale without printing a receipt.
+  Future<void> _saveRushGroupAsSingleBill({
+    bool allowNegativeOverride = false,
+  }) async {
+    if (_isRushGroupSaving) return;
+    ref.read(rushGroupProvider.notifier).syncActiveCart(ref.read(cartProvider));
+    final rushEntries = ref.read(rushGroupProvider).entries;
+    final combined = <CartItem>[];
+    int totalCustomers = 0;
+
+    void mergeItems(List<CartItem> source) {
+      for (final item in source) {
+        final matchIdx = combined.indexWhere((existing) {
+          if (item.isQuickItem && existing.isQuickItem) {
+            return existing.customItemName == item.customItemName &&
+                existing.customItemPrice == item.customItemPrice;
+          }
+          if (!item.isQuickItem && !existing.isQuickItem) {
+            return existing.product?.id == item.product?.id &&
+                existing.batchId == item.batchId &&
+                existing.selectedUnit == item.selectedUnit &&
+                existing.sellingMode == item.sellingMode &&
+                existing.customSellingPrice == item.customSellingPrice;
+          }
+          return false;
+        });
+        if (matchIdx != -1) {
+          final ex = combined[matchIdx];
+          combined[matchIdx] = ex.copyWith(
+            quantity: ex.quantity + item.quantity,
+            discount: ex.discount + item.discount,
+          );
+        } else {
+          combined.add(item.copyWith());
+        }
+      }
+    }
+
+    for (final entry in rushEntries) {
+      if (entry.items.isNotEmpty) {
+        mergeItems(entry.items);
+        totalCustomers += 1;
+      }
+    }
+
+    if (combined.isEmpty) return;
+
+    setState(() => _isRushGroupSaving = true);
+    try {
+      final settings = ref.read(settingsProvider);
+      final taxInputs = combined
+          .map((c) => TaxInputItem(
+                productId: c.itemType == 'product' && !c.isQuickItem
+                    ? (c.product?.id ?? 0)
+                    : 0,
+                name: c.itemName,
+                quantity: c.pricingQuantity,
+                unitPrice: c.itemPrice,
+                itemDiscount: c.discount,
+                taxStatus: c.taxStatus,
+                customTaxRate: c.customTaxRate,
+              ))
+          .toList();
+      final taxBreakdown = TaxCalculator.calculate(
+        items: taxInputs,
+        defaultVatRate: settings.defaultVatRate,
+        isVatEnabled: settings.isVatEnabled,
+        pricingType: settings.vatPricingType,
+        billDiscount: 0.0,
+      );
+      final netTotal = (taxBreakdown.grandTotal * 100).round() / 100.0;
+      final saleActions = ref.read(saleActionsProvider);
+      final createdSale = await saleActions.createSale(
+        cartItems: combined,
+        total: netTotal,
+        discount: 0.0,
+        paymentMethod: 'cash',
+        notes: 'Quick Bills ($totalCustomers customers)',
+        taxableAmount: taxBreakdown.taxableAmount,
+        taxExemptAmount: taxBreakdown.exemptAmount,
+        taxZeroRatedAmount: taxBreakdown.zeroRatedAmount,
+        tax: taxBreakdown.totalVat,
+        isVatEnabled: settings.isVatEnabled,
+        vatRate: settings.defaultVatRate,
+        pricingType: settings.vatPricingType,
+        invoiceType: settings.vatInvoiceMode,
+        allowNegativeStockOverride: allowNegativeOverride,
+      );
+
+      if (settings.autoOpenCashDrawerOnSaleComplete ||
+          settings.autoOpenCashDrawerOnCashStart) {
+        CashDrawerService.instance.openCashDrawer(settings);
+      }
+
+      SmartIntelligenceService.instance.invalidateBasketCache();
+      ref.read(cartProvider.notifier).clear();
+      ref.read(rushGroupProvider.notifier).resetAfterSave();
+      PosSoundService.instance.playSuccess();
+
+      if (mounted) {
+        final isSi = settings.languageCode == 'si';
+        _showBarcodeSnack(
+          isSi
+              ? '✓ කෙටි බිල් ($totalCustomers දෙනෙක්) • ${Formatters.currency(netTotal)} සටහන් විය! (#${createdSale.billNumber})'
+              : '✓ Quick Bills ($totalCustomers customers) • ${Formatters.currency(netTotal)} saved! (#${createdSale.billNumber})',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString();
+        final isOutOfStockError = msg.contains('Insufficient stock') ||
+            msg.contains('Insufficient batch stock');
+        if (isOutOfStockError) {
+          final liveSettings = ref.read(settingsProvider);
+          final currentEmp = ref.read(currentEmployeeProvider).value;
+          final canEnable =
+              currentEmp == null || currentEmp.role == EmployeeRole.owner;
+          final minusItems = <String>[];
+          for (final item in combined) {
+            final p = item.product;
+            if (p != null && p.type == 'product') {
+              final avail = p.trackBatches ? p.calculatedStock : p.stock;
+              final after = avail - item.baseQuantity;
+              if (after < -0.0001) {
+                minusItems.add(
+                    '${p.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${p.unit}');
+              }
+            }
+          }
+          final firstProd = combined
+              .map((c) => c.product)
+              .whereType<Product>()
+              .firstOrNull;
+          final action = await OutOfStockPromptDialog.show(
+            context,
+            productName: firstProd?.name ?? 'Product',
+            currentStock: firstProd == null
+                ? 0
+                : (firstProd.trackBatches
+                    ? firstProd.calculatedStock
+                    : firstProd.stock),
+            unit: firstProd?.unit ?? 'pcs',
+            isSi: liveSettings.languageCode == 'si',
+            canEnableSetting: canEnable,
+            isCheckoutContext: true,
+            affectedItemsSummary: minusItems.isNotEmpty ? minusItems : null,
+          );
+          if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
+            await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
+            setState(() => _isRushGroupSaving = false);
+            await _saveRushGroupAsSingleBill(allowNegativeOverride: true);
+            return;
+          } else if (action == OutOfStockPromptAction.allowOnce && mounted) {
+            setState(() => _isRushGroupSaving = false);
+            await _saveRushGroupAsSingleBill(allowNegativeOverride: true);
+            return;
+          }
+        } else {
+          _showBarcodeSnack('Error saving group bill: $e', isError: true);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isRushGroupSaving = false);
+    }
   }
 
   /// 1-Tap Express Cash completion for fast small sales (toffees, ice cream, etc.):
@@ -7163,7 +7815,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
     _triggerCashDrawerOnAmountSelected(allowPartialTap: true);
   }
 
-  Future<void> _processSale() async {
+  Future<void> _processSale({bool allowNegativeOverride = false}) async {
     final isCredit = _paymentMethod == 'credit';
     if (isCredit && widget.customer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -7270,6 +7922,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
         invoiceType: _invoiceType,
         customerTin: _customerTinController.text.trim().isEmpty ? null : _customerTinController.text.trim(),
         customerVatNumber: _customerVatController.text.trim().isEmpty ? null : _customerVatController.text.trim(),
+        allowNegativeStockOverride: allowNegativeOverride,
       );
 
       // Award & deduct Customer Loyalty Points when a customer is attached
@@ -7319,25 +7972,47 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
           final liveSettings = ref.read(settingsProvider);
           final currentEmp = ref.read(currentEmployeeProvider).value;
           final canEnable = currentEmp == null || currentEmp.role == EmployeeRole.owner;
-          final firstProd = widget.cartItems
-              .map((c) => c.product)
-              .whereType<Product>()
-              .firstOrNull;
+          final minusItems = <String>[];
+          for (final item in widget.cartItems) {
+            final p = item.product;
+            if (p != null && p.type == 'product') {
+              final avail = p.trackBatches ? p.calculatedStock : p.stock;
+              final after = avail - item.baseQuantity;
+              if (after < -0.0001) {
+                minusItems.add('${p.name}: ${avail.toStringAsFixed(0)} ➔ ${after.toStringAsFixed(0)} ${p.unit}');
+              }
+            }
+          }
+          final firstMinusItem = widget.cartItems.where((c) {
+            final p = c.product;
+            if (p == null || p.type != 'product') return false;
+            final avail = p.trackBatches ? p.calculatedStock : p.stock;
+            return (avail - c.baseQuantity) < -0.0001;
+          }).firstOrNull;
+          final firstProd = firstMinusItem?.product ??
+              widget.cartItems.map((c) => c.product).whereType<Product>().firstOrNull;
           final action = await OutOfStockPromptDialog.show(
             context,
             productName: firstProd?.name ?? 'Product',
-            currentStock: firstProd?.calculatedStock ?? 0,
+            currentStock: firstProd == null
+                ? 0
+                : (firstProd.trackBatches ? firstProd.calculatedStock : firstProd.stock),
+            requestedQty: firstMinusItem?.baseQuantity ?? 1,
             unit: firstProd?.unit ?? 'pcs',
             isSi: liveSettings.languageCode == 'si',
             canEnableSetting: canEnable,
             isCheckoutContext: true,
+            affectedItemsSummary: minusItems.length > 1 ? minusItems : null,
           );
           if (action == OutOfStockPromptAction.enableAndProceed && mounted) {
             await ref.read(settingsProvider.notifier).setAllowNegativeStock(true);
             if (mounted) {
               setState(() => _isProcessing = false);
-              await _processSale();
+              await _processSale(allowNegativeOverride: true);
             }
+          } else if (action == OutOfStockPromptAction.allowOnce && mounted) {
+            setState(() => _isProcessing = false);
+            await _processSale(allowNegativeOverride: true);
           }
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -7442,30 +8117,117 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
               ),
               const SizedBox(height: 16),
 
-              // Total display
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryGreen.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.primaryGreen.withValues(alpha: 0.3)),
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      PosL10n.of(ref.watch(settingsProvider).languageCode).amountDue,
-                      style: GoogleFonts.notoSansSinhala(fontSize: 14, color: subTextColor, fontWeight: FontWeight.w500),
+              // Total display (shows Original Total -> Discount Deducted -> Final Amount Due when discounted)
+              Builder(
+                builder: (_) {
+                  final posL10n = PosL10n.of(ref.watch(settingsProvider).languageCode);
+                  final isSi = posL10n.isSi;
+                  final itemDisc = _initialCartBreakdown.itemDiscountTotal;
+                  final billDisc = _discount.clamp(0.0, double.infinity);
+                  final totalDisc = itemDisc + billDisc;
+                  final originalTotal = (_netTotal + totalDisc);
+                  final hasDiscount = totalDisc > 0.009;
+                  final discPercent = originalTotal > 0
+                      ? ((totalDisc / originalTotal) * 100)
+                      : 0.0;
+
+                  return Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryGreen.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppTheme.primaryGreen.withValues(alpha: 0.3),
+                      ),
                     ),
-                    const Spacer(),
-                    Text(
-                      Formatters.currency(_netTotal),
-                      style: GoogleFonts.plusJakartaSans(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.primaryGreen),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasDiscount) ...[
+                          Row(
+                            children: [
+                              Text(
+                                isSi ? 'මුල් මුදල (වට්ටමට පෙර)' : 'Original Total',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontSize: 12.5,
+                                  color: subTextColor,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                Formatters.currency(originalTotal),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: subTextColor,
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            children: [
+                              const Icon(Icons.discount_rounded,
+                                  size: 14, color: Colors.amber),
+                              const SizedBox(width: 5),
+                              Text(
+                                isSi
+                                    ? 'වට්ටම (${discPercent.toStringAsFixed(1)}%)'
+                                    : 'Discount (${discPercent.toStringAsFixed(1)}%)',
+                                style: GoogleFonts.notoSansSinhala(
+                                  fontSize: 12.5,
+                                  color: Colors.amber,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                '- ${Formatters.currency(totalDisc)}',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.amber,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Divider(
+                              height: 1,
+                              color: AppTheme.primaryGreen.withValues(alpha: 0.25),
+                            ),
+                          ),
+                        ],
+                        Row(
+                          children: [
+                            Text(
+                              hasDiscount
+                                  ? (isSi ? 'වට්ටමෙන් පසු මුදල' : 'Amount Due (After Discount)')
+                                  : posL10n.amountDue,
+                              style: GoogleFonts.notoSansSinhala(
+                                fontSize: 14,
+                                color: subTextColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              Formatters.currency(_netTotal),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.primaryGreen,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
 
               const SizedBox(height: 16),
@@ -8011,9 +8773,7 @@ class _DesktopCheckoutDialogState extends ConsumerState<_DesktopCheckoutDialog> 
                         child: _isProcessing
                             ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                             : Text(
-                                PosL10n.of(ref.watch(settingsProvider).languageCode).isSi
-                                    ? '${PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment} (Enter)'
-                                    : '${PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment} (Enter)',
+                                PosL10n.of(ref.watch(settingsProvider).languageCode).completePayment,
                                 style: GoogleFonts.notoSansSinhala(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -8968,16 +9728,48 @@ class _QuickStockPriceDialogState extends ConsumerState<_QuickStockPriceDialog> 
         newStock += addQty;
       }
 
+      final oldStock = widget.product.stock;
+      final stockDiff = newStock - oldStock;
+      String stockHistoryType = 'adjustment';
+      if (stockDiff > 0.0001 && mounted) {
+        final isSi = ref.read(settingsProvider).languageCode == 'si';
+        final choice = await StockIncreaseReasonDialog.show(
+          context,
+          titleItem: name,
+          oldStock: oldStock,
+          newStock: newStock,
+          isSi: isSi,
+        );
+        if (choice == null) {
+          if (mounted) setState(() => _isSaving = false);
+          return;
+        }
+        stockHistoryType = choice;
+      }
+
       final updatedProduct = widget.product.copyWith(
         name: name,
         nameSinhala: nameSinhala.isNotEmpty ? nameSinhala : null,
         price: price,
         costPrice: costPrice,
         baseBarcode: barcode,
-        stock: newStock,
+        stock: stockDiff.abs() > 0.0001 ? oldStock : newStock,
       );
 
       await ref.read(productActionsProvider).updateProduct(updatedProduct);
+      if (stockDiff.abs() > 0.0001 && widget.product.id != null) {
+        final diffStr = stockDiff == stockDiff.roundToDouble()
+            ? stockDiff.toInt().toString()
+            : stockDiff.toStringAsFixed(2);
+        await ref.read(productActionsProvider).adjustStock(
+          productId: widget.product.id!,
+          quantityChange: stockDiff,
+          type: stockHistoryType,
+          notes: stockHistoryType == 'purchase'
+              ? 'Quick Edit: New Stock Added (+$diffStr)'
+              : 'Quick Edit: Stock Correction ($oldStock -> $newStock)',
+        );
+      }
 
       if (mounted) {
         Navigator.pop(context);

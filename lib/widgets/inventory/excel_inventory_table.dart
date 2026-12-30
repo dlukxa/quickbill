@@ -20,6 +20,7 @@ import '../../utils/pos_l10n.dart';
 import '../../utils/l10n_extensions.dart';
 import '../add_stock_dialog.dart';
 import '../cached_product_image.dart';
+import 'stock_increase_reason_dialog.dart';
 import '../../screens/stock/add_product_screen.dart';
 import '../../screens/stock/batch_list_screen.dart';
 import '../../screens/inventory/stock_history_screen.dart';
@@ -119,6 +120,11 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   CellPosition? _recentlySavedCell;
   Timer? _savedFeedbackTimer;
   String? _cellErrorMessage;
+  bool _isCommitting = false;
+  String _loadedBatchIdsKey = '';
+
+  static final List<String> _sortedBaseCategories =
+      List<String>.from(CategoryConstants.mainCategories)..sort();
 
   static const List<String> _availableUnits = [
     'pcs',
@@ -150,23 +156,38 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   @override
   void didUpdateWidget(covariant ExcelInventoryTable oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.products.length != widget.products.length) {
+    final nextKey = _computeBatchIdsKey();
+    if (nextKey != _loadedBatchIdsKey) {
       _loadBatches();
     }
   }
 
-  Future<void> _loadBatches() async {
-    final map = <int, List<ProductBatch>>{};
-    for (final p in widget.products) {
-      if (p.id != null && p.trackBatches) {
-        try {
-          map[p.id!] = await DatabaseService.instance.getProductBatches(p.id!);
-        } catch (_) {}
+  List<int> _visibleBatchProductIds() => widget.products
+      .where((p) => p.id != null && p.trackBatches)
+      .map((p) => p.id!)
+      .toList();
+
+  String _computeBatchIdsKey() => _visibleBatchProductIds().join(',');
+
+  Future<void> _loadBatches({bool force = false}) async {
+    final ids = _visibleBatchProductIds();
+    final key = ids.join(',');
+    if (!force && key == _loadedBatchIdsKey) return;
+    _loadedBatchIdsKey = key;
+
+    if (ids.isEmpty) {
+      if (mounted && _batchesByProductId.isNotEmpty) {
+        setState(() => _batchesByProductId = {});
       }
+      return;
     }
-    if (mounted) {
-      setState(() => _batchesByProductId = map);
-    }
+
+    try {
+      final map = await DatabaseService.instance.getBatchesForProducts(ids);
+      if (mounted) {
+        setState(() => _batchesByProductId = map);
+      }
+    } catch (_) {}
   }
 
   List<({Product product, ProductBatch? batch, bool isSecondaryBatch})> _buildDisplayRows() {
@@ -214,7 +235,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   }
 
   void _activateCell(int row, int col) {
-    if (widget.isReadOnly) return;
+    if (widget.isReadOnly || _isCommitting) return;
     final displayRows = _buildDisplayRows();
     if (row < 0 || row >= displayRows.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
@@ -222,7 +243,12 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     if (targetRow.isSecondaryBatch && !_isBatchColumnEditable(col)) return;
 
     if (_editingCell != null && _editingCell != CellPosition(row, col)) {
-      _commitEdit();
+      _commitEdit().then((ok) {
+        if (ok && mounted) {
+          setState(() => _activeCell = CellPosition(row, col));
+        }
+      });
+      return;
     }
 
     setState(() {
@@ -231,7 +257,13 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   }
 
   void _startEditing(int row, int col) {
-    if (widget.isReadOnly) return;
+    if (widget.isReadOnly || _isCommitting) return;
+    if (_editingCell != null && _editingCell != CellPosition(row, col)) {
+      _commitEdit().then((ok) {
+        if (ok && mounted) _startEditing(row, col);
+      });
+      return;
+    }
     final displayRows = _buildDisplayRows();
     if (row < 0 || row >= displayRows.length) return;
     if (col < ExcelColumns.firstEditable || col > ExcelColumns.lastEditable) return;
@@ -381,34 +413,35 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
   }
 
   Future<bool> _commitEdit() async {
-    if (_editingCell == null) return true;
+    if (_editingCell == null || _isCommitting) return true;
+    _isCommitting = true;
     final row = _editingCell!.row;
     final col = _editingCell!.col;
 
-    final displayRows = _buildDisplayRows();
-    if (row < 0 || row >= displayRows.length) {
-      _cancelEdit();
-      return true;
-    }
-
-    final rowData = displayRows[row];
-    final product = rowData.product;
-    final batch = rowData.batch;
-    final isBatchRow = rowData.isSecondaryBatch && batch != null;
-    final text = _editController.text.trim();
-
-    if (isBatchRow) {
-      return await _commitBatchCellEdit(
-        row: row,
-        col: col,
-        product: product,
-        batch: batch,
-        text: text,
-      );
-    }
-
-    // Validation & Update
     try {
+      final displayRows = _buildDisplayRows();
+      if (row < 0 || row >= displayRows.length) {
+        _cancelEdit();
+        return true;
+      }
+
+      final rowData = displayRows[row];
+      final product = rowData.product;
+      final batch = rowData.batch;
+      final isBatchRow = rowData.isSecondaryBatch && batch != null;
+      final text = _editController.text.trim();
+
+      if (isBatchRow) {
+        return await _commitBatchCellEdit(
+          row: row,
+          col: col,
+          product: product,
+          batch: batch,
+          text: text,
+        );
+      }
+
+      // Validation & Update
       final productActions = ref.read(productActionsProvider);
       bool changed = false;
 
@@ -453,91 +486,12 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
               final diffStr = diff == diff.roundToDouble()
                   ? diff.toInt().toString()
                   : diff.toStringAsFixed(2);
-              final oldStr = product.stock == product.stock.roundToDouble()
-                  ? product.stock.toInt().toString()
-                  : product.stock.toStringAsFixed(2);
-              final newStr = newStock == newStock.roundToDouble()
-                  ? newStock.toInt().toString()
-                  : newStock.toStringAsFixed(2);
-
-              final choice = await showDialog<String>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Row(
-                    children: [
-                      const Icon(Icons.inventory_2_rounded,
-                          color: AppTheme.primaryGreen),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          isSi
-                              ? 'තොගය වැඩි වීම — කුමන ආකාරයේ වෙනසක්ද?'
-                              : 'Stock Increased — New Restock or Correction?',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.name,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryGreen.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '$oldStr  ➔  $newStr  (+$diffStr)',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.primaryGreen,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        isSi
-                            ? 'ඔබ අලුතින් තොග (Stock) එකතු කරනවාද, නැත්නම් කලින් වැරදි ගණනක් නිවැරදි කරනවාද?'
-                            : 'Are you adding newly received stock, or correcting an earlier stock count mistake?',
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, null),
-                      child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.edit_note_rounded, size: 17),
-                      label: Text(
-                        isSi ? 'ගණන් නිවැරදි කිරීමක්' : 'Count Correction',
-                      ),
-                      onPressed: () => Navigator.pop(ctx, 'adjustment'),
-                    ),
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.add_box_rounded, size: 17),
-                      label: Text(
-                        isSi ? 'අලුතින් තොග එකතු කිරීමක්' : 'New Stock Added',
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryGreen,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => Navigator.pop(ctx, 'purchase'),
-                    ),
-                  ],
-                ),
+              final choice = await StockIncreaseReasonDialog.show(
+                context,
+                titleItem: product.name,
+                oldStock: product.stock,
+                newStock: newStock,
+                isSi: isSi,
               );
 
               if (choice == null) {
@@ -665,14 +619,18 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         _triggerSavedFeedback(CellPosition(row, col));
       }
 
-      setState(() {
-        _editingCell = null;
-        _cellErrorMessage = null;
-      });
+      if (mounted) {
+        setState(() {
+          _editingCell = null;
+          _cellErrorMessage = null;
+        });
+      }
       return true;
     } catch (e) {
       _showError('Save failed: $e');
       return false;
+    } finally {
+      _isCommitting = false;
     }
   }
 
@@ -696,7 +654,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         setState(() => _savingBatchIds.add(batch.id!));
         try {
           await fn();
-          await _loadBatches();
+          await _loadBatches(force: true);
           ref.invalidate(productsProvider);
         } finally {
           if (mounted) {
@@ -753,84 +711,13 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
               final diffStr = diff == diff.roundToDouble()
                   ? diff.toInt().toString()
                   : diff.toStringAsFixed(2);
-              final oldStr = batch.stock == batch.stock.roundToDouble()
-                  ? batch.stock.toInt().toString()
-                  : batch.stock.toStringAsFixed(2);
-              final newStr = newStock == newStock.roundToDouble()
-                  ? newStock.toInt().toString()
-                  : newStock.toStringAsFixed(2);
-
-              final choice = await showDialog<String>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Row(
-                    children: [
-                      const Icon(Icons.layers_rounded,
-                          color: AppTheme.primaryGreen),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          isSi
-                              ? 'Batch තොගය වැඩි වීම — කුමන ආකාරයේ වෙනසක්ද?'
-                              : 'Batch Stock Increased — New Restock or Correction?',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${product.name} • Batch: ${batch.batchNumber}',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryGreen.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '$oldStr  ➔  $newStr  (+$diffStr)',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.primaryGreen,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, null),
-                      child: Text(isSi ? 'අවලංගු කරන්න' : 'Cancel'),
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.edit_note_rounded, size: 17),
-                      label: Text(
-                        isSi ? 'ගණන් නිවැරදි කිරීමක්' : 'Count Correction',
-                      ),
-                      onPressed: () => Navigator.pop(ctx, 'adjustment'),
-                    ),
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.add_box_rounded, size: 17),
-                      label: Text(
-                        isSi ? 'අලුතින් තොග එකතු කිරීමක්' : 'New Stock Added',
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryGreen,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => Navigator.pop(ctx, 'purchase'),
-                    ),
-                  ],
-                ),
+              final choice = await StockIncreaseReasonDialog.show(
+                context,
+                titleItem: '${product.name} • Batch: ${batch.batchNumber}',
+                oldStock: batch.stock,
+                newStock: newStock,
+                isSi: isSi,
+                isBatch: true,
               );
 
               if (choice == null) return false;
@@ -1198,7 +1085,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         );
         await db.addProductBatch(newBatch);
         _expandedBatchProductIds.add(product.id!);
-        await _loadBatches();
+        await _loadBatches(force: true);
         ref.invalidate(productsProvider);
       }
     });
@@ -1505,13 +1392,21 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
 
     return TapRegion(
       onTapOutside: (_) {
+        if (_isCommitting) return;
         if (_editingCell != null) {
-          _commitEdit();
+          _commitEdit().then((ok) {
+            if (ok && mounted) {
+              setState(() {
+                _activeCell = null;
+                _editingCell = null;
+              });
+            }
+          });
+          return;
         }
-        if (_activeCell != null || _editingCell != null) {
+        if (_activeCell != null) {
           setState(() {
             _activeCell = null;
-            _editingCell = null;
           });
         }
       },
@@ -1695,6 +1590,8 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
                         final displayRows = _buildDisplayRows();
                         return ListView.builder(
                           controller: _bodyVScrollCtrl,
+                          cacheExtent: 250,
+                          addAutomaticKeepAlives: false,
                           itemCount: displayRows.length,
                           itemBuilder: (context, rowIndex) {
                             final row = displayRows[rowIndex];
@@ -2205,6 +2102,23 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       controller: _editController,
       autofocus: true,
       textAlign: alignRight ? TextAlign.right : TextAlign.left,
+      onSubmitted: (_) {
+        if (_editingCell == null || _isCommitting) return;
+        final currentRow = _editingCell!.row;
+        final currentCol = _editingCell!.col;
+        _commitEdit().then((ok) {
+          if (!ok || !mounted) return;
+          final rows = _buildDisplayRows();
+          if (currentRow < rows.length - 1) {
+            final nextRow = currentRow + 1;
+            final nextIsBatch = rows[nextRow].isSecondaryBatch;
+            if (!nextIsBatch || _isBatchColumnEditable(currentCol)) {
+              _activateCell(nextRow, currentCol);
+              _startEditing(nextRow, currentCol);
+            }
+          }
+        });
+      },
       keyboardType: isNumeric
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
@@ -2232,11 +2146,24 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     required bool isDark,
     required Color textSecondary,
   }) {
-    final categories = <String>{
-      ...CategoryConstants.mainCategories,
-      if (product.category?.isNotEmpty == true) product.category!,
-    }.toList()
-      ..sort();
+    final currentCat = product.category?.isNotEmpty == true ? product.category! : null;
+    if (widget.isReadOnly) {
+      return Container(
+        width: width,
+        height: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.centerLeft,
+        child: Text(
+          context.getLocalizedCategory(currentCat ?? 'General'),
+          style: TextStyle(fontSize: 11.5, color: currentCat == null ? textSecondary : null),
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
+
+    final categories = (currentCat != null && !_sortedBaseCategories.contains(currentCat))
+        ? ([..._sortedBaseCategories, currentCat]..sort())
+        : _sortedBaseCategories;
 
     return Container(
       width: width,
@@ -2245,7 +2172,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       child: Center(
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String?>(
-            value: product.category?.isNotEmpty == true ? product.category : null,
+            value: currentCat,
             isDense: true,
             isExpanded: true,
             icon: const Icon(Icons.arrow_drop_down, size: 16),
@@ -2278,6 +2205,20 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
     required bool isDark,
     required Color textPrimary,
   }) {
+    final unitVal = _availableUnits.contains(product.unit) ? product.unit : _availableUnits.first;
+    if (widget.isReadOnly) {
+      return Container(
+        width: width,
+        height: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.centerLeft,
+        child: Text(
+          unitVal,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary),
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
     return Container(
       width: width,
       height: double.infinity,
@@ -2285,7 +2226,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       child: Center(
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String>(
-            value: _availableUnits.contains(product.unit) ? product.unit : _availableUnits.first,
+            value: unitVal,
             isDense: true,
             isExpanded: true,
             icon: const Icon(Icons.arrow_drop_down, size: 16),
@@ -2449,7 +2390,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
         builder: (_) => QuickEditBatchDialog(batch: batch),
       );
       if (updated == true) {
-        await _loadBatches();
+        await _loadBatches(force: true);
         ref.invalidate(productsProvider);
       }
     }
@@ -2468,7 +2409,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
           await ref.read(batchActionsProvider).updateBatch(
                 batch.copyWith(expiryDate: picked, updatedAt: DateTime.now()),
               );
-          await _loadBatches();
+          await _loadBatches(force: true);
           ref.invalidate(productsProvider);
         } finally {
           if (mounted) setState(() => _savingBatchIds.remove(batch.id!));
@@ -2505,7 +2446,7 @@ class _ExcelInventoryTableState extends ConsumerState<ExcelInventoryTable> {
       );
       if (ok == true && mounted) {
         await ref.read(batchActionsProvider).deleteBatch(batch.id!, product.id!);
-        await _loadBatches();
+        await _loadBatches(force: true);
       }
     }
 

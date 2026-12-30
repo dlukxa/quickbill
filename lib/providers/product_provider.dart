@@ -103,11 +103,13 @@ class ProductActions {
     }
   }
 
-  Future<void> updateProduct(Product product) async {
+  Future<void> updateProduct(Product product, {bool skipInvalidate = false}) async {
     final db = ref.read(databaseServiceProvider);
     await db.updateProduct(product);
-    ref.invalidate(productsProvider);
-    ref.invalidate(productByIdProvider(product.id!));
+    if (!skipInvalidate) {
+      ref.invalidate(productsProvider);
+      ref.invalidate(productByIdProvider(product.id!));
+    }
   }
 
   Future<void> updateStock(int productId, double newStock) async {

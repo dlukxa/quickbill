@@ -33,6 +33,7 @@ class AppSettings {
   final bool showQuickItemChips;
   final List<int> quickItemAmounts;
   final bool showQuickCashNoBillButton;
+  final bool showQuickBillsMode;
   final bool enableAnimations;
   final bool enableHoverEffects;
   final bool autoOpenCashDrawerOnCashStart;
@@ -192,6 +193,7 @@ class AppSettings {
     this.showQuickItemChips = true,
     this.quickItemAmounts = const [5, 10, 20, 50],
     this.showQuickCashNoBillButton = true,
+    this.showQuickBillsMode = false,
     this.enableAnimations = true,
     this.enableHoverEffects = true,
     this.autoOpenCashDrawerOnCashStart = false,
@@ -325,6 +327,7 @@ class AppSettings {
     bool? showQuickItemChips,
     List<int>? quickItemAmounts,
     bool? showQuickCashNoBillButton,
+    bool? showQuickBillsMode,
     bool? enableAnimations,
     bool? enableHoverEffects,
     bool? autoOpenCashDrawerOnCashStart,
@@ -414,6 +417,7 @@ class AppSettings {
       showQuickItemChips: showQuickItemChips ?? this.showQuickItemChips,
       quickItemAmounts: quickItemAmounts ?? this.quickItemAmounts,
       showQuickCashNoBillButton: showQuickCashNoBillButton ?? this.showQuickCashNoBillButton,
+      showQuickBillsMode: showQuickBillsMode ?? this.showQuickBillsMode,
       enableAnimations: enableAnimations ?? this.enableAnimations,
       enableHoverEffects: enableHoverEffects ?? this.enableHoverEffects,
       autoOpenCashDrawerOnCashStart: autoOpenCashDrawerOnCashStart ?? this.autoOpenCashDrawerOnCashStart,
@@ -505,6 +509,7 @@ class AppSettings {
       'show_quick_item_chips': showQuickItemChips,
       'quick_item_amounts': quickItemAmounts.join(','),
       'show_quick_cash_no_bill_button': showQuickCashNoBillButton,
+      'show_quick_bills_mode': showQuickBillsMode,
       'enable_animations': enableAnimations,
       'enable_hover_effects': enableHoverEffects,
       'auto_open_cash_drawer_on_cash_start': autoOpenCashDrawerOnCashStart,
@@ -596,6 +601,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyShowQuickItemChips = 'show_quick_item_chips';
   static const String _keyQuickItemAmounts = 'quick_item_amounts';
   static const String _keyShowQuickCashNoBillButton = 'show_quick_cash_no_bill_button';
+  static const String _keyShowQuickBillsMode = 'show_quick_bills_mode';
   static const String _keyEnableAnimations = 'enable_animations';
   static const String _keyEnableHoverEffects = 'enable_hover_effects';
   static const String _keyAutoOpenCashDrawerOnCashStart = 'auto_open_cash_drawer_on_cash_start';
@@ -689,6 +695,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       showQuickItemChips: true,
       quickItemAmounts: const [5, 10, 20, 50],
       showQuickCashNoBillButton: true,
+      showQuickBillsMode: false,
       enableAnimations: true,
       enableHoverEffects: true,
       autoOpenCashDrawerOnCashStart: false,
@@ -783,6 +790,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       showQuickItemChips: _prefs.getBool(_keyShowQuickItemChips) ?? true,
       quickItemAmounts: _parseQuickAmounts(_prefs.getString(_keyQuickItemAmounts)),
       showQuickCashNoBillButton: _prefs.getBool(_keyShowQuickCashNoBillButton) ?? true,
+      showQuickBillsMode: _prefs.getBool(_keyShowQuickBillsMode) ?? false,
       enableAnimations: _prefs.getBool(_keyEnableAnimations) ?? true,
       enableHoverEffects: _prefs.getBool(_keyEnableHoverEffects) ?? true,
       autoOpenCashDrawerOnCashStart: _prefs.getBool(_keyAutoOpenCashDrawerOnCashStart) ?? false,
@@ -1098,6 +1106,12 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   Future<void> updateShowQuickCashNoBillButton(bool enabled) async {
     await _prefs.setBool(_keyShowQuickCashNoBillButton, enabled);
     state = state.copyWith(showQuickCashNoBillButton: enabled);
+  }
+
+  Future<void> updateShowQuickBillsMode(bool enabled) async {
+    await _prefs.setBool(_keyShowQuickBillsMode, enabled);
+    state = state.copyWith(showQuickBillsMode: enabled);
+    _syncToCloud();
   }
 
   Future<void> updateEnableAnimations(bool enabled) async {
@@ -1850,6 +1864,11 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       final val = data[_keyAllowNegativeStock];
       final bool allow = (val is bool) ? val : (val == 1 || val == 'true');
       await _prefs.setBool(_keyAllowNegativeStock, allow);
+    }
+    if (data.containsKey(_keyShowQuickBillsMode) && data[_keyShowQuickBillsMode] != null) {
+      final val = data[_keyShowQuickBillsMode];
+      final bool show = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyShowQuickBillsMode, show);
     }
     
     // Refresh local state
