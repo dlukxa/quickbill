@@ -4,19 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>QuickBill POS — Interactive Editorial Story | ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම</title>
-  <meta name="description" content="තත්පර 3න් බිල් දාන්න. දින 30 නොමිලේ අත්හදා බලන්න. Internet නැතුවත් වැඩ කරන, විදුලිය නැති වෙලාවට Phone එකෙන් බිල් දැමිය හැකි, සිංහල/English Thermal බිල්, Cash Drawer, GRN, Returns, තොග සහ ණය පාලනය සහිත QuickBill POS.">
+  <meta name="description" content="තත්පර 3න් බිල් දාන්න. දින 30 නොමිලේ අත්හදා බලන්න. 100% Offline Windows + Mobile POS — එකට ගන්න බඩු යෝජනා, ඉවර වෙන තොග අනාවැකිය, Excel View මිල Update, කෙටි බිල් Mode, g/kg Loose, වට්ටම්, ණය පොත, සැපයුම්කරුවන්, මාසික වියදම්, බිල Customize & Live Preview.">
   <link rel="canonical" href="https://quickbill.lk/">
-  <meta property="og:title" content="QuickBill POS — ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම නිමවූ POS පද්ධතිය">
-  <meta property="og:description" content="දින 30 නොමිලේ අත්හදා බලන්න. 100% Offline Windows + Mobile POS — සිංහල/English බිල්, Cash Drawer, තොග, ණය සහ සජීවී ලාභය.">
+  <meta property="og:title" content="QuickBill POS — ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම නිමවූ Smart POS පද්ධතිය">
+  <meta property="og:description" content="තත්පර 3න් බිල් දාන්න, දින 30 නොමිලේ. 100% Offline POS — බඩු යෝජනා, Stock Forecast, Excel මිල Update, කෙටි බිල්, Loose g/kg, වට්ටම්, ණය පොත, Suppliers, මාසික වියදම් & Custom Thermal Bill.">
+  <link rel="icon" type="image/png" href="logo.png?v=3">
   <meta property="og:url" content="https://quickbill.lk/">
   <meta property="og:image" content="https://quickbill.lk/logo.png?v=3">
   <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="QuickBill POS — ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම Smart POS">
+  <meta name="twitter:description" content="තත්පර 3න් බිල් දාන්න. 100% Offline Windows + Mobile POS — Smart Suggestions, Stock Forecast, Excel View, Quick Bills, Credit Ledger & Custom Thermal Receipts.">
+  <meta name="twitter:image" content="https://quickbill.lk/logo.png?v=3">
   <meta name="theme-color" content="#0A1121">
-  <link rel="icon" type="image/png" href="logo.png?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=1.1.13">
+  <link rel="stylesheet" href="styles.css?v=1.1.30">
 </head>
 <body>
   <a class="skip-link" href="#main-content" data-i18n="skip">මුල් අන්තර්ගතයට යන්න</a>
@@ -49,6 +53,7 @@
         </button>
 
         <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#intelligence" data-i18n="nav_intel">⚡ Smart බුද්ධිය</a></li>
           <li><a href="#story" data-i18n="nav_story">දවසේ කතාව</a></li>
           <li><a href="#modules" data-i18n="nav_modules">F1–F12 පහසුකම්</a></li>
           <li><a href="#screenshots" data-i18n="nav_screens">තිර දසුන්</a></li>
@@ -71,17 +76,16 @@
         <div class="hero-header">
           <div class="editorial-kicker">
             <span class="dot" aria-hidden="true"></span>
-            <span data-i18n="hero_badge">දින 30 නොමිලේ අත්හදා බලන්න • ශ්‍රී ලංකාවේ වෙළඳසැල් සඳහාම නිමවූ POS පද්ධතිය</span>
+            <span data-i18n="hero_badge">දින 30 නොමිලේ • 100% Offline POS</span>
           </div>
 
           <h1 data-i18n="hero_title">
             කඩේ කවුන්ටරය —<br>
-            <span class="gradient-text">තත්පර 3ක වේගයෙන්.</span>
+            <span class="gradient-text">තත්පර 3න්, සරලව.</span>
           </h1>
 
           <p class="hero-lead" data-i18n="hero_sub">
-            සිංහලෙන්ම පහසුවෙන් භාවිතා කළ හැකි, <strong>Internet නැතුවත් වැඩ කරන</strong> Windows සහ Mobile POS පද්ධතිය.
-            Light &amp; Dark Modes දෙකම, 58mm/80mm සිංහල බිල්, Cash Drawer, Excel තොග, GRN සහ සජීවී ලාභය එකම තැනක.
+            බිල් දාන්න, ඉවර වෙන තොග කලින් බලන්න, එකට ගන්න බඩු යෝජනා ගන්න — <strong>Internet නැතුවත් සිංහලෙන්ම.</strong>
           </p>
 
           <div class="hero-ctas">
@@ -91,15 +95,15 @@
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span data-i18n="hero_cta_dl">Windows Setup v1.1.13 Download</span>
+              <span data-i18n="hero_cta_dl">Windows Download (v1.1.13)</span>
             </a>
             <a class="btn-whatsapp btn-lg" href="https://wa.me/94740136429?text=QuickBill%20POS%20%E0%B6%9C%E0%B7%90%E0%B6%B1%20%E0%B7%80%E0%B7%92%E0%B7%83%E0%B7%8A%E0%B6%AD%E0%B6%BB%20%E0%B6%AF%E0%B7%90%E0%B6%B1%E0%B6%9C%E0%B6%B1%E0%B7%8A%E0%B6%B1%20%E0%B6%94%E0%B6%B1%E0%B7%9A" target="_blank" rel="noopener">
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
               </svg>
-              <span data-i18n="hero_cta_wa">WhatsApp (+94 74 013 6429)</span>
+              <span data-i18n="hero_cta_wa">WhatsApp කරන්න</span>
             </a>
-            <a class="btn-ghost btn-lg-ghost" href="#story" data-i18n="hero_cta_story">කතාව කියවන්න ↓</a>
+            <a class="btn-ghost btn-lg-ghost" href="#story" data-i18n="hero_cta_story">බලන්න ↓</a>
           </div>
         </div>
 
@@ -109,13 +113,27 @@
           <aside class="pos-preview-card hero-tilt-card" aria-label="QuickBill POS සජීවී පෙරදසුන">
             <div class="pos-window-bar">
               <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span class="window-title" data-i18n="demo_bar">QuickBill POS • අත්හදා බලන්න (Click කරන්න)</span>
-              <span class="status-pill" data-i18n="demo_status">සූදානම්</span>
+              <span class="window-title" data-i18n="demo_bar">QuickBill POS • අත්හදා බලන්න</span>
+              <div class="demo-bar-controls">
+                <span id="demo-timer-pill" class="demo-timer-pill" aria-live="off">⏱ 0.0s / 3.0s</span>
+                <button type="button" id="demo-auto-toggle" class="demo-auto-toggle" aria-pressed="true" data-i18n="demo_auto_pause">⏸ නවත්වන්න</button>
+              </div>
+            </div>
+
+            <div class="demo-speed-strip" aria-label="තත්පර 3න් බිල් දාන පියවර">
+              <div class="demo-speed-steps">
+                <span class="demo-speed-step" data-phase="1" data-i18n="demo_step_1">1. බඩු Tap / Scan</span>
+                <span class="demo-speed-step" data-phase="2" data-i18n="demo_step_2">2. ගෙවූ මුදල</span>
+                <span class="demo-speed-step" data-phase="3" data-i18n="demo_step_3">3. Print + ලාච්චුව</span>
+              </div>
+              <div class="demo-progress-track" aria-hidden="true">
+                <span id="demo-progress-fill" class="demo-progress-fill"></span>
+              </div>
             </div>
 
             <div class="pos-demo-grid">
               <div class="demo-left">
-                <div class="demo-section-label" data-i18n="demo_quick_label">⚡ ඉක්මන් භාණ්ඩ (Click කර බිලට දාන්න)</div>
+                <div class="demo-section-label" data-i18n="demo_quick_label">📌 Pin කළ බඩු (Barcode නැති — 1-Tap)</div>
                 <div class="demo-quick-grid">
                   <button type="button" class="demo-item-btn" data-name="සීනි (Sugar 1kg)" data-price="240">
                     <span class="item-name">සීනි 1kg</span>
@@ -143,6 +161,26 @@
                     <button type="button" class="cash-chip" data-cash="exact" data-i18n="demo_exact">Exact</button>
                   </div>
                 </div>
+
+                <div id="demo-printer-dock" class="demo-printer-dock" aria-live="polite">
+                  <div class="demo-printer-head">
+                    <span class="printer-label" data-i18n="demo_printer_label">🖨️ 58/80mm Thermal Printer</span>
+                    <span id="demo-drawer-badge" class="drawer-badge" data-i18n="demo_drawer_closed">🔒 ලාච්චුව සූදානම්</span>
+                  </div>
+                  <div class="printer-slot" aria-hidden="true"></div>
+                  <div class="receipt-viewport">
+                    <div id="printer-idle-hint" class="printer-idle-hint" data-i18n="demo_printer_idle">⚡ තත්පර 3න් බිල Print වෙන හැටි මෙතනින් පෙනේ</div>
+                    <div id="demo-receipt-slip" class="demo-receipt-slip">
+                      <div class="slip-head">
+                        <strong>QuickBill Store</strong>
+                        <span id="demo-slip-stamp" class="slip-stamp">2.9s ✓</span>
+                      </div>
+                      <div id="demo-slip-items" class="slip-items"></div>
+                      <div id="demo-slip-summary" class="slip-summary"></div>
+                      <div class="slip-barcode" aria-hidden="true"></div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div class="demo-right">
@@ -152,6 +190,13 @@
                     <button type="button" id="demo-clear" class="demo-clear-btn" data-i18n="demo_clear">මකන්න</button>
                   </div>
                   <ul id="demo-cart-list" class="demo-cart-list"></ul>
+                  <div id="demo-upsell-strip" class="demo-upsell-strip" aria-live="polite">
+                    <div class="demo-upsell-head">
+                      <span data-i18n="demo_upsell_label">💡 "මෙයත් ගන්නවද?" යෝජනා:</span>
+                      <span class="upsell-badge" data-i18n="demo_upsell_badge">Smart AI</span>
+                    </div>
+                    <div id="demo-upsell-pills" class="demo-upsell-pills"></div>
+                  </div>
                   <div class="demo-total-row">
                     <span data-i18n="demo_total">මුළු එකතුව</span>
                     <strong id="demo-total-amount">Rs. 420.00</strong>
@@ -159,12 +204,12 @@
                 </div>
 
                 <div id="demo-change-banner" class="demo-change-banner" aria-live="polite">
-                  <span data-i18n="demo_balance">ඉතිරි මුදල (Balance):</span>
+                  <span data-i18n="demo_balance">ඉතිරිය:</span>
                   <strong id="demo-change-amount">Rs. 80.00</strong>
                 </div>
 
                 <button type="button" id="demo-print-btn" class="demo-print-btn" data-i18n="demo_print">
-                  🖨️ බිල Print කර ලාච්චුව අරින්න (F12)
+                  🖨️ Print + ලාච්චුව (F12)
                 </button>
                 <p id="demo-toast" class="demo-toast" aria-live="polite" hidden></p>
               </div>
@@ -182,91 +227,378 @@
       <div class="ticker-track" id="ticker-track">
         <div class="ticker-content">
           <span>30-DAY FREE TRIAL</span><i>•</i>
-          <span>⚡ කෙටි බිල් (QUICK BILLS MODE)</span><i>•</i>
-          <span>LOW-RAM / FAST ON ANY PC</span><i>•</i>
-          <span>100% OFFLINE SQLITE</span><i>•</i>
-          <span>POWER-CUT MOBILE BILLING</span><i>•</i>
-          <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
-          <span>RJ11 AUTO CASH DRAWER</span><i>•</i>
-          <span>SINGLISH SEARCH (SEENI → සීනි)</span><i>•</i>
-          <span>ALLOW NEGATIVE STOCK</span><i>•</i>
-          <span>SEASONAL RECEIPT GREETINGS</span><i>•</i>
-          <span>EXCEL BATCH &amp; EXPIRY CONTROL</span><i>•</i>
-          <span>OWNER LIVE MONITOR (PC + PHONE)</span><i>•</i>
+          <span>💡 1-CLICK බඩු යෝජනා</span><i>•</i>
+          <span>📉 ඉවර වෙන තොග අනාවැකිය</span><i>•</i>
+          <span>🤖 සිංහලෙන් අහන්න</span><i>•</i>
+          <span>🛡️ පාඩු ආරක්ෂකය</span><i>•</i>
+          <span>🏷️ EXPIRY CLEARANCE</span><i>•</i>
+          <span>100% OFFLINE</span><i>•</i>
+          <span>58/80MM සිංහල බිල්</span><i>•</i>
+          <span>AUTO CASH DRAWER</span><i>•</i>
+          <span>POWER-CUT PHONE POS</span><i>•</i>
         </div>
         <div class="ticker-content" aria-hidden="true">
           <span>30-DAY FREE TRIAL</span><i>•</i>
-          <span>⚡ කෙටි බිල් (QUICK BILLS MODE)</span><i>•</i>
-          <span>LOW-RAM / FAST ON ANY PC</span><i>•</i>
-          <span>100% OFFLINE SQLITE</span><i>•</i>
-          <span>POWER-CUT MOBILE BILLING</span><i>•</i>
-          <span>58MM / 80MM සිංහල THERMAL BILLS</span><i>•</i>
-          <span>RJ11 AUTO CASH DRAWER</span><i>•</i>
-          <span>SINGLISH SEARCH (SEENI → සීනි)</span><i>•</i>
-          <span>ALLOW NEGATIVE STOCK</span><i>•</i>
-          <span>SEASONAL RECEIPT GREETINGS</span><i>•</i>
-          <span>EXCEL BATCH &amp; EXPIRY CONTROL</span><i>•</i>
-          <span>OWNER LIVE MONITOR (PC + PHONE)</span><i>•</i>
+          <span>💡 1-CLICK බඩු යෝජනා</span><i>•</i>
+          <span>📉 ඉවර වෙන තොග අනාවැකිය</span><i>•</i>
+          <span>🤖 සිංහලෙන් අහන්න</span><i>•</i>
+          <span>🛡️ පාඩු ආරක්ෂකය</span><i>•</i>
+          <span>🏷️ EXPIRY CLEARANCE</span><i>•</i>
+          <span>100% OFFLINE</span><i>•</i>
+          <span>58/80MM සිංහල බිල්</span><i>•</i>
+          <span>AUTO CASH DRAWER</span><i>•</i>
+          <span>POWER-CUT PHONE POS</span><i>•</i>
         </div>
       </div>
     </section>
 
-    <!-- ACT II: 5-Chapter Cinematic Scrollytelling -->
+    <!-- NEW FLAGSHIP SECTION: Next-Level 100% Offline Smart Intelligence -->
+    <section id="intelligence" class="section intel-section">
+      <div class="container">
+        <div class="editorial-section-head">
+          <span class="mono-tag" data-i18n="intel_eyebrow">SMART POS • 100% OFFLINE</span>
+          <h2 data-i18n="intel_title">සරලයි. ඒත් <span class="gradient-text">Next-Level Smart.</span></h2>
+          <p class="section-desc" data-i18n="intel_desc">Internet හෝ අමතර AI ගාස්තු නැත — ඔබේ කඩේ දත්ත මත ඉබේම වැඩ කරයි.</p>
+        </div>
+
+        <!-- Flagship Interactive 2-Column Showcase -->
+        <div class="intel-flagship-grid">
+          <!-- Card 1: Stock Exhaustion & Run-Out Predictor -->
+          <article class="intel-flagship-card intel-card-forecast reveal-row">
+            <div class="intel-flagship-head">
+              <div class="intel-flagship-top">
+                <span class="intel-pill-tag intel-pill-amber" data-i18n="fc_tag">📉 STOCK FORECAST</span>
+                <button type="button" class="shot-preview-btn" data-open-shot="screenshots/smart-reorder-screen.jpg" data-shot-caption-si="📉 Smart තොග අනාවැකිය & WhatsApp Supplier Order" data-shot-caption-en="📉 Smart Stock Run-Out Predictor & WhatsApp Order" data-i18n="intel_view_screen">📸 App තිරය</button>
+              </div>
+              <h3 data-i18n="fc_title">ඉවර වෙන බඩු කලින්ම කියයි</h3>
+              <p data-i18n="fc_desc">ඉතිරි දින ගණන බලා 1-Click එකෙන් Supplier ට WhatsApp ඇණවුම යවන්න.</p>
+            </div>
+
+            <div class="intel-sim-box">
+              <div class="sim-filter-row" role="group" aria-label="තොග අනාවැකි පෙරහන">
+                <button type="button" class="sim-chip is-active" data-fc-filter="all" aria-pressed="true" data-i18n="fc_filter_all">සියල්ල</button>
+                <button type="button" class="sim-chip" data-fc-filter="urgent" aria-pressed="false" data-i18n="fc_filter_urgent">🔴 හදිසි (≤ දින 3)</button>
+              </div>
+              <ul id="fc-live-list" class="fc-list" aria-live="polite"></ul>
+              <button type="button" id="fc-wa-preview-btn" class="intel-action-btn" aria-expanded="false" data-i18n="fc_wa_btn">💬 WhatsApp ඇණවුම බලන්න</button>
+              <div id="fc-wa-preview" class="wa-preview-bubble" hidden></div>
+            </div>
+          </article>
+
+          <!-- Card 2: 1-Click Product Recommendations (Market Basket Upsell) -->
+          <article class="intel-flagship-card intel-card-upsell reveal-row">
+            <div class="intel-flagship-head">
+              <div class="intel-flagship-top">
+                <span class="intel-pill-tag intel-pill-green" data-i18n="up_tag">💡 BUYING PATTERN • SMART SUGGESTIONS</span>
+                <button type="button" class="shot-preview-btn" data-open-shot="screenshots/smart-upsell-pos-screen.jpg" data-shot-caption-si="💡 POS තිරයේ සජීවී 1-Click බඩු යෝජනා" data-shot-caption-en="💡 Live 1-Click Product Suggestions inside POS" data-i18n="intel_view_screen">📸 App තිරය</button>
+              </div>
+              <h3 data-i18n="up_title">එකට ගන්න බඩු යෝජනා කරයි</h3>
+              <p data-i18n="up_desc">පාරිභෝගිකයන් බඩු ගන්න රටාව බලා, "මේ බඩුවත් ගන්නවද?" කියලා පාරිභෝගිකයාට යෝජනා කරන්න පුළුවන්.</p>
+            </div>
+
+            <div class="intel-sim-box">
+              <div class="sim-label" data-i18n="up_pick_label">🛒 පාරිභෝගිකයා ගන්න භාණ්ඩය:</div>
+              <div class="sim-filter-row" role="group" aria-label="බිලට දැමූ භාණ්ඩය">
+                <button type="button" class="sim-chip is-active" data-upsell-scene="tea" aria-pressed="true" data-i18n="up_scene_tea">තේ කොළ 100g</button>
+                <button type="button" class="sim-chip" data-upsell-scene="rice" aria-pressed="false" data-i18n="up_scene_rice">සම්බා හාල් 5kg</button>
+                <button type="button" class="sim-chip" data-upsell-scene="bread" aria-pressed="false" data-i18n="up_scene_bread">පාන් ගෙඩිය</button>
+              </div>
+              <div id="up-live-stage" class="up-stage" aria-live="polite"></div>
+            </div>
+          </article>
+        </div>
+
+        <!-- 6-Card Next-Level Smart Capabilities Grid -->
+        <div class="intel-bento-grid">
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-blue" aria-hidden="true">🤖</span>
+              <span class="intel-mini-tag" data-i18n="intel_ask_tag">&lt;15MS • OFFLINE</span>
+            </div>
+            <h3 data-i18n="intel_ask_title">සිංහලෙන් අහන්න</h3>
+            <p data-i18n="intel_ask_desc">ලාභය, තොග හෝ Dead Stock සිංහලෙන්ම අහන්න.</p>
+            <div class="ask-chip-row" role="group" aria-label="උදාහරණ ප්‍රශ්න">
+              <button type="button" class="ask-chip is-active" data-ask-q="profit" aria-pressed="true" data-i18n="ask_q1">අද ලාභය?</button>
+              <button type="button" class="ask-chip" data-ask-q="topstock" aria-pressed="false" data-i18n="ask_q2">ලොකුම තොගය?</button>
+              <button type="button" class="ask-chip" data-ask-q="deadstock" aria-pressed="false" data-i18n="ask_q3">Dead Stock?</button>
+            </div>
+            <div id="ask-live-answer" class="ask-answer-box" aria-live="polite"></div>
+          </article>
+
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-amber" aria-hidden="true">🏷️</span>
+              <span class="intel-mini-tag" data-i18n="intel_exp_tag">CLEARANCE</span>
+            </div>
+            <h3 data-i18n="intel_exp_title">Expiry Clearance</h3>
+            <p data-i18n="intel_exp_desc">Expire වෙන්න කලින් 1-Click 10%–25% වට්ටම් දාන්න.</p>
+            <div class="intel-mini-callout callout-amber" data-i18n="intel_exp_pill">යෝගට් × 18 • දින 3 → 25% OFF</div>
+          </article>
+
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-danger" aria-hidden="true">🛡️</span>
+              <span class="intel-mini-tag" data-i18n="intel_guard_tag">LOSS GUARD</span>
+            </div>
+            <h3 data-i18n="intel_guard_title">පාඩු ආරක්ෂකය</h3>
+            <p data-i18n="intel_guard_desc">ගැනුම් මිලට අඩුවෙන් හෝ මිල වැරදී විකුණන එක නවත්වයි.</p>
+            <div class="intel-mini-callout callout-danger" data-i18n="intel_guard_pill">⚠️ ගැනුම් මිලට වඩා Rs. 45 අඩුයි</div>
+          </article>
+
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-green" aria-hidden="true">🌅</span>
+              <span class="intel-mini-tag" data-i18n="intel_brief_tag">DAILY</span>
+            </div>
+            <h3 data-i18n="intel_brief_title">දවසේ Smart සාරාංශය</h3>
+            <p data-i18n="intel_brief_desc">අද vs ඊයේ ලාභය සහ Peak Hour එක Dashboard එකේම.</p>
+            <div class="intel-mini-callout callout-green" data-i18n="intel_brief_pill">📈 ඊයේට වඩා +18% • Peak 6–7 PM</div>
+          </article>
+
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-danger" aria-hidden="true">👁️</span>
+              <span class="intel-mini-tag" data-i18n="intel_watch_tag">OWNER ONLY</span>
+            </div>
+            <h3 data-i18n="intel_watch_title">Cashier Watchdog</h3>
+            <p data-i18n="intel_watch_desc">බිල් නැති ලාච්චු ඇරීම්, Cart Clear සහ ලොකු වට්ටම් හිමිකරුට පෙන්වයි.</p>
+            <div class="intel-mini-callout callout-neutral" data-i18n="intel_watch_pill">🔓 F9 Opens • Cart Clear • Discounts</div>
+          </article>
+
+          <article class="intel-card reveal-row">
+            <div class="intel-card-top">
+              <span class="intel-icon icon-blue" aria-hidden="true">💳</span>
+              <span class="intel-mini-tag" data-i18n="intel_credit_tag">RADAR</span>
+            </div>
+            <h3 data-i18n="intel_credit_title">ණය &amp; Dead Stock</h3>
+            <p data-i18n="intel_credit_desc">1-Click WhatsApp ණය මතක් කිරීම් සහ නොවිකුණුනු භාණ්ඩ හඳුනාගැනීම.</p>
+            <div class="intel-mini-callout callout-blue" data-i18n="intel_credit_pill">💬 ණය Reminder • 30/60/90d Dead Stock</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT II: 19-Step Sri Lankan Shop Timeline (7:00 AM -> 9:00 PM) -->
     <section id="story" class="section story-section">
       <div class="container">
         <div class="editorial-section-head">
-          <span class="mono-tag" data-i18n="story_eyebrow">CHAPTERS 01 — 05 • කඩේ දවසේ කතාව</span>
-          <h2 data-i18n="story_title">උදේ කඩේ අරින වෙලාවේ සිට රෑ වහන තුරුම</h2>
-          <p class="section-desc" data-i18n="story_desc">
-            පහළට Scroll කරන විට ඔබේ වෙළඳසැලේ සෑම පියවරක්ම QuickBill සමඟ වෙනස් වන ආකාරය සජීවීව බලන්න.
-          </p>
+          <span class="mono-tag" data-i18n="story_eyebrow">7:00 AM — 9:00 PM • කඩේ දවසේ කතාව</span>
+          <h2 data-i18n="story_title">උදේ 7 සිට රෑ 9 දක්වා සරලව</h2>
+          <p class="section-desc" data-i18n="story_desc">පැයෙන් පැය කඩේ එන හැම වැඩකටම QuickBill විසඳුම.</p>
         </div>
+
+        <nav class="story-timeline-nav" aria-label="දවසේ වේලාවන්">
+          <button type="button" class="story-hour-btn is-active" data-jump-step="0" aria-pressed="true" data-i18n="st_nav_0">🌅 7:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="1" aria-pressed="false" data-i18n="st_nav_sup">🚚 8:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="2" aria-pressed="false" data-i18n="st_nav_1">📦 8:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="3" aria-pressed="false" data-i18n="st_nav_excel">📊 9:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="4" aria-pressed="false" data-i18n="st_nav_2">📌 9:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="5" aria-pressed="false" data-i18n="st_nav_3">⚖️ 10:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="6" aria-pressed="false" data-i18n="st_nav_4">⚡ 10:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="7" aria-pressed="false" data-i18n="st_nav_5">💡 11:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="8" aria-pressed="false" data-i18n="st_nav_disc">🏷️ 12:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="9" aria-pressed="false" data-i18n="st_nav_6">💵 1:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="10" aria-pressed="false" data-i18n="st_nav_billcustom">🖨️ 1:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="11" aria-pressed="false" data-i18n="st_nav_7">☀️ 2:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="12" aria-pressed="false" data-i18n="st_nav_lang">🌐 3:00</button>
+          <button type="button" class="story-hour-btn" data-jump-step="13" aria-pressed="false" data-i18n="st_nav_8">🧾 3:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="14" aria-pressed="false" data-i18n="st_nav_9">📒 4:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="15" aria-pressed="false" data-i18n="st_nav_10">🤖 5:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="16" aria-pressed="false" data-i18n="st_nav_exp">💸 6:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="17" aria-pressed="false" data-i18n="st_nav_daybyday">📈 7:30</button>
+          <button type="button" class="story-hour-btn" data-jump-step="18" aria-pressed="false" data-i18n="st_nav_11">🌙 9:00</button>
+        </nav>
 
         <div class="story-layout">
           <div id="story-steps" class="story-steps">
-            <article class="story-step is-active" data-step="0" data-src="screenshots/inventory-screen.jpg" data-shortcut="F3 / F8" data-badge-si="01 / 05 • උදේ 7:00 — තොග & Batch" data-badge-en="01 / 05 • 7:00 AM — Stock & Batch" data-kpi-si="📦 අඩු තොග & Expiry කලින්ම පෙන්වයි" data-kpi-en="📦 Early Low-Stock & Expiry Alerts">
+            <article class="story-step is-active" data-step="0" data-src="screenshots/smart-reorder-screen.jpg" data-shortcut="F3 / AI" data-badge-si="01 / 19 • 7:00 AM — තොග අනාවැකිය" data-badge-en="01 / 19 • 7:00 AM — Stock Forecast" data-hl-left="11.5" data-hl-top="26" data-hl-w="77" data-hl-h="28.5" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 ඉවර වෙන දින + 1-Click WhatsApp Order" data-hl-en="👆 Days Left + 1-Click WhatsApp Order">
               <div class="story-chapter-meta">
                 <span class="mono-num">01</span>
-                <span class="story-time" data-i18n="st_t1">🌅 උදේ 7:00 — කඩේ අරින වෙලාව</span>
+                <span class="story-time" data-i18n="st_t1">🌅 උදේ 7:00 • කඩේ අරින වෙලාව</span>
               </div>
-              <h3 data-i18n="st_h1">Excel වගේ තොග සහ අලුත් Batch පරීක්ෂාව</h3>
-              <p data-i18n="st_p1">අඩු වූ භාණ්ඩ සහ කල් ඉකුත් වෙන්න ළඟ භාණ්ඩ උදෙන්ම පෙන්වයි. අලුත් තොග ආවම Excel sheet එකක් මෙන් inline edit කර පරණ සහ අලුත් Batch වෙනම පාලනය කරන්න.</p>
+              <h3 data-i18n="st_h1">මොන බඩුද ඉවර වෙන්න යන්නේ?</h3>
+              <p data-i18n="st_p1">දින 2–3න් ඉවර වෙන බඩු බලා 1-Click WhatsApp Supplier ඇණවුම යවන්න.</p>
+              <div class="story-tags" data-i18n="st_tags1"><span>📉 Stock Run-Out</span><span>💬 WhatsApp Order</span></div>
             </article>
 
-            <article class="story-step" data-step="1" data-src="screenshots/pos-screen.jpg" data-shortcut="F1 / F4" data-badge-si="02 / 05 • උදේ 10:30 — වේගවත් බිල්" data-badge-en="02 / 05 • 10:30 AM — Fast Billing" data-kpi-si="⚡ සාමාන්‍ය බිල් කාලය: තත්පර 2.8" data-kpi-en="⚡ Avg Billing Speed: 2.8 Seconds">
+            <article class="story-step" data-step="1" data-src="screenshots/suppliers-screen.jpg" data-shortcut="F6" data-badge-si="02 / 19 • 8:00 AM — සැපයුම්කරුවන් (F6)" data-badge-en="02 / 19 • 8:00 AM — Suppliers (F6)" data-hl-left="1.5" data-hl-top="17.5" data-hl-w="97" data-hl-h="48" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 සැපයුම්කරුවන්, ගෙනෙන බඩු & ගෙවිය යුතු ශේෂය" data-hl-en="👆 Suppliers, Items Supplied & Payable Balances">
               <div class="story-chapter-meta">
                 <span class="mono-num">02</span>
-                <span class="story-time" data-i18n="st_t2">⚡ උදේ 10:30 — කාර්යබහුලම වෙලාව</span>
+                <span class="story-time" data-i18n="st_t_sup">🚚 උදේ 8:00 • සැපයුම්කරුවන් &amp; ඇණවුම් (F6)</span>
               </div>
-              <h3 data-i18n="st_h2">පෝලිමක් නැතුව තත්පර 3න් බිල් දාන්න</h3>
-              <p data-i18n="st_p2">Barcode scan කළ සැණින් හෝ Drag-Drop Quick Pins tap කර ක්ෂණිකව බිලට දාන්න. <strong>⚡ කෙටි බිල් (Quick Bills)</strong> rush mode එකෙන් (`Shift`) එකපාර කිහිප දෙනෙකුගේ ඉතිරි මුදල බලා වෙන වෙනම Print කළ හැකි බිල් Save කරන්න. Singlish ("seeni") Search, Hold Bills සහ සිල්ලර/තොග මිල මාරු කිරීමද ඇත.</p>
+              <h3 data-i18n="st_h_sup">සැපයුම්කරුවන්, තොග ඇණවුම් &amp; ගෙවිය යුතු ශේෂය</h3>
+              <p data-i18n="st_p_sup">හැම සැපයුම්කරුවෙක්ගේම විස්තර, ගෙනෙන බඩු, GRN සහ ගෙවන්න ඇති මුදල් එක තැනකින් බලාගන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_sup"><span>🚚 සැපයුම්කරුවන්</span><span>📦 GRN &amp; Returns</span><span>💰 ගෙවිය යුතු ශේෂය</span></div>
             </article>
 
-            <article class="story-step" data-step="2" data-src="screenshots/checkout-screen.jpg" data-shortcut="F12 / F9" data-badge-si="03 / 05 • දවල් 1:00 — ගෙවීම් & ලාච්චුව" data-badge-en="03 / 05 • 1:00 PM — Cash & Drawer" data-kpi-si="🔓 Cash Drawer ස්වයංක්‍රීයව ඇරේ" data-kpi-en="🔓 Auto Cash Drawer Trigger">
+            <article class="story-step" data-step="2" data-src="screenshots/inventory-screen.jpg" data-shortcut="F3 / F6" data-badge-si="03 / 19 • 8:30 AM — අලුත් තොග & GRN" data-badge-en="03 / 19 • 8:30 AM — New Stock & GRN" data-hl-left="34.5" data-hl-top="27" data-hl-w="30" data-hl-h="50" data-hl-pos="top" data-hl-align="center" data-hl-si="👇 පරණ / අලුත් Batch වෙනම Edit කරන්න" data-hl-en="👇 Edit Old & New Batches Separately">
               <div class="story-chapter-meta">
                 <span class="mono-num">03</span>
-                <span class="story-time" data-i18n="st_t3">💵 දවල් 1:00 — ගෙවීම් සහ Cash Drawer</span>
+                <span class="story-time" data-i18n="st_t2">📦 උදේ 8:30 • ලොරියෙන් බඩු ආවා</span>
               </div>
-              <h3 data-i18n="st_h3">ඉතිරි මුදල වරදින්නේ නෑ — ලාච්චුව ඉබේම ඇරේ</h3>
-              <p data-i18n="st_p3">Rs.5, 10, 20, 50, 100 හෝ Rs.500 / Rs.1,000 / Exact button එක ඔබපු ගමන් ඉතිරි මුදල පෙන්වා සිංහල 58mm/80mm බිල print වෙනකොටම Cash Drawer එක ඇරේ.</p>
+              <h3 data-i18n="st_h2">පරණ &amp; අලුත් මිල පැටලෙන්නේ නෑ</h3>
+              <p data-i18n="st_p2">GRN දාලා පරණ සහ අලුත් මිල Batch වෙන වෙනම තියාගන්න — පරණ තොගයට අලුත් මිල පැටලෙන්නේ නෑ.</p>
+              <div class="story-tags" data-i18n="st_tags2"><span>🚚 Supplier GRN</span><span>🏷️ Multi-Batch</span><span>📅 Expiry</span></div>
             </article>
 
-            <article class="story-step" data-step="3" data-src="screenshots/analytics-screen.jpg" data-shortcut="F4 / F6" data-badge-si="04 / 05 • සවස 4:30 — GRN, Returns & ලාභ" data-badge-en="04 / 05 • 4:30 PM — GRN & Returns" data-kpi-si="🔄 Returns, GRN & Category Margins" data-kpi-en="🔄 Returns, GRN & Category Margins">
+            <article class="story-step" data-step="3" data-src="screenshots/excel-price-edit-screen.jpg" data-shortcut="F3 / Excel" data-badge-si="04 / 19 • 9:00 AM — Excel මිල Update" data-badge-en="04 / 19 • 9:00 AM — Excel Price Edit" data-hl-left="66.4" data-hl-top="39" data-hl-w="9.4" data-hl-h="49.5" data-hl-pos="top" data-hl-align="right" data-hl-si="👆 Excel වගේ Cell එක Click කර මිල ගහලා Enter!" data-hl-en="👆 Click Any Price Cell, Type & Press Enter!">
               <div class="story-chapter-meta">
                 <span class="mono-num">04</span>
-                <span class="story-time" data-i18n="st_t4">🔄 සවස 4:30 — සැපයුම්කරුවන් සහ ආපසු ගැනීම්</span>
+                <span class="story-time" data-i18n="st_t_excel">📊 උදේ 9:00 • ඉක්මන් මිල Update (Excel View)</span>
               </div>
-              <h3 data-i18n="st_h4">GRN, ණය පොත සහ Return නිවැරදිව</h3>
-              <p data-i18n="st_p4">සැපයුම්කරුවන්ගෙන් බඩු ගත්තම GRN හරහා තොග update වේ. පාරිභෝගික ණය ගනුදෙනු සහ Return/Refunds පිළිවෙලට සටහන් වන අතර Category ලාභයද පෙන්වයි.</p>
+              <h3 data-i18n="st_h_excel">Excel වගේ ටක් ගාලා මිල ගණන් Update කරන්න</h3>
+              <p data-i18n="st_p_excel">එකින් එක open කරන්නේ නැතුව Excel sheet එකක් වගේ cell එක click කර මිල/තොග type කර Enter ගහන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_excel"><span>📊 Excel View</span><span>⚡ ඉක්මන් මිල Update</span><span>⌨️ Enter / Tab</span></div>
             </article>
 
-            <article class="story-step" data-step="4" data-src="screenshots/dashboard-screen.jpg" data-shortcut="F2 / F12" data-badge-si="05 / 05 • රෑ 9:00 — දවසේ ලාභය" data-badge-en="05 / 05 • 9:00 PM — Daily Profit" data-kpi-si="📊 WhatsApp එකට Report Copy කරන්න" data-kpi-en="📊 1-Click WhatsApp Daily Summary">
+            <article class="story-step" data-step="4" data-src="screenshots/quick-pins-screen.jpg" data-shortcut="F1 / Pin" data-badge-si="05 / 19 • 9:30 AM — උඩින්ම Pin (Barcode නැති)" data-badge-en="05 / 19 • 9:30 AM — Top Quick Pins" data-hl-left="1" data-hl-top="24.5" data-hl-w="67.5" data-hl-h="32" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 Barcode නැති බඩු උඩින්ම Pin — 1-Tap!" data-hl-en="👆 Pin Barcode-less Items on Top — 1 Tap!">
               <div class="story-chapter-meta">
                 <span class="mono-num">05</span>
-                <span class="story-time" data-i18n="st_t5">🌙 රෑ 9:00 — කඩේ වහන වෙලාව</span>
+                <span class="story-time" data-i18n="st_t3">📌 උදේ 9:30 • Barcode නැති බඩු</span>
               </div>
-              <h3 data-i18n="st_h5">අද vs ඊයේ ලාභය සහ Cashier Watchdog</h3>
-              <p data-i18n="st_p5">දවසේ මුළු ආදායම, දළ ලාභය, වියදම් අඩු වූ පසු Cash in Drawer මුදල සහ Watchdog ආරක්ෂක ඇඟවීම් බලා WhatsApp එකට Report එක Copy කරගන්න.</p>
+              <h3 data-i18n="st_h3">Barcode නැති ඒවා හොය හොයා ඉන්න ඕනෙ නෑ</h3>
+              <p data-i18n="st_p3">සීනි, පරිප්පු, පාන්, බිත්තර වගේ බඩු උඩින්ම Pin කරලා 1-Tap එකෙන් බිලට දාන්න.</p>
+              <div class="story-tags" data-i18n="st_tags3"><span>📌 උඩින්ම Pin</span><span>⚡ 1-Tap බිලට</span><span>🖐️ Drag &amp; Reorder</span></div>
+            </article>
+
+            <article class="story-step" data-step="5" data-src="screenshots/loose-weight-screen.jpg" data-shortcut="F1 / g·kg" data-badge-si="06 / 19 • 10:00 AM — කිරලා Loose (g / kg)" data-badge-en="06 / 19 • 10:00 AM — Weighed Loose (g / kg)" data-hl-left="30" data-hl-top="33" data-hl-w="40" data-hl-h="44" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 250g / 500g / 1kg Tap — ගාණ ඉබේම හැදේ!" data-hl-en="👆 Tap 250g / 500g / 1kg — Auto Price!">
+              <div class="story-chapter-meta">
+                <span class="mono-num">06</span>
+                <span class="story-time" data-i18n="st_t4">⚖️ උදේ 10:00 • කිරලා Loose දෙන බඩු</span>
+              </div>
+              <h3 data-i18n="st_h4">සීනි, හාල්, පරිප්පු g / kg වලින් ඉක්මනින්</h3>
+              <p data-i18n="st_p4">100g, 250g, 500g, 1kg tap කරපු ගමන් ගාණ ඉබේම හැදිලා තොගයෙන් kg වලින් අඩු වේ.</p>
+              <div class="story-tags" data-i18n="st_tags4"><span>⚖️ g / kg Loose</span><span>📦 Loose &amp; Pack</span><span>🧮 Auto ගාණ</span></div>
+            </article>
+
+            <article class="story-step" data-step="6" data-src="screenshots/ketibill-mode-screen.jpg" data-shortcut="F1 / Shift" data-badge-si="07 / 19 • 10:30 AM — කෙටි බිල් Mode" data-badge-en="07 / 19 • 10:30 AM — Quick Bills Mode" data-hl-left="70.3" data-hl-top="9" data-hl-w="29.2" data-hl-h="89.5" data-hl-pos="top" data-hl-align="right" data-hl-si="👇 කෙටි බිල්: කිහිප දෙනෙකුගේ ඉතිරිය එකපාර" data-hl-en="👇 Quick Bills: Multiple customers side-by-side">
+              <div class="story-chapter-meta">
+                <span class="mono-num">07</span>
+                <span class="story-time" data-i18n="st_t5">⚡ උදේ 10:30 • කවුන්ටරේ පෝලිම</span>
+              </div>
+              <h3 data-i18n="st_h5">4–5 දෙනෙක් එකපාර ආවත් තත්පර 3න් බිල්</h3>
+              <p data-i18n="st_p5">Barcode, Quick Pins, Singlish ("seeni") සහ කෙටි බිල් (Shift) වලින් පෝලිම ඉක්මනින් අවසන් කරන්න.</p>
+              <div class="story-tags" data-i18n="st_tags5"><span>⚡ Quick Pins</span><span>🔤 Singlish Search</span><span>📋 Hold &amp; Quick Bills</span></div>
+            </article>
+
+            <article class="story-step" data-step="7" data-src="screenshots/smart-upsell-pos-screen.jpg" data-shortcut="F1 / AI" data-badge-si="08 / 19 • 11:30 AM — බඩු යෝජනා" data-badge-en="08 / 19 • 11:30 AM — Smart Upsell" data-hl-left="70.5" data-hl-top="57.5" data-hl-w="29" data-hl-h="10.5" data-hl-pos="top" data-hl-align="right" data-hl-si='👇 මෙතනින් "මෙයත් ගන්නවද?" 1-Click' data-hl-en="👇 1-Click Suggestions Appear Here">
+              <div class="story-chapter-meta">
+                <span class="mono-num">08</span>
+                <span class="story-time" data-i18n="st_t6">💡 උදේ 11:30 • පාරිභෝගිකයා තේ කොළ ගන්නවා</span>
+              </div>
+              <h3 data-i18n="st_h6">"සීනි / බිස්කට් ගන්නවද?" යෝජනා කරන්න</h3>
+              <p data-i18n="st_p6">Buying pattern බලා බිලේම යෝජනා පෙන්වයි — Click එකෙන් බිල වැඩි කරගන්න.</p>
+              <div class="story-tags" data-i18n="st_tags6"><span>💡 Buying Pattern AI</span><span>🛡️ පාඩු ආරක්ෂකය</span></div>
+            </article>
+
+            <article class="story-step" data-step="8" data-src="screenshots/discount-dialog-screen.jpg" data-shortcut="F1 / %·Rs." data-badge-si="09 / 19 • 12:00 PM — වට්ටම් (Rs. / % / එකකට)" data-badge-en="09 / 19 • 12:00 PM — Smart Discounts (Rs. / %)" data-hl-left="31.6" data-hl-top="22.8" data-hl-w="36.8" data-hl-h="64" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 Rs. / % / එකකට ගානේ වට්ටම් + පාඩු ආරක්ෂාව!" data-hl-en="👆 Rs. / % / Per-Unit Discounts + Loss Guard!">
+              <div class="story-chapter-meta">
+                <span class="mono-num">09</span>
+                <span class="story-time" data-i18n="st_t_disc">🏷️ දවල් 12:00 • වට්ටම් දෙන වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h_disc">Rs., % හෝ එකකට ගානේ — ඕන විදියකට වට්ටම්</h3>
+              <p data-i18n="st_p_disc">භාණ්ඩයකට, මුළු බිලට හෝ එකකට Rs. ගානේ 1-Tap වට්ටම් දෙන්න. ගත් මිලට වඩා අඩු වුණොත් ඉබේම අනතුරු අඟවයි.</p>
+              <div class="story-tags" data-i18n="st_tags_disc"><span>🏷️ Rs. / % / එකකට</span><span>🧾 මුළු බිලටත්</span><span>🛡️ පාඩු &amp; PIN සීමා</span></div>
+            </article>
+
+            <article class="story-step" data-step="9" data-src="screenshots/checkout-screen.jpg" data-shortcut="F12 / F9" data-badge-si="10 / 19 • 1:00 PM — ගෙවීම් & ලාච්චුව" data-badge-en="10 / 19 • 1:00 PM — Checkout & Drawer" data-hl-left="32.5" data-hl-top="53.5" data-hl-w="34.5" data-hl-h="37" data-hl-pos="top" data-hl-align="center" data-hl-si="👇 Exact / Rs.500 ඔබලා Print + ලාච්චුව" data-hl-en="👇 Tap Exact / Rs.500 to Print & Pop Drawer">
+              <div class="story-chapter-meta">
+                <span class="mono-num">10</span>
+                <span class="story-time" data-i18n="st_t7">💵 දවල් 1:00 • ගෙවීම් වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h7">ඉතිරිය වරදින්නේ නෑ — ලාච්චුව ඉබේම ඇරේ</h3>
+              <p data-i18n="st_p7">Rs.500 / 1,000 / Exact ඔබපු ගමන් සිංහල 58/80mm බිල print වී ලාච්චුව ඇරේ.</p>
+              <div class="story-tags" data-i18n="st_tags7"><span>🖨️ සිංහල Thermal</span><span>🔓 RJ11 Drawer</span><span>💳 Cash / Card / ණය</span></div>
+            </article>
+
+            <article class="story-step" data-step="10" data-src="screenshots/receipt-customizer-screen.jpg" data-shortcut="F10 / Bill" data-badge-si="11 / 19 • 1:30 PM — බිල කැමති විදියට සකසන්න" data-badge-en="11 / 19 • 1:30 PM — Custom Receipt Designer" data-hl-left="1.5" data-hl-top="9.5" data-hl-w="51.7" data-hl-h="84.5" data-hl-pos="top" data-hl-align="center" data-hl-si="👇 Presets, 58/80mm & Margins මෙතනින් ඕන විදියට Adjust කරන්න!" data-hl-en="👇 Adjust Presets, Roll Size & Margins Here!">
+              <div class="story-chapter-meta">
+                <span class="mono-num">11</span>
+                <span class="story-time" data-i18n="st_t_billcustom">🖨️ දවල් 1:30 • බිල කැමති විදියට සකසන්න</span>
+              </div>
+              <h3 data-i18n="st_h_billcustom">ඕනෑම කෙනෙක්ට තමන් කැමති විදියට බිල Customize කරන්න</h3>
+              <p data-i18n="st_p_billcustom">කඩේ Logo, අකුරු ලොකු/පොඩි, Margins, 58/80mm සහ පෙන්වන විස්තර Live Preview එකෙන්ම බලා Custom Preset save කරගන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_billcustom"><span>🖨️ Live Bill Preview</span><span>🔤 අකුරු &amp; Margins</span><span>⭐ Custom Presets</span></div>
+            </article>
+
+            <article class="story-step" data-step="11" data-src="screenshots/light-mode-screen.jpg" data-shortcut="F8 / Theme" data-badge-si="12 / 19 • 2:30 PM — Light Mode & Expire" data-badge-en="12 / 19 • 2:30 PM — Light Mode & Expiry" data-hl-left="34" data-hl-top="44" data-hl-w="32" data-hl-h="24.5" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 Light Mode + 1-Click Expiry වට්ටම්" data-hl-en="👆 Light Mode + 1-Click Expiry Discounts">
+              <div class="story-chapter-meta">
+                <span class="mono-num">12</span>
+                <span class="story-time" data-i18n="st_t8">☀️ දවල් 2:30 • ඉර එළිය වැඩියි / විදුලිය ගියා</span>
+              </div>
+              <h3 data-i18n="st_h8">Light Mode, Expiry වට්ටම් &amp; Phone POS</h3>
+              <p data-i18n="st_p8">දහවල්ට Light Mode දාගෙන Expire වෙන බඩු වලට 15–25% වට්ටම් දාන්න. විදුලිය ගියත් Phone එකෙන් බිල්!</p>
+              <div class="story-tags" data-i18n="st_tags8"><span>☀️ Light Mode</span><span>🏷️ Expiry Clearance</span><span>📱 Power-Cut Phone</span></div>
+            </article>
+
+            <article class="story-step" data-step="12" data-src="screenshots/language-settings-screen.jpg" data-shortcut="F10 / Lang" data-badge-si="13 / 19 • 3:00 PM — භාෂාව මාරු කරන්න" data-badge-en="13 / 19 • 3:00 PM — Switch Language" data-hl-left="21" data-hl-top="15" data-hl-w="76.8" data-hl-h="30" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 App භාෂාව & බිලේ භාෂාව 1-Click එකෙන් මාරු කරන්න!" data-hl-en="👆 Switch App & Receipt Language in 1 Click!">
+              <div class="story-chapter-meta">
+                <span class="mono-num">13</span>
+                <span class="story-time" data-i18n="st_t_lang">🌐 හවස 3:00 • භාෂාව මාරු කරන්න (සිංහල / EN / தமிழ்)</span>
+              </div>
+              <h3 data-i18n="st_h_lang">App එකේ සහ බිලේ භාෂාව 1-Click එකෙන් මාරු කරන්න</h3>
+              <p data-i18n="st_p_lang">App තිරය සිංහල, English හෝ தமிழ் වලටත්, Thermal බිල සිංහල/English/ද්විභාෂා වලටත් ඕනෑම වෙලාවක මාරු කරන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_lang"><span>🌐 සිංහල / EN / தமிழ்</span><span>🧾 බිලේ භාෂාව වෙනම</span><span>🖨️ 58mm / 80mm</span></div>
+            </article>
+
+            <article class="story-step" data-step="13" data-src="screenshots/past-bills-screen.jpg" data-shortcut="F4" data-badge-si="14 / 19 • 3:30 PM — පැරණි බිල් (F4)" data-badge-en="14 / 19 • 3:30 PM — Past Bills (F4)" data-hl-left="58.2" data-hl-top="22" data-hl-w="40.3" data-hl-h="74.5" data-hl-pos="top" data-hl-align="right" data-hl-si="👇 ඕනෑම පරණ බිලක් බලා Reprint / Return" data-hl-en="👇 View Any Past Bill, Reprint or Return">
+              <div class="story-chapter-meta">
+                <span class="mono-num">14</span>
+                <span class="story-time" data-i18n="st_t9">🧾 හවස 3:30 • පැරණි බිල් බලන්න</span>
+              </div>
+              <h3 data-i18n="st_h9">පහුවදා හෝ ඕනෑම වෙලාවක පැරණි බිල හොයන්න</h3>
+              <p data-i18n="st_p9">බිල් අංකයෙන් හෝ නමින් පරණ බිල බලා Reprint, A4 PDF හෝ Return කරන්න.</p>
+              <div class="story-tags" data-i18n="st_tags9"><span>🧾 ඕනෑම පරණ බිලක්</span><span>🖨️ Reprint / A4 PDF</span><span>🔄 Return &amp; Refund</span></div>
+            </article>
+
+            <article class="story-step" data-step="14" data-src="screenshots/customer-credit-screen.jpg" data-shortcut="F5" data-badge-si="15 / 19 • 4:30 PM — ණය පොත (F5)" data-badge-en="15 / 19 • 4:30 PM — Credit Ledger (F5)" data-hl-left="69.5" data-hl-top="16.5" data-hl-w="29.5" data-hl-h="28" data-hl-pos="bottom" data-hl-align="right" data-hl-si="👆 ණය ශේෂය, කොටස් ගෙවීම් & WhatsApp Reminder" data-hl-en="👆 Debt Balance, Partial Pay & WhatsApp Reminder">
+              <div class="story-chapter-meta">
+                <span class="mono-num">15</span>
+                <span class="story-time" data-i18n="st_t10">📒 හවස 4:30 • කඩේ ණය පොත</span>
+              </div>
+              <h3 data-i18n="st_h10">ණයට ගන්න අය &amp; කොටස් ගෙවීම් පිළිවෙලට</h3>
+              <p data-i18n="st_p10">කාට කීයක් ණයද, දින කීයක් පරණද බලා 1-Click WhatsApp මතක් කිරීමක් යවන්න.</p>
+              <div class="story-tags" data-i18n="st_tags10"><span>📒 ණය පොත</span><span>💵 කොටස් ගෙවීම්</span><span>💬 WhatsApp Reminder</span></div>
+            </article>
+
+            <article class="story-step" data-step="15" data-src="screenshots/ask-quickbill-screen.jpg" data-shortcut="AI / Ask" data-badge-si="16 / 19 • 5:30 PM — සිංහලෙන් අහන්න" data-badge-en="16 / 19 • 5:30 PM — Ask QuickBill" data-hl-left="2" data-hl-top="49" data-hl-w="96" data-hl-h="46" data-hl-pos="top" data-hl-align="center" data-hl-si="👇 සිංහලෙන් ඇහුවම 15ms න් Offline පිළිතුර" data-hl-en="👇 Instant <15ms Offline Answer Here">
+              <div class="story-chapter-meta">
+                <span class="mono-num">16</span>
+                <span class="story-time" data-i18n="st_t11">🤖 හවස 5:30 • හිමිකරු කඩේ තත්ත්වය බලනවා</span>
+              </div>
+              <h3 data-i18n="st_h11">"අද ලාභය කීයද?" සිංහලෙන්ම අහන්න</h3>
+              <p data-i18n="st_p11">වාර්තා හොයන්නේ නැතුව ලාභය, තොග හෝ Dead Stock සිංහලෙන් අහලා තත්පරෙන් දැනගන්න.</p>
+              <div class="story-tags" data-i18n="st_tags11"><span>🤖 සිංහලෙන් අහන්න</span><span>🧊 Dead Stock</span><span>🔄 Returns &amp; ණය</span></div>
+            </article>
+
+            <article class="story-step" data-step="16" data-src="screenshots/expenses-screen.jpg" data-shortcut="F7" data-badge-si="17 / 19 • 6:30 PM — කඩේ වියදම් (F7)" data-badge-en="17 / 19 • 6:30 PM — Monthly Expenses (F7)" data-hl-left="1.4" data-hl-top="10.6" data-hl-w="97.2" data-hl-h="11.2" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 අද වියදම්, මාසයේ මුළු වියදම & සැබෑ ශුද්ධ ලාභය!" data-hl-en="👆 Today & Monthly Total Expenses + True Net Profit!">
+              <div class="story-chapter-meta">
+                <span class="mono-num">17</span>
+                <span class="story-time" data-i18n="st_t_exp">💸 හවස 6:30 • කඩේ අනම් මනම් වියදම් (F7)</span>
+              </div>
+              <h3 data-i18n="st_h_exp">අනම් මනම් වියදම් දාන්න — මාසෙ ඇත්තම වියදම බලන්න</h3>
+              <p data-i18n="st_p_exp">විදුලි බිල, කුලිය, පඩි, ප්‍රවාහන සහ සුළු වියදම් සටහන් කර අද හා මාසයේ මුළු වියදම + සැබෑ ශුද්ධ ලාභය බලන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_exp"><span>💸 අද &amp; මාසික වියදම්</span><span>📊 සැබෑ ශුද්ධ ලාභය</span><span>📄 CSV Export</span></div>
+            </article>
+
+            <article class="story-step" data-step="17" data-src="screenshots/day-by-day-analytics-screen.jpg" data-shortcut="F2 / Daily" data-badge-si="18 / 19 • 7:30 PM — දවසින් දවස විශ්ලේෂණය" data-badge-en="18 / 19 • 7:30 PM — Day-by-Day Analytics" data-hl-left="1.6" data-hl-top="27.2" data-hl-w="96.8" data-hl-h="34" data-hl-pos="bottom" data-hl-align="center" data-hl-si="👆 අද vs ඊයේ වෙනස + සරල මුදල් ගණනය & පැයෙන් පැය Chart" data-hl-en="👆 Today vs Yesterday + Simple Money Flow & Hourly Chart">
+              <div class="story-chapter-meta">
+                <span class="mono-num">18</span>
+                <span class="story-time" data-i18n="st_t_daybyday">📈 රෑ 7:30 • දවසින් දවස විශ්ලේෂණය</span>
+              </div>
+              <h3 data-i18n="st_h_daybyday">අද vs ඊයේ — ආදායම, ලාභය &amp; පැයෙන් පැය සංසන්දනය</h3>
+              <p data-i18n="st_p_daybyday">ඕනෑම දවසක් තෝරා ඊයේට හා ගිය සතියට වඩා විකුණුම්, ශුද්ධ ලාභය සහ පැයෙන් පැය වෙනස බලා 1-Click WhatsApp වාර්තාව ගන්න.</p>
+              <div class="story-tags" data-i18n="st_tags_daybyday"><span>📈 අද vs ඊයේ</span><span>💡 සරල මුදල් ගණනය</span><span>⏰ පැයෙන් පැය Chart</span></div>
+            </article>
+
+            <article class="story-step" data-step="18" data-src="screenshots/dashboard-screen.jpg" data-shortcut="F2 / F12" data-badge-si="19 / 19 • 9:00 PM — කඩේ වහන වෙලාව" data-badge-en="19 / 19 • 9:00 PM — Closing Time" data-hl-left="51.5" data-hl-top="32" data-hl-w="46.5" data-hl-h="30" data-hl-pos="bottom" data-hl-align="right" data-hl-si="👆 Cashier Watchdog + Cash in Drawer" data-hl-en="👆 Cashier Watchdog + Cash in Drawer">
+              <div class="story-chapter-meta">
+                <span class="mono-num">19</span>
+                <span class="story-time" data-i18n="st_t12">🌙 රෑ 9:00 • කඩේ වහන වෙලාව</span>
+              </div>
+              <h3 data-i18n="st_h12">ලාච්චුවේ සල්ලි &amp; කැෂියර් ආරක්ෂාව</h3>
+              <p data-i18n="st_p12">දවසේ ලාභය, වියදම් අඩු වූ Cash in Drawer සහ Cashier Watchdog බලා WhatsApp එකට Copy කරන්න.</p>
+              <div class="story-tags" data-i18n="st_tags12"><span>👁️ Cashier Watchdog</span><span>💵 Cash in Drawer</span><span>📊 WhatsApp Report</span></div>
             </article>
           </div>
 
@@ -275,22 +607,31 @@
             <div class="story-stage">
               <div class="frame-chrome">
                 <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                <span id="story-stage-badge" class="story-stage-badge">01 / 05 • උදේ 7:00 — තොග &amp; Batch</span>
-                <span id="story-shortcut-pill" class="shortcut-pill">F3 / F8</span>
+                <span id="story-stage-badge" class="story-stage-badge">01 / 19 • 7:00 AM — තොග අනාවැකිය</span>
+                <span id="story-shortcut-pill" class="shortcut-pill">F3 / AI</span>
               </div>
               <div class="story-img-container">
                 <img
                   id="story-stage-img"
-                  src="screenshots/inventory-screen.jpg"
+                  src="screenshots/smart-reorder-screen.jpg"
                   alt="QuickBill POS දවසේ කතාව"
                   width="1280"
                   height="800"
                   loading="lazy"
                 >
-                <div id="story-kpi-pill" class="story-kpi-pill">📦 අඩු තොග &amp; Expiry කලින්ම පෙන්වයි</div>
+                <div
+                  id="story-spotlight"
+                  class="story-spotlight"
+                  data-pos="bottom"
+                  data-align="center"
+                  style="--hl-left: 11.5%; --hl-top: 26%; --hl-w: 77%; --hl-h: 28.5%;"
+                  aria-hidden="true"
+                >
+                  <span id="story-spotlight-label" class="story-spotlight-label">👆 ඉවර වෙන දින + 1-Click WhatsApp Order</span>
+                </div>
               </div>
               <div class="story-progress-dots" aria-hidden="true">
-                <span class="is-active"></span><span></span><span></span><span></span><span></span>
+                <span class="is-active"></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
               </div>
             </div>
           </div>
@@ -302,63 +643,66 @@
     <section id="modules" class="section">
       <div class="container">
         <div class="editorial-section-head">
-          <span class="mono-tag" data-i18n="mod_eyebrow">COMPLETE SYSTEM • F1 සිට F12 දක්වා</span>
-          <h2 data-i18n="mod_heading">කඩේ සම්පූර්ණ පාලනය එකම App එකක</h2>
-          <p class="section-desc" data-i18n="mod_sub">
-            Light &amp; Dark Modes දෙකෙන්ම, Windows PC සහ Phone දෙකෙන්ම වැඩ කරන QuickBill POS හි සියලුම Modules.
-          </p>
+          <span class="mono-tag" data-i18n="mod_eyebrow">F1 — F12 පහසුකම්</span>
+          <h2 data-i18n="mod_heading">සියල්ල එකම සරල App එකක</h2>
+          <p class="section-desc" data-i18n="mod_sub">Windows PC සහ Phone • Light &amp; Dark Modes.</p>
         </div>
 
         <div class="editorial-index">
           <article class="index-row reveal-row">
             <span class="mod-key">F1</span>
-            <h3 data-i18n="m1_t">POS බිල්පත් &amp; Drag-Drop Quick Pins</h3>
-            <p data-i18n="m1_d">⚡ කෙටි බිල් (වෙන වෙනම Print කළ හැකි බිල්), Negative-Stock confirmation, සිල්ලර/තොග මිල මාරු කිරීම, Hold Bills, Custom Item (F4), Scan Multiplier (`5*`) සහ 2-Column Responsive Cart.</p>
+            <h3 data-i18n="m1_t">POS බිල්පත්</h3>
+            <p data-i18n="m1_d">Quick Pins, g/kg Loose, වට්ටම් (Rs./%), 1-Click යෝජනා, කෙටි බිල්, Hold Bills.</p>
+          </article>
+          <article class="index-row reveal-row">
+            <span class="mod-key">AI</span>
+            <h3 data-i18n="m_ai_t">Smart AI (Offline)</h3>
+            <p data-i18n="m_ai_d">තොග අනාවැකිය, බඩු යෝජනා, සිංහලෙන් අහන්න, Expiry Clearance &amp; පාඩු ආරක්ෂකය.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F2</span>
-            <h3 data-i18n="m2_t">Smart Dashboard &amp; වාර්තා</h3>
-            <p data-i18n="m2_d">අද vs ඊයේ Deep-Dive, P&amp;L Statement, Z-Report, Peak Hours, Staff Sales, Category Intelligence සහ VAT / Tax Audit.</p>
+            <h3 data-i18n="m2_t">Dashboard &amp; වාර්තා</h3>
+            <p data-i18n="m2_d">දවසින් දවස විශ්ලේෂණය (Today vs Yesterday), P&amp;L, Z-Report, Peak Hours, VAT Audit.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F3</span>
-            <h3 data-i18n="m3_t">Excel තොග &amp; Barcode Print</h3>
-            <p data-i18n="m3_d">Excel වගේ inline edit, Minimize Product Draft (`— තබන්න`), CSV Import/Export, Barcode Label Print, New Stock vs Count Correction සහ Stock History.</p>
+            <h3 data-i18n="m3_t">Excel View තොග &amp; මිල</h3>
+            <p data-i18n="m3_d">Excel වගේ cell click කර මිල/තොග ඉක්මනින් Update, Reorder Predictor &amp; Barcode Print.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F4</span>
-            <h3 data-i18n="m4_t">ඉන්වොයිස් &amp; ආපසු ගැනීම් (Returns)</h3>
-            <p data-i18n="m4_d">පැරණි බිල් සෙවීම, WhatsApp බිල් යැවීම, සහ භාණ්ඩ Return / Refund නිවැරදිව තොගයට එක් කිරීම.</p>
+            <h3 data-i18n="m4_t">ඉන්වොයිස් &amp; Returns</h3>
+            <p data-i18n="m4_d">පැරණි බිල්, WhatsApp බිල්, Return &amp; Refund.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F5</span>
-            <h3 data-i18n="m5_t">පාරිභෝගිකයන් &amp; ණය පොත</h3>
-            <p data-i18n="m5_d">ණය ගනුදෙනු, කොටස් ගෙවීම් (Partial Payments), Credit Risk Alerts සහ Loyalty ඉතිහාසය.</p>
+            <h3 data-i18n="m5_t">පාරිභෝගික ණය</h3>
+            <p data-i18n="m5_d">ණය පොත, කොටස් ගෙවීම්, 1-Click WhatsApp Reminders.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F6</span>
-            <h3 data-i18n="m6_t">සැපයුම්කරුවන් &amp; GRN</h3>
-            <p data-i18n="m6_d">Supplier ගිණුම්, Purchase Orders (GRN) හරහා ස්වයංක්‍රීය තොග සහ Batch යාවත්කාලීන කිරීම.</p>
+            <h3 data-i18n="m6_t">Suppliers &amp; GRN</h3>
+            <p data-i18n="m6_d">සැපයුම්කරුවන්, ගෙනෙන බඩු, ගෙවිය යුතු ශේෂය, Returns &amp; GRN auto-stock.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F7</span>
-            <h3 data-i18n="m7_t">වියදම් කළමනාකරණය</h3>
-            <p data-i18n="m7_d">කඩේ දෛනික වියදම් සටහන් කිරීම සහ Cash in Drawer ගණනයෙන් ස්වයංක්‍රීයව අඩු කිරීම.</p>
+            <h3 data-i18n="m7_t">වියදම් &amp; මාසික වාර්තා</h3>
+            <p data-i18n="m7_d">කුලිය, විදුලිය, පඩි &amp; සුළු වියදම් සටහන් කර මාසෙ ඇත්තම වියදම &amp; ලාභය බලන්න.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F8</span>
-            <h3 data-i18n="m8_t">Batches &amp; Expiry Clearance</h3>
-            <p data-i18n="m8_d">එකම භාණ්ඩයේ පරණ/අලුත් මිල Batch වෙනම පාලනය සහ කල් ඉකුත් වන භාණ්ඩ වලට Discount යෝජනා.</p>
+            <h3 data-i18n="m8_t">Batches &amp; Expiry</h3>
+            <p data-i18n="m8_d">පරණ/අලුත් මිල Batch වෙනම &amp; Clearance වට්ටම් යෝජනා.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F12</span>
-            <h3 data-i18n="m9_t">සිදුවීම් Timeline &amp; Watchdog</h3>
-            <p data-i18n="m9_d">සෑම බිලක්ම, මිල වෙනසක්ම සහ ලාච්චුව ඇරීමක්ම Timeline එකේ සටහන් වේ — click කර බිලට යන්න.</p>
+            <h3 data-i18n="m9_t">Timeline &amp; Watchdog</h3>
+            <p data-i18n="m9_d">සෑම බිලක්ම, මිල වෙනසක්ම සහ ලාච්චු ඇරීමක්ම සටහන් වේ.</p>
           </article>
           <article class="index-row reveal-row">
             <span class="mod-key">F10</span>
-            <h3 data-i18n="m10_t">Light &amp; Dark Mode, Staff &amp; Hardware</h3>
-            <p data-i18n="m10_d">Light/Dark Themes, Multi-Branch, Cashier Permissions, Customer Display සහ Bluetooth/USB/LAN Printers.</p>
+            <h3 data-i18n="m10_t">භාෂාව, Themes &amp; Hardware</h3>
+            <p data-i18n="m10_d">සිංහල/EN/தமிழ், බිල Customize &amp; Live Preview, Light/Dark &amp; USB/BT/LAN Printers.</p>
           </article>
         </div>
       </div>
@@ -368,28 +712,74 @@
     <section id="screenshots" class="section section-alt">
       <div class="container">
         <div class="editorial-section-head">
-          <span class="mono-tag" data-i18n="scr_eyebrow">GALLERY • සැබෑ මෘදුකාංග තිර දසුන්</span>
-          <h2 data-i18n="scr_title">ඔබේ කඩේ පරිගණකයේ දිස්වෙන ආකාරය බලන්න</h2>
-          <p class="section-desc" data-i18n="scr_desc">
-            සිංහලෙන්ම පැහැදිලිව, Light &amp; Dark Mode දෙකෙන්ම කැෂියර්ට පහසුවෙන් පාවිච්චි කළ හැකි ලෙස සකසා ඇත.
-          </p>
+          <span class="mono-tag" data-i18n="scr_eyebrow">තිර දසුන්</span>
+          <h2 data-i18n="scr_title">මෘදුකාංගය දිස්වෙන ආකාරය</h2>
+          <p class="section-desc" data-i18n="scr_desc">සිංහල &amp; English • Light &amp; Dark Modes.</p>
         </div>
 
         <div class="showcase-shell">
           <div class="showcase-tabs" role="tablist" aria-label="QuickBill POS තිර දසුන්">
-            <button type="button" class="showcase-tab is-active" role="tab" aria-selected="true" data-src="screenshots/pos-screen.jpg" data-caption-si="⚡ POS බිල්පත් තිරය — Quick Pins, Singlish/සිංහල Search සහ වත්මන් බිල එකම තැනක" data-caption-en="⚡ POS Billing Screen — Quick Pins, Sinhala/Singlish Search & Live Cart" data-i18n="tab_pos">
+            <button type="button" class="showcase-tab is-active" role="tab" aria-selected="true" data-src="screenshots/smart-upsell-pos-screen.jpg" data-caption-si="💡 POS තිරය — එකට ගන්න බඩු (1-Click යෝජනා)" data-caption-en="💡 POS Screen — 1-Click Product Suggestions" data-i18n="tab_upsell">
+              💡 1-Click බඩු යෝජනා
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/smart-reorder-screen.jpg" data-caption-si="📉 ඉවර වෙන තොග & 1-Click WhatsApp Supplier Order" data-caption-en="📉 Stock Run-Out Predictor & WhatsApp Order" data-i18n="tab_reorder">
+              📉 ඉවර වෙන තොග
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/ketibill-mode-screen.jpg" data-caption-si="⚡ කෙටි බිල් Mode — පෝලිමේ කිහිප දෙනෙකුගේ බිල් & ඉතිරිය එකපාර" data-caption-en="⚡ Quick Bills Mode — Track multiple customers' change side-by-side" data-i18n="tab_ketibill">
+              ⚡ කෙටි බිල් Mode
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/quick-pins-screen.jpg" data-caption-si="📌 උඩින්ම Pin — Barcode නැති බඩු හොයන්නේ නැතුව 1-Tap බිලට" data-caption-en="📌 Top Quick Pins — 1-Tap billing for barcode-less items" data-i18n="tab_pins">
+              📌 උඩින්ම Pin
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/loose-weight-screen.jpg" data-caption-si="⚖️ කිරලා Loose — සීනි/හාල් g හා kg වලින් ගාණ ඉබේම ගණනය වේ" data-caption-en="⚖️ Weighed Loose Items — Instant g/kg pricing & auto stock deduction" data-i18n="tab_loose">
+              ⚖️ කිරලා Loose (g/kg)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/past-bills-screen.jpg" data-caption-si="🧾 පැරණි බිල් (F4) — ඕනෑම බිලක් බලා Reprint / A4 / Return" data-caption-en="🧾 Past Bills (F4) — Search, reprint, export A4 or return any bill" data-i18n="tab_bills">
+              🧾 පැරණි බිල් (F4)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/customer-credit-screen.jpg" data-caption-si="📒 ණය පොත (F5) — ණය ශේෂය, කොටස් ගෙවීම් & WhatsApp Reminder" data-caption-en="📒 Credit Ledger (F5) — Debts, partial payments & WhatsApp reminders" data-i18n="tab_credit">
+              📒 ණය පොත (F5)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/ask-quickbill-screen.jpg" data-caption-si="🤖 සිංහලෙන් අහන්න — 100% Offline Smart Lookup" data-caption-en="🤖 Ask QuickBill — 100% Offline Smart Lookup" data-i18n="tab_ask">
+              🤖 සිංහලෙන් අහන්න
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/receipt-customizer-screen.jpg" data-caption-si="🖨️ බිල Customize කිරීම — Logo, අකුරු ප්‍රමාණය, Margins, 58/80mm, Custom Presets & Live Thermal Preview" data-caption-en="🖨️ Custom Receipt Designer — Logo, font sizes, margins, 58/80mm width, presets & live thermal preview" data-i18n="tab_billcustom">
+              🖨️ බිල Customize කරන්න
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/language-settings-screen.jpg" data-caption-si="🌐 භාෂාව මාරු කිරීම (F10) — App තිරය සිංහල/English/தமிழ் & බිලේ භාෂාව වෙනම" data-caption-en="🌐 Language Switcher (F10) — Sinhala/English/Tamil UI & separate Receipt language" data-i18n="tab_lang">
+              🌐 භාෂාව (සිංහල/EN/தமிழ்)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/suppliers-screen.jpg" data-caption-si="🚚 සැපයුම්කරුවන් & GRN (F6) — ගෙනෙන බඩු, දුරකථන & ගෙවිය යුතු ශේෂය" data-caption-en="🚚 Suppliers & GRN (F6) — Vendors, supplied items, contacts & payable balances" data-i18n="tab_sup">
+              🚚 සැපයුම්කරුවන් (F6)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/expenses-screen.jpg" data-caption-si="💸 වියදම් & මාසික වාර්තා (F7) — කුලිය, විදුලිය, පඩි & සුළු වියදම් + සැබෑ ශුද්ධ ලාභය" data-caption-en="💸 Expenses & Monthly View (F7) — Rent, bills, salaries & misc costs with true net profit" data-i18n="tab_exp">
+              💸 වියදම් &amp; මාසික වාර්තා (F7)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/light-mode-screen.jpg" data-caption-si="☀️ Light Mode — Smart Dashboard & Daily Briefing" data-caption-en="☀️ Light Mode — Smart Dashboard & Daily Briefing" data-i18n="tab_light">
+              ☀️ Light Mode
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/pos-screen.jpg" data-caption-si="⚡ POS තිරය — Quick Pins, Singlish Search & Live Cart" data-caption-en="⚡ POS Screen — Quick Pins, Singlish Search & Live Cart" data-i18n="tab_pos">
               ⚡ POS බිල්පත් තිරය
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/checkout-screen.jpg" data-caption-si="💵 ඉක්මන් ගෙවීම් (F12) — Exact, Rs. 500, Rs. 1,000 buttons සහ ඉතිරි මුදල" data-caption-en="💵 Fast Checkout (F12) — Quick Cash amounts, Discounts & Auto Balance" data-i18n="tab_checkout">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/discount-dialog-screen.jpg" data-caption-si="🏷️ වට්ටම් දීම — භාණ්ඩයකට (Rs. / % / එකකට), 5%–50% Presets & මුළු බිලට වට්ටම්" data-caption-en="🏷️ Flexible Discounts — Per-item (Rs. / % / Per-Unit), 5%–50% presets & whole-bill discounts" data-i18n="tab_disc">
+              🏷️ වට්ටම් (Rs. / %)
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/checkout-screen.jpg" data-caption-si="💵 ඉක්මන් ගෙවීම් — Exact, Rs.500, Rs.1,000 & Balance" data-caption-en="💵 Fast Checkout — Quick Cash & Auto Balance" data-i18n="tab_checkout">
               💵 ඉක්මන් ගෙවීම් (F12)
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/dashboard-screen.jpg" data-caption-si="📊 ස්මාර්ට් පුවරුව — අද ආදායම, දළ ලාභය, Cash in Drawer සහ Expiry/Watchdog ඇඟවීම්" data-caption-en="📊 Smart Dashboard — Today's Revenue, Gross Profit, Cash in Drawer & Alerts" data-i18n="tab_dash">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/day-by-day-analytics-screen.jpg" data-caption-si="📅 දවසින් දවස විශ්ලේෂණය (F2) — අද vs ඊයේ, සරල මුදල් ගණනය, පැයෙන් පැය Chart & WhatsApp වාර්තාව" data-caption-en="📅 Day-by-Day Analytics (F2) — Today vs Yesterday, daily money flow, hourly chart & WhatsApp report" data-i18n="tab_daybyday">
+              📅 දවසින් දවස විශ්ලේෂණය
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/dashboard-screen.jpg" data-caption-si="📊 Dashboard — ආදායම, ලාභය, Cash in Drawer & Alerts" data-caption-en="📊 Dashboard — Revenue, Profit, Cash & Alerts" data-i18n="tab_dash">
               📊 ස්මාර්ට් පුවරුව
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/inventory-screen.jpg" data-caption-si="📦 Excel තොග & Batch පාලනය — මිල ගණන්, පරණ/අලුත් Batch වෙනම ක්ෂණිකව වෙනස් කරන්න" data-caption-en="📦 Excel Stock & Batch Control — Inline price/stock edits & multi-batch tracking" data-i18n="tab_inv">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/excel-price-edit-screen.jpg" data-caption-si="📊 Excel View (F3) — Cell එක Click කර මිල ගණන් & තොග ඉක්මනින් Update කරන්න" data-caption-en="📊 Excel View (F3) — Click any cell to update prices & stock like a spreadsheet" data-i18n="tab_excel">
+              📊 Excel මිල Update
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/inventory-screen.jpg" data-caption-si="📦 Excel තොග & Batch — Inline Edit" data-caption-en="📦 Excel Stock & Batch — Inline Edit" data-i18n="tab_inv">
               📦 Excel තොග &amp; Batch
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/analytics-screen.jpg" data-caption-si="📈 වර්ග අනුව ලාභ විශ්ලේෂණය — වැඩිපුරම ලාභ ලැබෙන භාණ්ඩ වර්ග හඳුනාගන්න" data-caption-en="📈 Category Intelligence — Visual breakdown of stock value, sales & margins" data-i18n="tab_ana">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-src="screenshots/analytics-screen.jpg" data-caption-si="📈 ලාභ විශ්ලේෂණය — Category Margins" data-caption-en="📈 Profit Analytics — Category Margins" data-i18n="tab_ana">
               📈 ලාභ විශ්ලේෂණය
             </button>
           </div>
@@ -403,15 +793,15 @@
             <button type="button" id="showcase-img-btn" class="showcase-img-wrap" aria-label="තිර දසුන විශාල කර බලන්න">
               <img
                 id="showcase-main-img"
-                src="screenshots/pos-screen.jpg"
-                alt="QuickBill POS බිල්පත් තිරය"
+                src="screenshots/smart-upsell-pos-screen.jpg"
+                alt="QuickBill POS 1-Click බඩු යෝජනා තිරය"
                 width="1280"
                 height="800"
                 loading="lazy"
               >
             </button>
             <figcaption id="showcase-caption" class="showcase-caption">
-              ⚡ POS බිල්පත් තිරය — Quick Pins, Singlish/සිංහල Search සහ වත්මන් බිල එකම තැනක
+              💡 POS තිරය — එකට ගන්න බඩු (1-Click යෝජනා)
             </figcaption>
           </figure>
         </div>
@@ -428,42 +818,49 @@
 
         <div class="accordion" aria-label="නිතර අසන ප්‍රශ්න">
           <details name="faq" open>
-            <summary data-i18n="q1">Internet නැති වෙලාවටත් බිල් දාන්න පුළුවන්ද?</summary>
+            <summary data-i18n="q1">Internet නැතුව බිල් දාන්න පුළුවන්ද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a1">ඔව්, 100% පුළුවන්. QuickBill ඔබේ පරිගණකයේ offline දත්ත ගබඩාව මත ක්‍රියාත්මක වන නිසා Internet නැතුවත් බිල් දැමීම, තොග අඩු වීම සහ Print කිරීම කිසිදු ප්‍රමාදයකින් තොරව සිදුවේ. Internet සම්බන්ධ වූ විට දත්ත ඉබේම Cloud එකට Backup වේ.</p>
+              <p data-i18n="a1">ඔව්, 100% Offline වැඩ කරයි. Internet ආවම ඉබේම Cloud backup වේ.</p>
             </div>
           </details>
 
           <details name="faq">
-            <summary data-i18n="q2">Light Mode සහ Dark Mode දෙකම තියෙනවද?</summary>
+            <summary data-i18n="q_ai">Smart AI වලට අමතර ගාස්තු තියෙනවද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a2">ඔව්! දහවල් කාලයේ ආලෝකය වැඩි කඩේකට Light Mode එකත්, රාත්‍රී කාලයේ ඇසට පහසු Dark Mode එකත් එක click එකකින් මාරු කරගත හැක.</p>
+              <p data-i18n="a_ai">නැත. තොග අනාවැකිය, බඩු යෝජනා, Expiry Clearance සහ සිංහල Q&amp;A ඔක්කොම 100% Offline &amp; Free.</p>
             </div>
           </details>
 
           <details name="faq">
-            <summary data-i18n="q3">සාමාන්‍ය 58mm / 80mm Thermal Printer සහ Cash Drawer වැඩ කරනවද?</summary>
+            <summary data-i18n="q2">Light &amp; Dark Mode දෙකම තියෙනවද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a3">ඔව්. ශ්‍රී ලංකාවේ බහුලව භාවිතා වන ඕනෑම USB, Bluetooth හෝ Network Thermal Printer (58mm/80mm) සහ RJ11 Cash Drawer එකක් සමඟ පහසුවෙන් වැඩ කරයි.</p>
+              <p data-i18n="a2">ඔව්, එක Click එකකින් මාරු කළ හැක.</p>
             </div>
           </details>
 
           <details name="faq">
-            <summary data-i18n="q4">පරිගණකය කැඩුණොත් කඩේ දත්ත නැතිවෙනවද?</summary>
+            <summary data-i18n="q3">58mm / 80mm Printer සහ Cash Drawer වැඩද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a4">නැත. ඔබේ භාණ්ඩ ලැයිස්තුව, තොග, විකුණුම් සහ පාරිභෝගික ණය ගනුදෙනු ආරක්ෂිතව Cloud Backup වන නිසා අලුත් පරිගණකයකින් ලොග් වූ සැණින් සියලු දත්ත නැවත ලබාගත හැක.</p>
+              <p data-i18n="a3">ඔව්, USB / Bluetooth / LAN Printers සහ RJ11 Cash Drawer ඔක්කොම වැඩ.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary data-i18n="q4">PC එක කැඩුණොත් දත්ත නැතිවෙනවද?</summary>
+            <div class="faq-answer">
+              <p data-i18n="a4">නැත, Cloud backup නිසා අලුත් PC එකකට login වුණ ගමන් ඔක්කොම ලැබේ.</p>
             </div>
           </details>
           <details name="faq">
-            <summary data-i18n="q5">විදුලිය නැති වෙලාවට (Power Cut) Phone එකෙන් බිල් දාන්න පුළුවන්ද?</summary>
+            <summary data-i18n="q5">විදුලිය නැති වෙලාවට Phone එකෙන් බිල් දාන්න පුළුවන්ද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a5">ඔව්! PC එකේ තියෙන භාණ්ඩ සහ බිල්පත් settings (template, සිංහල/English, ලෝගෝ, footer) ඒ විදියටම Phone App එකට auto sync වෙනවා. විදුලිය නැති වෙලාවට Bluetooth Printer එකෙන් print කරන්න හෝ WhatsApp PDF බිල යවන්න පුළුවන් — විදුලිය ආපු ගමන් සියල්ල auto PC එකට sync වේ.</p>
+              <p data-i18n="a5">ඔව්! Bluetooth Print හෝ WhatsApp PDF බිල් යවා විදුලිය ආවම PC එකට auto sync වේ.</p>
             </div>
           </details>
           <details name="faq">
-            <summary data-i18n="q6">පොඩි / පරණ පරිගණකයක වුණත් lag නොවී වැඩ කරනවද?</summary>
+            <summary data-i18n="q6">පරණ PC එකක වුණත් වේගයෙන් වැඩද?</summary>
             <div class="faq-answer">
-              <p data-i18n="a6">ඔව්! QuickBill POS ඉතාම අඩු RAM සහ CPU භාවිතයකින් (Low-RAM SQLite WAL Engine) ක්‍රියාත්මක වන නිසා භාණ්ඩ 5,000+ තිබුණත් සාමාන්‍ය පරණ PC එකක පවා freeze නොවී වේගයෙන් වැඩ කරයි.</p>
+              <p data-i18n="a6">ඔව්, Low-RAM SQLite Engine නිසා lag නැතුව වේගයෙන් වැඩ කරයි.</p>
             </div>
           </details>
         </div>
@@ -476,8 +873,8 @@
         <div class="cta-card">
           <div class="cta-copy">
             <span class="mono-tag" data-release-badge="cta">30-DAY FREE TRIAL • v1.1.13</span>
-            <h2 data-i18n="cta_title">අදම ඔබේ වෙළඳසැල Smart කරන්න!</h2>
-            <p data-i18n="cta_desc">QuickBill POS v1.1.13 (Windows Installer හෝ Portable Version) දැන්ම Download කර දින 30ක් නොමිලේ අත්හදා බලන්න, නැතිනම් වැඩි විස්තර සඳහා WhatsApp හරහා සම්බන්ධ වන්න.</p>
+            <h2 data-i18n="cta_title">දින 30ක් නොමිලේ අත්හදා බලන්න</h2>
+            <p data-i18n="cta_desc">Windows Setup එක Download කරන්න — නැත්නම් WhatsApp කරන්න.</p>
           </div>
           <div class="cta-buttons">
             <a class="btn-primary btn-lg" href="https://github.com/dlukxa/quickbill/releases/download/v1.1.13/QuickBill-Setup-1.1.13.exe" download data-download-setup data-i18n="cta_btn_exe">
@@ -512,6 +909,6 @@
     <img id="lightbox-img" src="screenshots/pos-screen.jpg" alt="QuickBill POS විශාල තිර දසුන">
   </dialog>
 
-  <script type="module" src="app.js?v=1.1.13"></script>
+  <script type="module" src="app.js?v=1.1.30"></script>
 </body>
 </html>
