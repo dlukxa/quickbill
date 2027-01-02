@@ -55,6 +55,8 @@ class RushGroupVerticalList extends StatelessWidget {
   final List<CartItem> liveActiveCart;
   final bool isDark;
   final bool isSi;
+  final ScrollController? scrollController;
+  final void Function(String barcode)? onBarcodeScanned;
   final void Function(int index) onSelectGroup;
   final void Function(int index, double? cashGiven) onUpdateCashGiven;
   final void Function(int index) onToggleSettled;
@@ -70,6 +72,8 @@ class RushGroupVerticalList extends StatelessWidget {
     required this.liveActiveCart,
     required this.isDark,
     required this.isSi,
+    this.scrollController,
+    this.onBarcodeScanned,
     required this.onSelectGroup,
     required this.onUpdateCashGiven,
     required this.onToggleSettled,
@@ -88,6 +92,7 @@ class RushGroupVerticalList extends StatelessWidget {
             1;
 
     return ListView.builder(
+      controller: scrollController,
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
       itemCount: entries.length + 1,
       itemBuilder: (context, index) {
@@ -145,6 +150,7 @@ class RushGroupVerticalList extends StatelessWidget {
             onRemoveGroup: () => onRemoveGroup(entryIndex),
             onAdjustItemQty: isActive ? onAdjustActiveItemQty : null,
             onRemoveItem: isActive ? onRemoveActiveItem : null,
+            onBarcodeScanned: onBarcodeScanned,
           ),
         );
       },
@@ -164,6 +170,7 @@ class _RushGroupCard extends StatefulWidget {
   final VoidCallback onRemoveGroup;
   final void Function(int itemIndex, double delta)? onAdjustItemQty;
   final void Function(int itemIndex)? onRemoveItem;
+  final void Function(String barcode)? onBarcodeScanned;
 
   const _RushGroupCard({
     super.key,
@@ -178,6 +185,7 @@ class _RushGroupCard extends StatefulWidget {
     required this.onRemoveGroup,
     this.onAdjustItemQty,
     this.onRemoveItem,
+    this.onBarcodeScanned,
   });
 
   @override
@@ -186,6 +194,11 @@ class _RushGroupCard extends StatefulWidget {
 
 class _RushGroupCardState extends State<_RushGroupCard> {
   late final TextEditingController _cashCtrl;
+  late final FocusNode _cashFocusNode;
+  final StringBuffer _burstBuf = StringBuffer();
+  DateTime? _burstLastKey;
+  String _textBeforeBurst = '';
+  bool _burstActive = false;
 
   @override
   void initState() {
@@ -195,6 +208,91 @@ class _RushGroupCardState extends State<_RushGroupCard> {
           ? _fmtNum(widget.entry.cashGiven!)
           : '',
     );
+    _cashFocusNode = FocusNode(onKeyEvent: _handleCashKeyEvent);
+  }
+
+  KeyEventResult _handleCashKeyEvent(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    final isShiftKey = key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight ||
+        key == LogicalKeyboardKey.shift;
+    // Allow standalone Shift taps to bubble up to DesktopPosScreen so a new
+    // Quick Bill box opens even if Cash Given is focused.
+    if (isShiftKey) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.tab) {
+      if (_burstActive &&
+          _burstBuf.length >= 6 &&
+          widget.onBarcodeScanned != null) {
+        final code = _burstBuf.toString().trim();
+        final restoredText = _textBeforeBurst;
+        _burstBuf.clear();
+        _burstLastKey = null;
+        _burstActive = false;
+        _textBeforeBurst = '';
+
+        _cashCtrl.text = restoredText;
+        _cashCtrl.selection = TextSelection.collapsed(
+          offset: restoredText.length,
+        );
+        widget.onUpdateCashGiven(
+          double.tryParse(restoredText.replaceAll(',', '').trim()),
+        );
+        _cashFocusNode.unfocus();
+        widget.onBarcodeScanned!(code);
+        return KeyEventResult.handled;
+      }
+      _burstBuf.clear();
+      _burstLastKey = null;
+      _burstActive = false;
+      return KeyEventResult.ignored;
+    }
+
+    final char = _keyToPrintable(event);
+    if (char != null) {
+      final now = DateTime.now();
+      final gapMs = _burstLastKey != null
+          ? now.difference(_burstLastKey!).inMilliseconds
+          : 9999;
+      if (gapMs > 70) {
+        _burstBuf.clear();
+        _textBeforeBurst = _cashCtrl.text;
+        _burstActive = false;
+      }
+      _burstBuf.write(char);
+      _burstLastKey = now;
+      if (gapMs <= 70 && _burstBuf.length >= 3) {
+        _burstActive = true;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  String? _keyToPrintable(KeyEvent event) {
+    const valid =
+        '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_./+*#@';
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.numpad0) return '0';
+    if (key == LogicalKeyboardKey.numpad1) return '1';
+    if (key == LogicalKeyboardKey.numpad2) return '2';
+    if (key == LogicalKeyboardKey.numpad3) return '3';
+    if (key == LogicalKeyboardKey.numpad4) return '4';
+    if (key == LogicalKeyboardKey.numpad5) return '5';
+    if (key == LogicalKeyboardKey.numpad6) return '6';
+    if (key == LogicalKeyboardKey.numpad7) return '7';
+    if (key == LogicalKeyboardKey.numpad8) return '8';
+    if (key == LogicalKeyboardKey.numpad9) return '9';
+    final ch = event.character;
+    if (ch != null && ch.length == 1 && valid.contains(ch)) return ch;
+    final lbl = key.keyLabel;
+    if (lbl.length == 1 && valid.contains(lbl)) return lbl;
+    return null;
   }
 
   @override
@@ -213,6 +311,7 @@ class _RushGroupCardState extends State<_RushGroupCard> {
 
   @override
   void dispose() {
+    _cashFocusNode.dispose();
     _cashCtrl.dispose();
     super.dispose();
   }
@@ -345,6 +444,28 @@ class _RushGroupCardState extends State<_RushGroupCard> {
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.primaryGreen,
+                      ),
+                    )
+                  else if (isActive)
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF59E0B)
+                              .withValues(alpha: isDark ? 0.22 : 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          isSi ? '• බඩු දමන කොටුව' : '• Scanning',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.notoSansSinhala(
+                            fontSize: 9.8,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFFF59E0B),
+                          ),
+                        ),
                       ),
                     ),
                   const Spacer(),
@@ -496,6 +617,8 @@ class _RushGroupCardState extends State<_RushGroupCard> {
                             height: 34,
                             child: TextField(
                               controller: _cashCtrl,
+                              focusNode: _cashFocusNode,
+                              onTapOutside: (_) => _cashFocusNode.unfocus(),
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),

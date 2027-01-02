@@ -101,10 +101,15 @@ class RushGroupNotifier extends StateNotifier<RushGroupState> {
     final existingEmptyIdx =
         state.entries.indexWhere((e) => e.items.isEmpty);
     if (existingEmptyIdx != -1) {
-      if (state.activeIndex == existingEmptyIdx) {
-        return false; // Already on an empty Quick Bill — do nothing
+      if (existingEmptyIdx == 0 && state.activeIndex == 0) {
+        return false; // Already on the top empty Quick Bill — do nothing
       }
-      state = state.copyWith(activeIndex: existingEmptyIdx);
+      final updated = List<RushGroupEntry>.from(state.entries);
+      if (existingEmptyIdx != 0) {
+        final emptyEntry = updated.removeAt(existingEmptyIdx);
+        updated.insert(0, emptyEntry);
+      }
+      state = state.copyWith(entries: updated, activeIndex: 0);
       return true;
     }
 

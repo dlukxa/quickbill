@@ -407,6 +407,7 @@ class _DesktopWrapperState extends ConsumerState<DesktopWrapper> {
     if (shopUid != 'local_pc_shop') {
       _syncShopData(shopUid);
       ref.read(pinnedProductsProvider.notifier).refreshFromCloud();
+      ref.read(pinnedHighlightsProvider.notifier).refreshFromCloud();
     }
   }
 

@@ -1282,6 +1282,21 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
             SwitchListTile(
               title: Text(
                 settings.languageCode == 'si'
+                    ? 'තොග ඉවර වූ භාණ්ඩ Quick Pins වලින් ස්වයංක්‍රීයව ඉවත් කරන්න'
+                    : 'Auto-Hide Out-of-Stock Items from Quick Pins',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                settings.languageCode == 'si'
+                    ? 'ON නම් තොග 0 වූ විට භාණ්ඩය Quick Pins තීරුවෙන් ඉවත් වී නැවත තොග දැමූ විට ඉබේම පෙන්වයි • OFF නම් දිගටම තියේ'
+                    : 'When ON, pinned products with 0 stock hide automatically and reappear once restocked • When OFF, they stay visible',
+              ),
+              value: settings.hideOutOfStockQuickPins,
+              onChanged: (val) => notifier.updateHideOutOfStockQuickPins(val),
+            ),
+            SwitchListTile(
+              title: Text(
+                settings.languageCode == 'si'
                     ? 'බිල අවසන් වූ සැණින් Auto-Print කරන්න'
                     : 'Auto-Print Receipt on Sale Complete',
                 style: const TextStyle(fontWeight: FontWeight.w600),
@@ -1333,8 +1348,8 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
               ),
               subtitle: Text(
                 settings.languageCode == 'si'
-                    ? 'ටොෆි, අයිස්ක්‍රීම් වගේ කෙටි බිල් කිහිපයක් පහළින් පහළට දාලා මාරු සල්ලි බේරා එක බිලකට Save කරන්න'
-                    : 'Stack multiple fast mini-bills with live change tracking, then save all as 1 combined bill (No Print)',
+                    ? 'ටොෆි, අයිස්ක්‍රීම් වගේ කෙටි බිල් කිහිපයක් පහළින් පහළට දාලා මාරු සල්ලි බේරා වෙන වෙනම බිල් විදිහට Save කරන්න'
+                    : 'Stack multiple fast mini-bills with live change tracking, then save each group as a separate printable bill (No Print)',
               ),
               value: settings.showQuickBillsMode,
               onChanged: (val) => notifier.updateShowQuickBillsMode(val),
@@ -3072,6 +3087,7 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
           builder: (ctx, dialogRef, _) {
             final products = dialogRef.watch(productsProvider).valueOrNull ?? const [];
             final pinnedIds = dialogRef.watch(pinnedProductsProvider);
+            final highlights = dialogRef.watch(pinnedHighlightsProvider);
             final filtered = products.where((p) {
               if (query.isEmpty) return true;
               final q = query.toLowerCase();
@@ -3110,18 +3126,102 @@ class _DesktopSettingsViewState extends ConsumerState<DesktopSettingsView> {
                               itemCount: filtered.length,
                               itemBuilder: (_, idx) {
                                 final p = filtered[idx];
-                                final isPinned = p.id != null && pinnedIds.contains(p.id);
-                                return CheckboxListTile(
+                                final pid = p.id;
+                                final isPinned = pid != null && pinnedIds.contains(pid);
+                                final highlightHex = pid != null ? highlights[pid] : null;
+                                return ListTile(
                                   dense: true,
-                                  value: isPinned,
-                                  activeColor: AppTheme.primaryGreen,
+                                  leading: Checkbox(
+                                    value: isPinned,
+                                    activeColor: AppTheme.primaryGreen,
+                                    onChanged: pid == null
+                                        ? null
+                                        : (_) => dialogRef
+                                            .read(pinnedProductsProvider.notifier)
+                                            .togglePin(pid),
+                                  ),
                                   title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                                   subtitle: Text('Rs. ${p.price.toStringAsFixed(2)}'),
-                                  onChanged: p.id == null
+                                  trailing: isPinned
+                                      ? PopupMenuButton<int>(
+                                          tooltip: isSi
+                                              ? 'Highlight වර්ණය තෝරන්න'
+                                              : 'Pick highlight color',
+                                          onSelected: (val) {
+                                            dialogRef
+                                                .read(pinnedHighlightsProvider.notifier)
+                                                .setHighlight(pid, val == -1 ? null : val);
+                                          },
+                                          itemBuilder: (_) => [
+                                            PopupMenuItem<int>(
+                                              enabled: false,
+                                              height: 44,
+                                              child: Builder(
+                                                builder: (itemCtx) => Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    for (final hex in kQuickPinHighlightPalette)
+                                                      Padding(
+                                                        padding: const EdgeInsets.only(right: 6),
+                                                        child: InkWell(
+                                                          onTap: () {
+                                                            dialogRef
+                                                                .read(pinnedHighlightsProvider.notifier)
+                                                                .setHighlight(pid, hex);
+                                                            Navigator.pop(itemCtx);
+                                                          },
+                                                          borderRadius: BorderRadius.circular(14),
+                                                          child: Container(
+                                                            width: 22,
+                                                            height: 22,
+                                                            decoration: BoxDecoration(
+                                                              color: Color(hex),
+                                                              shape: BoxShape.circle,
+                                                              border: Border.all(
+                                                                color: highlightHex == hex
+                                                                    ? Colors.black87
+                                                                    : Colors.black26,
+                                                                width: highlightHex == hex ? 2.2 : 1,
+                                                              ),
+                                                            ),
+                                                            child: highlightHex == hex
+                                                                ? const Icon(Icons.check, size: 12, color: Colors.white)
+                                                                : null,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                            if (highlightHex != null)
+                                              PopupMenuItem<int>(
+                                                value: -1,
+                                                height: 36,
+                                                child: Text(
+                                                  isSi ? 'Highlight ඉවත් කරන්න' : 'Clear Highlight',
+                                                  style: const TextStyle(fontSize: 12.5),
+                                                ),
+                                              ),
+                                          ],
+                                          icon: highlightHex != null
+                                              ? Container(
+                                                  width: 18,
+                                                  height: 18,
+                                                  decoration: BoxDecoration(
+                                                    color: Color(highlightHex),
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(color: Colors.black26),
+                                                  ),
+                                                )
+                                              : const Icon(Icons.palette_outlined, size: 20),
+                                        )
+                                      : null,
+                                  onTap: pid == null
                                       ? null
-                                      : (_) => dialogRef
+                                      : () => dialogRef
                                           .read(pinnedProductsProvider.notifier)
-                                          .togglePin(p.id!),
+                                          .togglePin(pid),
                                 );
                               },
                             ),

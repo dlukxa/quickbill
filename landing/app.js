@@ -1112,7 +1112,7 @@ const translations = {
     hero_badge: '30-DAY FREE • 100% Offline POS',
     hero_title: 'Your Shop Counter —<br><span class="gradient-text">3-Second Speed, Simple.</span>',
     hero_sub: 'Fast billing, early stock-out alerts, and smart add-on suggestions — <strong>100% offline.</strong>',
-    hero_cta_dl: 'Download Windows (v1.1.13)',
+    hero_cta_dl: 'Download Windows (v1.1.14)',
     hero_cta_wa: 'WhatsApp Us',
     hero_cta_story: 'See How ↓',
     demo_bar: 'QuickBill POS • Try It Live',
@@ -1400,7 +1400,7 @@ renderForecastWidget();
 renderUpsellSimulator();
 renderAskDemo();
 
-// Keep direct Windows Setup .exe link synced with latest GitHub Release (falls back to v1.1.13)
+// Keep direct Windows Setup .exe link synced with latest GitHub Release (falls back to v1.1.14)
 (async function syncLatestSetupDownload() {
   const links = document.querySelectorAll('[data-download-setup]');
   if (!links.length) return;

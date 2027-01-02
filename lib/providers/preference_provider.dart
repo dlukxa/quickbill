@@ -34,6 +34,7 @@ class AppSettings {
   final List<int> quickItemAmounts;
   final bool showQuickCashNoBillButton;
   final bool showQuickBillsMode;
+  final bool hideOutOfStockQuickPins;
   final bool enableAnimations;
   final bool enableHoverEffects;
   final bool autoOpenCashDrawerOnCashStart;
@@ -194,6 +195,7 @@ class AppSettings {
     this.quickItemAmounts = const [5, 10, 20, 50],
     this.showQuickCashNoBillButton = true,
     this.showQuickBillsMode = false,
+    this.hideOutOfStockQuickPins = false,
     this.enableAnimations = true,
     this.enableHoverEffects = true,
     this.autoOpenCashDrawerOnCashStart = false,
@@ -328,6 +330,7 @@ class AppSettings {
     List<int>? quickItemAmounts,
     bool? showQuickCashNoBillButton,
     bool? showQuickBillsMode,
+    bool? hideOutOfStockQuickPins,
     bool? enableAnimations,
     bool? enableHoverEffects,
     bool? autoOpenCashDrawerOnCashStart,
@@ -418,6 +421,7 @@ class AppSettings {
       quickItemAmounts: quickItemAmounts ?? this.quickItemAmounts,
       showQuickCashNoBillButton: showQuickCashNoBillButton ?? this.showQuickCashNoBillButton,
       showQuickBillsMode: showQuickBillsMode ?? this.showQuickBillsMode,
+      hideOutOfStockQuickPins: hideOutOfStockQuickPins ?? this.hideOutOfStockQuickPins,
       enableAnimations: enableAnimations ?? this.enableAnimations,
       enableHoverEffects: enableHoverEffects ?? this.enableHoverEffects,
       autoOpenCashDrawerOnCashStart: autoOpenCashDrawerOnCashStart ?? this.autoOpenCashDrawerOnCashStart,
@@ -510,6 +514,7 @@ class AppSettings {
       'quick_item_amounts': quickItemAmounts.join(','),
       'show_quick_cash_no_bill_button': showQuickCashNoBillButton,
       'show_quick_bills_mode': showQuickBillsMode,
+      'hide_out_of_stock_quick_pins': hideOutOfStockQuickPins,
       'enable_animations': enableAnimations,
       'enable_hover_effects': enableHoverEffects,
       'auto_open_cash_drawer_on_cash_start': autoOpenCashDrawerOnCashStart,
@@ -602,6 +607,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   static const String _keyQuickItemAmounts = 'quick_item_amounts';
   static const String _keyShowQuickCashNoBillButton = 'show_quick_cash_no_bill_button';
   static const String _keyShowQuickBillsMode = 'show_quick_bills_mode';
+  static const String _keyHideOutOfStockQuickPins = 'hide_out_of_stock_quick_pins';
   static const String _keyEnableAnimations = 'enable_animations';
   static const String _keyEnableHoverEffects = 'enable_hover_effects';
   static const String _keyAutoOpenCashDrawerOnCashStart = 'auto_open_cash_drawer_on_cash_start';
@@ -696,6 +702,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       quickItemAmounts: const [5, 10, 20, 50],
       showQuickCashNoBillButton: true,
       showQuickBillsMode: false,
+      hideOutOfStockQuickPins: false,
       enableAnimations: true,
       enableHoverEffects: true,
       autoOpenCashDrawerOnCashStart: false,
@@ -791,6 +798,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       quickItemAmounts: _parseQuickAmounts(_prefs.getString(_keyQuickItemAmounts)),
       showQuickCashNoBillButton: _prefs.getBool(_keyShowQuickCashNoBillButton) ?? true,
       showQuickBillsMode: _prefs.getBool(_keyShowQuickBillsMode) ?? false,
+      hideOutOfStockQuickPins: _prefs.getBool(_keyHideOutOfStockQuickPins) ?? false,
       enableAnimations: _prefs.getBool(_keyEnableAnimations) ?? true,
       enableHoverEffects: _prefs.getBool(_keyEnableHoverEffects) ?? true,
       autoOpenCashDrawerOnCashStart: _prefs.getBool(_keyAutoOpenCashDrawerOnCashStart) ?? false,
@@ -1111,6 +1119,12 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   Future<void> updateShowQuickBillsMode(bool enabled) async {
     await _prefs.setBool(_keyShowQuickBillsMode, enabled);
     state = state.copyWith(showQuickBillsMode: enabled);
+    _syncToCloud();
+  }
+
+  Future<void> updateHideOutOfStockQuickPins(bool enabled) async {
+    await _prefs.setBool(_keyHideOutOfStockQuickPins, enabled);
+    state = state.copyWith(hideOutOfStockQuickPins: enabled);
     _syncToCloud();
   }
 
@@ -1869,6 +1883,11 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
       final val = data[_keyShowQuickBillsMode];
       final bool show = (val is bool) ? val : (val == 1 || val == 'true');
       await _prefs.setBool(_keyShowQuickBillsMode, show);
+    }
+    if (data.containsKey(_keyHideOutOfStockQuickPins) && data[_keyHideOutOfStockQuickPins] != null) {
+      final val = data[_keyHideOutOfStockQuickPins];
+      final bool hide = (val is bool) ? val : (val == 1 || val == 'true');
+      await _prefs.setBool(_keyHideOutOfStockQuickPins, hide);
     }
     
     // Refresh local state

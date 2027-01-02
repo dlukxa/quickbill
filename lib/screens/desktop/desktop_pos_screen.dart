@@ -114,10 +114,14 @@ class DesktopPosScreen extends ConsumerStatefulWidget {
 }
 
 class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
+  static const String _kQueueActionNewRushGroup = '__QB_NEW_RUSH_GROUP__';
   String _searchQuery = '';
   Timer? _searchDebounce;
   bool _isRushGroupSaving = false;
+  bool _isSwitchingRushGroup = false;
   bool _shiftTappedAlone = false;
+  ProviderSubscription<List<CartItem>>? _cartSyncSub;
+  final ScrollController _rushListScrollCtrl = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
   final _searchSinhalaFormatter = SinhalaInputFormatter(enabled: false);
@@ -257,6 +261,11 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     _loadViewPreferences();
     _catalogScrollCtrl.addListener(_onCatalogScroll);
     _cartScrollCtrl.addListener(_onCartScroll);
+    _cartSyncSub = ref.listenManual<List<CartItem>>(cartProvider, (_, nextCart) {
+      if (!_isSwitchingRushGroup && ref.read(rushGroupProvider).isModeActive) {
+        ref.read(rushGroupProvider.notifier).syncActiveCart(nextCart);
+      }
+    });
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }
 
@@ -321,11 +330,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _scanCompletionTimer?.cancel();
+    _cartSyncSub?.close();
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _searchController.dispose();
     _searchFocusNode.dispose();
     _catalogScrollCtrl.dispose();
     _cartScrollCtrl.dispose();
+    _rushListScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -673,9 +684,12 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     if (event is KeyUpEvent) {
       if (isShiftKey && _shiftTappedAlone) {
         _shiftTappedAlone = false;
-        if (ref.read(settingsProvider).showQuickBillsMode &&
+        final noRecentScanChar = _lastKeystroke == null ||
+            DateTime.now().difference(_lastKeystroke!).inMilliseconds > 180;
+        if (noRecentScanChar &&
+            ref.read(settingsProvider).showQuickBillsMode &&
             ref.read(rushGroupProvider).isModeActive) {
-          _addNewRushGroup();
+          _enqueueNewRushGroup();
           return true;
         }
       }
@@ -748,7 +762,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     if (key == LogicalKeyboardKey.f6) {
       if (ref.read(settingsProvider).showQuickBillsMode &&
           ref.read(rushGroupProvider).isModeActive) {
-        _addNewRushGroup();
+        _enqueueNewRushGroup();
         return true;
       }
       if (ref.read(cartProvider).isNotEmpty) {
@@ -803,9 +817,19 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.tab) {
       _scanCompletionTimer?.cancel();
-      String candidate = _searchController.text.trim();
-      if (candidate.isEmpty) {
+      String candidate;
+      if (_searchFocusNode.hasFocus) {
+        candidate = _searchController.text.trim();
+        if (candidate.isEmpty) {
+          candidate = _barcodeBuffer.toString().trim();
+        }
+      } else {
+        // When search bar is unfocused, ALWAYS prefer the hardware scanner buffer
+        // so stale text left in the search bar never hijacks a scanned barcode.
         candidate = _barcodeBuffer.toString().trim();
+        if (candidate.isEmpty) {
+          candidate = _searchController.text.trim();
+        }
       }
       _barcodeBuffer.clear();
       _lastKeystroke = null;
@@ -926,6 +950,10 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     try {
       while (_scanQueue.isNotEmpty) {
         final barcode = _scanQueue.removeAt(0);
+        if (barcode == _kQueueActionNewRushGroup) {
+          _performAddNewRushGroupNow();
+          continue;
+        }
         await _processBarcode(barcode);
       }
     } finally {
@@ -1635,6 +1663,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
         return Consumer(
           builder: (context, dialogRef, _) {
             final pinnedIds = dialogRef.watch(pinnedProductsProvider);
+            final highlights = dialogRef.watch(pinnedHighlightsProvider);
             return StatefulBuilder(
               builder: (context, setModalState) {
                 final filtered = q.isEmpty
@@ -1681,6 +1710,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                             itemBuilder: (_, i) {
                               final p = filtered[i];
                               final isPinned = p.id != null && pinnedIds.contains(p.id!);
+                              final highlightHex =
+                                  p.id != null ? highlights[p.id!] : null;
                               return ListTile(
                                 dense: true,
                                 title: Text(
@@ -1694,9 +1725,44 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                   Formatters.currency(p.price),
                                   style: const TextStyle(color: AppTheme.primaryGreen, fontSize: 12),
                                 ),
-                                trailing: Icon(
-                                  isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                                  color: isPinned ? AppTheme.primaryGreen : Colors.grey,
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isPinned && p.id != null)
+                                      IconButton(
+                                        tooltip: l10n.isSi
+                                            ? 'Highlight වර්ණය තෝරන්න'
+                                            : 'Pick highlight color',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () =>
+                                            _showQuickPinHighlightDialog(context, p),
+                                        icon: highlightHex != null
+                                            ? Container(
+                                                width: 16,
+                                                height: 16,
+                                                decoration: BoxDecoration(
+                                                  color: Color(highlightHex),
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: isDark
+                                                        ? Colors.white70
+                                                        : Colors.black26,
+                                                  ),
+                                                ),
+                                              )
+                                            : Icon(
+                                                Icons.palette_outlined,
+                                                size: 18,
+                                                color: isDark
+                                                    ? Colors.white54
+                                                    : Colors.black45,
+                                              ),
+                                      ),
+                                    Icon(
+                                      isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                                      color: isPinned ? AppTheme.primaryGreen : Colors.grey,
+                                    ),
+                                  ],
                                 ),
                                 onTap: () {
                                   if (p.id != null) {
@@ -1726,6 +1792,250 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
           },
         );
       },
+    );
+  }
+
+  Future<void> _showQuickPinHighlightMenu(
+    BuildContext context,
+    Offset globalPos,
+    Product p,
+  ) async {
+    final pid = p.id;
+    if (pid == null) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final currentHex = ref.read(pinnedHighlightsProvider)[pid];
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final pos = RelativeRect.fromRect(
+      Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
+      Offset.zero & overlay.size,
+    );
+
+    final action = await showMenu<String>(
+      context: context,
+      position: pos,
+      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      items: [
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 30,
+          child: Text(
+            p.sinhalaOrName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.notoSansSinhala(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: isDark ? Colors.white70 : const Color(0xFF334155),
+            ),
+          ),
+        ),
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 46,
+          child: Builder(
+            builder: (menuCtx) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final hex in kQuickPinHighlightPalette)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 7),
+                    child: InkWell(
+                      onTap: () {
+                        ref
+                            .read(pinnedHighlightsProvider.notifier)
+                            .setHighlight(pid, hex);
+                        Navigator.pop(menuCtx);
+                      },
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: Color(hex),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: currentHex == hex
+                                ? Colors.white
+                                : Colors.black26,
+                            width: currentHex == hex ? 2.4 : 1.0,
+                          ),
+                          boxShadow: currentHex == hex
+                              ? [
+                                  BoxShadow(
+                                    color: Color(hex).withValues(alpha: 0.65),
+                                    blurRadius: 6,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: currentHex == hex
+                            ? const Icon(Icons.check, size: 13, color: Colors.white)
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (currentHex != null)
+          PopupMenuItem<String>(
+            value: 'clear',
+            height: 36,
+            child: Row(
+              children: [
+                const Icon(Icons.format_color_reset_rounded, size: 16),
+                const SizedBox(width: 8),
+                Text(
+                  isSi ? 'Highlight ඉවත් කරන්න' : 'Remove Highlight',
+                  style: GoogleFonts.notoSansSinhala(fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+        PopupMenuItem<String>(
+          value: 'unpin',
+          height: 36,
+          child: Row(
+            children: [
+              const Icon(Icons.push_pin_outlined, size: 16, color: Colors.redAccent),
+              const SizedBox(width: 8),
+              Text(
+                isSi ? 'Pin එකෙන් ඉවත් කරන්න' : 'Unpin Item',
+                style: GoogleFonts.notoSansSinhala(
+                  fontSize: 12.5,
+                  color: Colors.redAccent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (action == 'clear') {
+      await ref.read(pinnedHighlightsProvider.notifier).setHighlight(pid, null);
+    } else if (action == 'unpin') {
+      await ref.read(pinnedProductsProvider.notifier).togglePin(pid);
+    }
+  }
+
+  Future<void> _showQuickPinHighlightDialog(
+    BuildContext context,
+    Product p,
+  ) async {
+    final pid = p.id;
+    if (pid == null) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSi = ref.read(settingsProvider).languageCode == 'si';
+    final currentHex = ref.read(pinnedHighlightsProvider)[pid];
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.palette_rounded, color: Color(0xFFF59E0B), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isSi ? 'Highlight වර්ණය තෝරන්න' : 'Highlight Pinned Item',
+                style: GoogleFonts.notoSansSinhala(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              p.sinhalaOrName,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.notoSansSinhala(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white70 : const Color(0xFF475569),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final hex in kQuickPinHighlightPalette)
+                  InkWell(
+                    onTap: () {
+                      ref
+                          .read(pinnedHighlightsProvider.notifier)
+                          .setHighlight(pid, hex);
+                      Navigator.pop(ctx);
+                    },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: Color(hex),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: currentHex == hex
+                              ? Colors.white
+                              : Colors.black26,
+                          width: currentHex == hex ? 3.0 : 1.0,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Color(hex).withValues(alpha: 0.4),
+                            blurRadius: 6,
+                          ),
+                        ],
+                      ),
+                      child: currentHex == hex
+                          ? const Icon(Icons.check, size: 18, color: Colors.white)
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          if (currentHex != null)
+            TextButton.icon(
+              onPressed: () {
+                ref
+                    .read(pinnedHighlightsProvider.notifier)
+                    .setHighlight(pid, null);
+                Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.format_color_reset_rounded, size: 16),
+              label: Text(isSi ? 'Highlight ඉවත් කරන්න' : 'Clear'),
+            ),
+          TextButton(
+            onPressed: () {
+              ref.read(pinnedProductsProvider.notifier).togglePin(pid);
+              Navigator.pop(ctx);
+            },
+            style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+            child: Text(isSi ? 'Unpin' : 'Unpin'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(isSi ? 'වසන්න' : 'Close'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3525,9 +3835,22 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
     return Consumer(
       builder: (context, ref, _) {
         final pinnedIds = ref.watch(pinnedProductsProvider);
+        final pinHighlights = ref.watch(pinnedHighlightsProvider);
+        final hideOutOfStockPins = ref.watch(
+          settingsProvider.select((s) => s.hideOutOfStockQuickPins),
+        );
+        final activeById = <int, Product>{
+          for (final p in allProds)
+            if (p.id != null && !p.deleted) p.id!: p,
+        };
         final pinnedProducts = pinnedIds
-            .map((id) => allProds.where((p) => p.id == id && !p.deleted).firstOrNull)
+            .map((id) => activeById[id])
             .whereType<Product>()
+            .where((p) {
+              if (!hideOutOfStockPins || p.type != 'product') return true;
+              final stock = p.trackBatches ? p.calculatedStock : p.stock;
+              return stock > 0;
+            })
             .toList();
 
         // Group pinned products by category
@@ -3611,7 +3934,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       ),
                     ),
                   ),
-                  if (sortedCategories.length > 1) ...[
+                  if (pinnedProducts.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     Expanded(
                       child: _selectedSwapCategory != null
@@ -3652,9 +3975,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                               ),
                             )
                           : Text(
-                              l10n.isSi
-                                  ? 'Group මාතෘකාව Drag & Drop කර තැන් මාරු කරන්න'
-                                  : 'Drag & drop group headers to arrange',
+                              sortedCategories.length > 1
+                                  ? (l10n.isSi
+                                      ? 'Right-Click කර භාණ්ඩ Highlight කරන්න • Group Drag & Drop කර තැන් මාරු කරන්න'
+                                      : 'Right-click any pinned item to highlight • Drag headers to arrange')
+                                  : (l10n.isSi
+                                      ? 'Right-Click කර භාණ්ඩ Highlight කරන්න'
+                                      : 'Right-click any pinned item to highlight'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.notoSansSinhala(
@@ -3900,12 +4227,33 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                               final p = catItems[idx];
                                               final liveStock = _liveRemainingStock(ref, p);
                                               final isOut = p.type == 'product' && liveStock.remaining <= 0;
+                                              final highlightHex =
+                                                  p.id != null ? pinHighlights[p.id!] : null;
+                                              final highlightColor = highlightHex != null
+                                                  ? Color(highlightHex)
+                                                  : null;
+                                              final isHighlighted = highlightColor != null && !isOut;
                                               return Padding(
                                                 padding: EdgeInsets.only(
                                                   bottom: idx == catItems.length - 1 ? 0 : 3.5,
                                                 ),
                                                 child: HoverHighlight(
-                                                  builder: (itemCtx, isHovered) => InkWell(
+                                                  builder: (itemCtx, isHovered) => GestureDetector(
+                                                    onSecondaryTapDown: (details) {
+                                                      if (p.id != null) {
+                                                        _showQuickPinHighlightMenu(
+                                                          context,
+                                                          details.globalPosition,
+                                                          p,
+                                                        );
+                                                      }
+                                                    },
+                                                    onLongPress: () {
+                                                      if (p.id != null) {
+                                                        _showQuickPinHighlightDialog(context, p);
+                                                      }
+                                                    },
+                                                    child: InkWell(
                                                       onTap: () async {
                                                         if (isOut) {
                                                           await _onProductSelected(p, isDark);
@@ -3925,7 +4273,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                                           _triggerFlyToCart(
                                                             itemCtx,
                                                             p.sinhalaOrName,
-                                                            const Color(0xFF10B981),
+                                                            highlightColor ?? const Color(0xFF10B981),
                                                           );
                                                         }
                                                       },
@@ -3937,26 +4285,57 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                                           vertical: 4.5,
                                                         ),
                                                         decoration: BoxDecoration(
-                                                          color: isHovered
-                                                              ? (isOut
-                                                                  ? Colors.redAccent.withValues(alpha: 0.14)
-                                                                  : catColor.withValues(alpha: isDark ? 0.22 : 0.14))
-                                                              : (isDark
-                                                                  ? const Color(0xFF0F172A)
-                                                                  : const Color(0xFFF8FAFC)),
+                                                          color: isHighlighted
+                                                              ? highlightColor.withValues(
+                                                                  alpha: isHovered
+                                                                      ? 0.30
+                                                                      : (isDark ? 0.20 : 0.14),
+                                                                )
+                                                              : isHovered
+                                                                  ? (isOut
+                                                                      ? Colors.redAccent.withValues(alpha: 0.14)
+                                                                      : catColor.withValues(alpha: isDark ? 0.22 : 0.14))
+                                                                  : (isDark
+                                                                      ? const Color(0xFF0F172A)
+                                                                      : const Color(0xFFF8FAFC)),
                                                           borderRadius: BorderRadius.circular(6),
                                                           border: Border.all(
                                                             color: isOut
                                                                 ? Colors.redAccent.withValues(alpha: isHovered ? 0.8 : 0.45)
-                                                                : (isHovered
-                                                                    ? catColor.withValues(alpha: 0.75)
-                                                                    : (isDark
-                                                                        ? Colors.white.withValues(alpha: 0.07)
-                                                                        : const Color(0xFFE2E8F0))),
+                                                                : isHighlighted
+                                                                    ? highlightColor.withValues(alpha: isHovered ? 0.95 : 0.78)
+                                                                    : (isHovered
+                                                                        ? catColor.withValues(alpha: 0.75)
+                                                                        : (isDark
+                                                                            ? Colors.white.withValues(alpha: 0.07)
+                                                                            : const Color(0xFFE2E8F0))),
+                                                            width: isHighlighted ? 1.4 : 1.0,
                                                           ),
+                                                          boxShadow: isHighlighted
+                                                              ? [
+                                                                  BoxShadow(
+                                                                    color: highlightColor.withValues(
+                                                                      alpha: isDark ? 0.20 : 0.14,
+                                                                    ),
+                                                                    blurRadius: 5,
+                                                                    offset: const Offset(0, 1),
+                                                                  ),
+                                                                ]
+                                                              : null,
                                                         ),
                                                         child: Row(
                                                           children: [
+                                                            if (isHighlighted) ...[
+                                                              Container(
+                                                                width: 7,
+                                                                height: 7,
+                                                                decoration: BoxDecoration(
+                                                                  color: highlightColor,
+                                                                  shape: BoxShape.circle,
+                                                                ),
+                                                              ),
+                                                              const SizedBox(width: 5),
+                                                            ],
                                                             Expanded(
                                                               child: Text(
                                                                 p.sinhalaOrName,
@@ -3964,7 +4343,9 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                                                 overflow: TextOverflow.ellipsis,
                                                                 style: GoogleFonts.notoSansSinhala(
                                                                   fontSize: 10.8,
-                                                                  fontWeight: FontWeight.w700,
+                                                                  fontWeight: isHighlighted
+                                                                      ? FontWeight.w800
+                                                                      : FontWeight.w700,
                                                                   color: (isDark
                                                                           ? Colors.white
                                                                           : const Color(0xFF0F172A))
@@ -3989,7 +4370,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                                                       ),
                                                     ),
                                                   ),
-                                                );
+                                                ),
+                                              );
                                               },
                                           ),
                                       ],
@@ -4992,6 +5374,8 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                     liveActiveCart: cart,
                     isDark: isDark,
                     isSi: l10n.isSi,
+                    scrollController: _rushListScrollCtrl,
+                    onBarcodeScanned: _enqueueBarcodeScan,
                     onSelectGroup: _selectRushGroup,
                     onUpdateCashGiven: (idx, cashVal) {
                       ref.read(rushGroupProvider.notifier).updateCashGiven(idx, cashVal);
@@ -5024,7 +5408,7 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
                       items.removeAt(itemIdx);
                       ref.read(cartProvider.notifier).state = items;
                     },
-                    onAddNewGroup: _addNewRushGroup,
+                    onAddNewGroup: _enqueueNewRushGroup,
                   )
                 : cart.isEmpty
                 ? Center(
@@ -5562,40 +5946,110 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
   }
 
   void _toggleRushGroupMode() {
+    FocusManager.instance.primaryFocus?.unfocus();
     final liveCart = ref.read(cartProvider);
-    final itemsToLoad =
-        ref.read(rushGroupProvider.notifier).toggleMode(liveCart);
-    if (itemsToLoad != null) {
-      ref.read(cartProvider.notifier).state = itemsToLoad;
+    _isSwitchingRushGroup = true;
+    try {
+      final itemsToLoad =
+          ref.read(rushGroupProvider.notifier).toggleMode(liveCart);
+      if (itemsToLoad != null) {
+        ref.read(cartProvider.notifier).state = itemsToLoad;
+      }
+    } finally {
+      _isSwitchingRushGroup = false;
     }
   }
 
   void _selectRushGroup(int newIndex) {
-    final itemsToLoad = ref
-        .read(rushGroupProvider.notifier)
-        .selectGroup(newIndex, ref.read(cartProvider));
-    if (itemsToLoad != null) {
-      ref.read(cartProvider.notifier).state = itemsToLoad;
-      _searchFocusNode.requestFocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+    _isSwitchingRushGroup = true;
+    try {
+      final itemsToLoad = ref
+          .read(rushGroupProvider.notifier)
+          .selectGroup(newIndex, ref.read(cartProvider));
+      if (itemsToLoad != null) {
+        ref.read(cartProvider.notifier).state = itemsToLoad;
+      }
+    } finally {
+      _isSwitchingRushGroup = false;
     }
   }
 
-  void _addNewRushGroup() {
-    final switchedOrCreated = ref
-        .read(rushGroupProvider.notifier)
-        .addNewGroup(ref.read(cartProvider));
-    if (switchedOrCreated) {
-      ref.read(cartProvider.notifier).clear();
-      PosSoundService.instance.playSuccess();
+  /// Serializes Shift / F6 / +Next Quick Bill actions with the barcode scan queue
+  /// so a fast scan right before pressing Shift finishes into the previous box
+  /// and all scans AFTER Shift reliably land in the newly opened box.
+  void _enqueueNewRushGroup() {
+    if (_barcodeBuffer.length >= 4 &&
+        _lastKeystroke != null &&
+        DateTime.now().difference(_lastKeystroke!).inMilliseconds <= 450) {
+      final pendingBarcode = _barcodeBuffer.toString().trim();
+      _scanCompletionTimer?.cancel();
+      _barcodeBuffer.clear();
+      _lastKeystroke = null;
+      if (pendingBarcode.isNotEmpty) {
+        _scanQueue.add(pendingBarcode);
+      }
     }
-    _searchFocusNode.requestFocus();
+
+    if (_isProcessingQueue || _scanQueue.isNotEmpty) {
+      if (_scanQueue.isEmpty || _scanQueue.last != _kQueueActionNewRushGroup) {
+        _scanQueue.add(_kQueueActionNewRushGroup);
+      }
+      _processScanQueue();
+      return;
+    }
+    _performAddNewRushGroupNow();
+  }
+
+  void _performAddNewRushGroupNow() {
+    _scanCompletionTimer?.cancel();
+    _barcodeBuffer.clear();
+    _lastKeystroke = null;
+    if (mounted && _searchController.text.isNotEmpty) {
+      _searchController.clear();
+      if (_searchQuery.isNotEmpty) {
+        setState(() => _searchQuery = '');
+      }
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    bool switchedOrCreated = false;
+    _isSwitchingRushGroup = true;
+    try {
+      switchedOrCreated = ref
+          .read(rushGroupProvider.notifier)
+          .addNewGroup(ref.read(cartProvider));
+      if (switchedOrCreated) {
+        ref.read(cartProvider.notifier).clear();
+      }
+    } finally {
+      _isSwitchingRushGroup = false;
+    }
+
+    if (switchedOrCreated) {
+      PosSoundService.instance.playSuccess();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _rushListScrollCtrl.hasClients) {
+          _rushListScrollCtrl.animateTo(
+            0,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    }
   }
 
   void _removeRushGroup(int index) {
-    final nextItems = ref
-        .read(rushGroupProvider.notifier)
-        .removeGroup(index, ref.read(cartProvider));
-    ref.read(cartProvider.notifier).state = nextItems;
+    _isSwitchingRushGroup = true;
+    try {
+      final nextItems = ref
+          .read(rushGroupProvider.notifier)
+          .removeGroup(index, ref.read(cartProvider));
+      ref.read(cartProvider.notifier).state = nextItems;
+    } finally {
+      _isSwitchingRushGroup = false;
+    }
   }
 
   /// Saves each non-empty Rush Group customer entry as its OWN separate Cash
@@ -5758,8 +6212,13 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
       }
 
       SmartIntelligenceService.instance.invalidateBasketCache();
-      ref.read(cartProvider.notifier).clear();
-      ref.read(rushGroupProvider.notifier).resetAfterSave();
+      _isSwitchingRushGroup = true;
+      try {
+        ref.read(cartProvider.notifier).clear();
+        ref.read(rushGroupProvider.notifier).resetAfterSave();
+      } finally {
+        _isSwitchingRushGroup = false;
+      }
       PosSoundService.instance.playSuccess();
 
       if (mounted) {
@@ -5788,10 +6247,15 @@ class _DesktopPosScreenState extends ConsumerState<DesktopPosScreen> {
               .entries
               .indexWhere((entry) => entry.customerNumber == savedNo);
           if (idx != -1) {
-            final nextItems = ref
-                .read(rushGroupProvider.notifier)
-                .removeGroup(idx, ref.read(cartProvider));
-            ref.read(cartProvider.notifier).state = nextItems;
+            _isSwitchingRushGroup = true;
+            try {
+              final nextItems = ref
+                  .read(rushGroupProvider.notifier)
+                  .removeGroup(idx, ref.read(cartProvider));
+              ref.read(cartProvider.notifier).state = nextItems;
+            } finally {
+              _isSwitchingRushGroup = false;
+            }
           }
         }
       }
